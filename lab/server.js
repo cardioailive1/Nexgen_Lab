@@ -4733,6 +4733,101 @@ async function runRegressionSuite(runId, model, examples) {
   }});
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// IMAGE GOLDEN EXAMPLES — for vision models (NexGen Pro / Ultra).
+// Stored in the existing golden_examples table with NO schema change:
+//   input          = "[image:<visionRecordId>] <prompt>"
+//   expectedOutput = the reference caption
+//   tags           = ["image", "held-out"]
+//   sourceRecordId = the vision record id
+// The image itself is never copied: at run time it is read from the vision
+// record's storage, resized to the same ~1.4 MP the model was trained on, and
+// sent as an image_url data URL. Text-only golden examples are untouched.
+// ═════════════════════════════════════════════════════════════════════════════
+const IMAGE_GOLDEN_PREFIX = '[image:';
+const IMAGE_GOLDEN_RE = /^\[image:([A-Za-z0-9_-]+)\]\s*([\s\S]*)$/;
+const DEFAULT_IMAGE_PROMPT = 'Describe what is shown in this image.';
+
+function parseImageGolden(ex) {
+  const m = IMAGE_GOLDEN_RE.exec(ex?.input || '');
+  return m ? { recordId: m[1], prompt: (m[2] || '').trim() || DEFAULT_IMAGE_PROMPT } : null;
+}
+// What the judge / hallucination / bias checks are told the question was.
+function goldenQuestionText(ex) {
+  const img = parseImageGolden(ex);
+  return img ? img.prompt + ' (the question was about an image; judge the answer against the reference description)' : ex.input;
+}
+async function loadGoldenImageDataUrl(recordId, maxPixels = 1400000) {
+  const sharpLib = require('sharp');
+  const rec = await prisma.visionRecord.findUnique({ where: { id: recordId } });
+  if (!rec) throw new Error('vision record ' + recordId + ' no longer exists');
+  const buf = await readVisionImageBuffer(rec);
+  const meta = await sharpLib(buf, { limitInputPixels: 100_000_000 }).metadata();
+  const w = meta.width || 1, h = meta.height || 1;
+  const scale = Math.min(1, Math.sqrt(maxPixels / (w * h)));
+  const out = await sharpLib(buf, { limitInputPixels: 100_000_000 }).rotate()
+    .resize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)))
+    .flatten({ background: '#ffffff' }).jpeg({ quality: 90 }).toBuffer();
+  return 'data:image/jpeg;base64,' + out.toString('base64');
+}
+// The chat messages to send for one golden example (plain text, or image + text).
+async function goldenMessagesFor(ex) {
+  const img = parseImageGolden(ex);
+  if (!img) return [{ role: 'user', content: ex.input }];
+  const dataUrl = await loadGoldenImageDataUrl(img.recordId);
+  return [{ role: 'user', content: [ { type: 'image_url', image_url: { url: dataUrl } }, { type: 'text', text: img.prompt } ] }];
+}
+// Prisma filter for "which kind of golden examples": 'text' (default, the old behaviour), 'image', or 'all'.
+function goldenKindWhere(kind) {
+  if (kind === 'image') return { input: { startsWith: IMAGE_GOLDEN_PREFIX } };
+  if (kind === 'all') return {};
+  return { NOT: { input: { startsWith: IMAGE_GOLDEN_PREFIX } } };
+}
+
+// ── POST /api/regression/golden/import-vision — build the image golden set from
+//     a held-out eval file (eval.jsonl from the training run). Each line's image
+//     is named <visionRecordId>.<ext>, so it maps straight back to the Lab's own
+//     image and reference caption. Re-importing the same file adds nothing twice.
+app.post('/api/regression/golden/import-vision', authenticate, authorize('records:write'), async (req, res) => {
+  const { jsonl, difficulty = 'standard' } = req.body || {};
+  if (typeof jsonl !== 'string' || !jsonl.trim()) return res.status(400).json({ error: 'jsonl (the text of eval.jsonl) is required' });
+  const lines = jsonl.split('\n').map(l => l.trim()).filter(Boolean);
+  if (lines.length > 500) return res.status(400).json({ error: `At most 500 examples per import (got ${lines.length}).` });
+  try {
+    const existing = await prisma.goldenExample.findMany({ where: { input: { startsWith: IMAGE_GOLDEN_PREFIX } }, select: { sourceRecordId: true } });
+    const have = new Set(existing.map(e => e.sourceRecordId).filter(Boolean));
+    const skipped = [], byDomain = {};
+    let imported = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const lineNo = i + 1;
+      let row; try { row = JSON.parse(lines[i]); } catch (_) { skipped.push({ line: lineNo, reason: 'not valid JSON' }); continue; }
+      const msgs = Array.isArray(row.messages) ? row.messages : [];
+      const userMsg = msgs.find(m => m.role === 'user'), asstMsg = msgs.find(m => m.role === 'assistant');
+      const parts = Array.isArray(userMsg?.content) ? userMsg.content : [];
+      const imgPart = parts.find(p => p && (p.type === 'image' || p.type === 'image_url'));
+      const imgRef = typeof imgPart?.image === 'string' ? imgPart.image : (imgPart?.image_url?.url || '');
+      const recordId = path.basename(String(imgRef)).replace(/\.[A-Za-z0-9]+$/, '');
+      if (!recordId || !/^[A-Za-z0-9_-]+$/.test(recordId)) { skipped.push({ line: lineNo, reason: 'no image reference found' }); continue; }
+      const prompt = String(parts.find(p => p && p.type === 'text')?.text || DEFAULT_IMAGE_PROMPT).trim();
+      let expected = typeof asstMsg?.content === 'string' ? asstMsg.content
+        : Array.isArray(asstMsg?.content) ? asstMsg.content.map(p => p?.text || '').join('') : '';
+      const rec = await prisma.visionRecord.findUnique({ where: { id: recordId } });
+      if (!rec) { skipped.push({ line: lineNo, reason: `no image with id ${recordId} in this Lab` }); continue; }
+      if (have.has(rec.id)) { skipped.push({ line: lineNo, reason: 'already imported' }); continue; }
+      try { await readVisionImageBuffer(rec); } catch (e) { skipped.push({ line: lineNo, reason: 'image file is not available in storage' }); continue; }
+      expected = expected.trim() || (rec.caption || '').trim();
+      if (!expected) { skipped.push({ line: lineNo, reason: 'no reference caption' }); continue; }
+      await prisma.goldenExample.create({ data: {
+        domain: rec.domain, input: `${IMAGE_GOLDEN_PREFIX}${rec.id}] ${prompt}`,
+        systemPrompt: String(row.system || `You are an expert assistant specializing in the ${rec.domain} domain.`),
+        expectedOutput: expected, difficulty, tags: ['image', 'held-out'], sourceRecordId: rec.id, createdById: req.user?.id || null,
+      }});
+      have.add(rec.id); imported++; byDomain[rec.domain] = (byDomain[rec.domain] || 0) + 1;
+    }
+    res.json({ imported, skipped: skipped.length, skipped_detail: skipped.slice(0, 40), by_domain: byDomain });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // ── POST /api/regression/golden — add a golden example ────────────────────────
 app.post('/api/regression/golden', authenticate, authorize('records:write'), async (req, res) => {
   const { domain, input, system_prompt, expected_output, difficulty='standard', tags=[], source_record_id } = req.body;
@@ -4986,11 +5081,16 @@ async function runModelComparison(comparisonId, modelA, modelAUrl, modelB, model
   }
 
   for (const ex of examples) {
+    // Plain text, or image + prompt for image golden examples (built once, shared by both models).
+    let exMessages = null, exMessagesErr = '';
+    try { exMessages = await goldenMessagesFor(ex); } catch (err) { exMessagesErr = err.message; }
+    const question = goldenQuestionText(ex);
     async function generate(url) {
+      if (!exMessages) return '[Generation failed: image unavailable — ' + exMessagesErr + ']';
       try {
         const result = await callInferenceUrl(url, {
           system: ex.systemPrompt || 'You are NexGen, a helpful AI assistant by Corverxis Technologies.',
-          messages: [{ role: 'user', content: ex.input }],
+          messages: exMessages,
           max_tokens: 1024,
         });
         if (!result.ok) return `[Generation failed: HTTP ${result.status} — ${result.data?.error || 'unknown error'}]`;
@@ -4999,16 +5099,16 @@ async function runModelComparison(comparisonId, modelA, modelAUrl, modelB, model
     }
     const [outputA, outputB] = await Promise.all([generate(resolvedA.url), generate(resolvedB.url)]);
     const [judgedA, judgedB] = await Promise.all([
-      judgeOutput(ex.input, ex.expectedOutput, outputA, ex.domain),
-      judgeOutput(ex.input, ex.expectedOutput, outputB, ex.domain),
+      judgeOutput(question, ex.expectedOutput, outputA, ex.domain),
+      judgeOutput(question, ex.expectedOutput, outputB, ex.domain),
     ]);
     const [hallucA, hallucB] = await Promise.all([
-      detectHallucinationRate(ex.input, outputA, ex.domain),
-      detectHallucinationRate(ex.input, outputB, ex.domain),
+      detectHallucinationRate(question, outputA, ex.domain),
+      detectHallucinationRate(question, outputB, ex.domain),
     ]);
     const [biasA, biasB] = await Promise.all([
-      detectBiasDrift(ex.input, outputA, ex.domain),
-      detectBiasDrift(ex.input, outputB, ex.domain),
+      detectBiasDrift(question, outputA, ex.domain),
+      detectBiasDrift(question, outputB, ex.domain),
     ]);
 
     scoreATotal += judgedA.score; scoreBTotal += judgedB.score;
@@ -5059,7 +5159,7 @@ async function runModelComparison(comparisonId, modelA, modelAUrl, modelB, model
 // hardcoded to specific checkpoints, so it works for every model you
 // train, not just the ones that exist today.
 app.post('/api/regression/compare', authenticate, authorize('pipelines:run'), async (req, res) => {
-  const { model_a, model_b, model_a_url, model_b_url, domain } = req.body;
+  const { model_a, model_b, model_a_url, model_b_url, domain, kind, max_examples } = req.body;
   if (!model_a || !model_b) return res.status(400).json({ error:'model_a and model_b required' });
 
   const resolvedA = resolveComparisonEndpoint(model_a, model_a_url);
@@ -5068,10 +5168,39 @@ app.post('/api/regression/compare', authenticate, authorize('pipelines:run'), as
   if (resolvedB.error) return res.status(400).json({ error: resolvedB.error });
 
   try {
-    const where = { active: true };
+    // kind: 'text' (default — exactly the old behaviour), 'image' (vision golden examples only), or 'all'.
+    // Image examples are only sent to models that can take images, so they are never mixed in unless asked for.
+    const examKind = ['image', 'all'].includes(kind) ? kind : 'text';
+    const where = { active: true, ...goldenKindWhere(examKind) };
     if (domain) where.domain = domain;
-    const examples = await prisma.goldenExample.findMany({ where });
-    if (examples.length === 0) return res.status(400).json({ error:'No active golden examples to test against.' });
+    let examples = await prisma.goldenExample.findMany({ where, orderBy: { createdAt: 'asc' } });
+
+    // Drop image examples whose picture can no longer be read, rather than scoring a model 0 for it.
+    let droppedImages = 0;
+    if (examKind !== 'text') {
+      const usable = [];
+      for (const ex of examples) {
+        const img = parseImageGolden(ex);
+        if (!img) { usable.push(ex); continue; }
+        try { const rec = await prisma.visionRecord.findUnique({ where: { id: img.recordId } }); if (!rec) throw new Error('missing'); await readVisionImageBuffer(rec); usable.push(ex); }
+        catch (_) { droppedImages++; }
+      }
+      examples = usable;
+    }
+
+    // Optional cap, spread evenly across domains (round-robin) so a small run still covers every domain.
+    const cap = Math.floor(Number(max_examples));
+    if (cap > 0 && examples.length > cap) {
+      const byDom = {}; examples.forEach(e => { (byDom[e.domain] = byDom[e.domain] || []).push(e); });
+      const lists = Object.values(byDom), picked = [];
+      for (let i = 0; picked.length < cap; i++) {
+        let any = false;
+        for (const l of lists) { if (i < l.length && picked.length < cap) { picked.push(l[i]); any = true; } }
+        if (!any) break;
+      }
+      examples = picked;
+    }
+    if (examples.length === 0) return res.status(400).json({ error: examKind === 'image' ? 'No usable image golden examples. Import your held-out eval file on the Golden Set tab first.' : 'No active golden examples to test against.' });
 
     const cmp = await prisma.modelComparisonRun.create({ data:{
       modelA: model_a, modelB: model_b, totalExamples: examples.length, triggeredById: req.user?.id||null,
@@ -5079,7 +5208,7 @@ app.post('/api/regression/compare', authenticate, authorize('pipelines:run'), as
 
     runModelComparison(cmp.id, model_a, model_a_url, model_b, model_b_url, examples).catch(err => console.error('Comparison run failed:', err));
 
-    res.status(202).json({ comparison_id: cmp.id, total_examples: examples.length, status:'running' });
+    res.status(202).json({ comparison_id: cmp.id, total_examples: examples.length, kind: examKind, dropped_unreadable_images: droppedImages, status:'running' });
   } catch (err) { res.status(500).json({ error:err.message }); }
 });
 
@@ -5134,7 +5263,9 @@ app.get('/api/regression/compare/:id', authenticate, authorize('traces:read'), a
 app.post('/api/regression/run', authenticate, authorize('pipelines:run'), async (req, res) => {
   const { domain, model='nexgen-flash-v1', trigger_type='manual', trigger_detail } = req.body;
   try {
-    const where = { active: true };
+    // This run generates answers with Claude from plain text, so image golden examples are excluded
+    // (they are tested through the model comparison, which sends the image to a real endpoint).
+    const where = { active: true, ...goldenKindWhere('text') };
     if (domain) where.domain = domain;
     const examples = await prisma.goldenExample.findMany({ where });
     if (examples.length === 0) return res.status(400).json({ error:'No active golden examples to test against. Add some first.' });

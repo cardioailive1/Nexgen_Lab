@@ -3507,6 +3507,7 @@ function renderRegression() {
   if (!state._regComparisons) state._regComparisons = [];
   if (!state._regComparisonDetail) state._regComparisonDetail = null;
   if (!state._cmpPolling)    state._cmpPolling = false;
+  if (!state._goldenImport)  state._goldenImport = { busy:false, result:null, error:'' };
 
   const tab = state._regTab;
 
@@ -3566,6 +3567,24 @@ function renderRegression() {
     } catch(e) {
       state._autoSelectStarting = false;
       alert('Failed to start: '+e.message);
+      render();
+    }
+  }
+
+  // Image golden set for vision models: import the held-out eval file (eval.jsonl) from the training run.
+  async function importVisionGolden() {
+    const fileEl = document.getElementById('fld-golden-import-file');
+    const file = fileEl && fileEl.files && fileEl.files[0];
+    if (!file) { alert('Choose your eval.jsonl file first.'); return; }
+    if (file.size > 3500000) { alert('That file is too large (limit about 3.5 MB). It should be the held-out eval.jsonl, not the training file.'); return; }
+    state._goldenImport = { busy:true, result:null, error:'' }; render();
+    try {
+      const jsonl = await file.text();
+      const r = await api('POST', '/api/regression/golden/import-vision', { jsonl });
+      state._goldenImport = { busy:false, result:r, error:'' };
+      await loadGolden();
+    } catch(e) {
+      state._goldenImport = { busy:false, result:null, error: e.message };
       render();
     }
   }
@@ -3643,6 +3662,10 @@ function renderRegression() {
     const modelAUrl = (aUrlEl?.value || '').trim() || undefined;
     const modelBUrl = (bUrlEl?.value || '').trim() || undefined;
     const domain = domainEl ? domainEl.value : 'all';
+    const kindEl = document.getElementById('fld-cmp-kind');
+    const maxEl = document.getElementById('fld-cmp-max');
+    const kind = kindEl ? kindEl.value : 'text';
+    const maxExamples = maxEl && maxEl.value ? Number(maxEl.value) : undefined;
 
     if (modelA === modelB) { alert('Pick two different models to compare.'); return; }
     if (aIsCustom && !modelAUrl) { alert('Model A is set to Custom — enter its inference URL.'); return; }
@@ -3652,6 +3675,7 @@ function renderRegression() {
       const r = await api('POST', '/api/regression/compare', {
         model_a: modelA, model_b: modelB, model_a_url: modelAUrl, model_b_url: modelBUrl,
         domain: domain==='all' ? undefined : domain,
+        kind, max_examples: maxExamples,
       });
       state._cmpPolling = true; render();
       pollComparison(r.comparison_id);
@@ -3755,7 +3779,7 @@ function renderRegression() {
                     btn('✕', 'btn btn-sm btn-red', ()=>deleteGolden(ex.id))
                   )
                 ),
-                dc('div', {style:'font-family:var(--mono);font-size:10px;color:var(--text)'}, (ex.input||'').slice(0,100))
+                dc('div', {style:'font-family:var(--mono);font-size:10px;color:var(--text)'}, (ex.input||'').replace(/^\[image:[^\]]+\]\s*/, '\u{1F5BC} IMAGE · ').slice(0,100))
               ))
             )
       ),
@@ -3787,6 +3811,27 @@ function renderRegression() {
                 `+${r.selected_count} (of ${r.candidates_considered} candidates)`)
             ))
           )
+        )
+      ),
+      card(
+        dc('div', {className:'card-label'}, 'IMAGE GOLDEN SET (NEXGEN PRO / VISION)'),
+        dc('div', {style:'font-family:var(--mono);font-size:9px;color:var(--text3);margin-bottom:14px;line-height:1.7'},
+          'Builds the golden set for vision models from the held-out examples of a training run (eval.jsonl, the ones the model never trained on). Each line is matched to the image already stored in this Lab, and its caption becomes the reference answer, so there is nothing to type. Run it from Model Comparison with Examples set to "Image golden set". Importing the same file twice never adds duplicates.'),
+        field('EVAL FILE (eval.jsonl)', dc('input', {type:'file', id:'fld-golden-import-file', accept:'.jsonl,.json,.txt',
+          style:'width:100%;font-family:var(--mono);font-size:10px;color:var(--text2)'})),
+        dc('div', {style:'margin-top:10px'},
+          btn(state._goldenImport.busy ? '⟳ Importing…' : '⬆ Import image golden set', 'btn btn-cyan btn-full', importVisionGolden, state._goldenImport.busy)),
+        state._goldenImport.error && dc('div', {style:'margin-top:10px;font-family:var(--mono);font-size:10px;color:var(--red)'}, 'Failed: ' + state._goldenImport.error),
+        state._goldenImport.result && dc('div', {style:'margin-top:12px;padding-top:12px;border-top:1px solid var(--border)'},
+          dc('div', {style:'font-family:var(--mono);font-size:10px;color:var(--green);margin-bottom:6px'},
+            `Imported ${state._goldenImport.result.imported}` + (state._goldenImport.result.skipped ? `, skipped ${state._goldenImport.result.skipped}` : '')),
+          dc('div', {style:'display:flex;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto'},
+            ...Object.entries(state._goldenImport.result.by_domain || {}).map(([d, n]) => dc('div', {style:'display:flex;justify-content:space-between;padding:4px 8px;background:var(--panel);border-radius:4px'},
+              dc('span', {style:'font-family:var(--mono);font-size:9px;color:var(--text2)'}, d),
+              dc('span', {style:'font-family:var(--mono);font-size:9px;color:var(--cyan)'}, '+' + n)))
+          ),
+          (state._goldenImport.result.skipped_detail || []).length > 0 && dc('div', {style:'margin-top:8px;font-family:var(--mono);font-size:8px;color:var(--amber);line-height:1.6'},
+            'Skipped: ' + state._goldenImport.result.skipped_detail.slice(0, 8).map(s => `line ${s.line} (${s.reason})`).join('; '))
         )
       ),
       card(
@@ -3925,6 +3970,14 @@ function renderRegression() {
         [['all','All domains']].concat(DOMAINS.map(d=>[d.id,d.label])).forEach(([v,l]) => el.append(dc('option', {value:v}, l)));
         return el;
       })()),
+      dc('div', {style:'display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-top:10px'},
+        field('EXAMPLES', (() => {
+          const el = dc('select', {id:'fld-cmp-kind', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
+          [['text','Text golden set (default)'],['image','Image golden set (vision models, e.g. NexGen Pro)'],['all','Both']].forEach(([v,l]) => el.append(dc('option', {value:v}, l)));
+          return el;
+        })()),
+        field('MAX EXAMPLES', dc('input', {id:'fld-cmp-max', type:'number', min:'1', placeholder:'all', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'}))
+      ),
       dc('div', {style:'margin-top:10px'},
         btn(state._cmpPolling ? '⟳ Running comparison…' : '▶ Run Comparison', 'btn btn-cyan btn-full', triggerComparison, state._cmpPolling)
       ),
