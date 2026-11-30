@@ -611,6 +611,7 @@ textarea.ce-code::placeholder{color:var(--muted)}
 
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/code-runner.js"></script>
 <script>
 /* NexGen helpers — must be defined before any script that calls them */
 function getNexGenKey()  { return localStorage.getItem('nexgen_api_key')||''; }
@@ -4703,13 +4704,35 @@ function prevDownload(pid) {
 }
 function prevFS(pid){prevOpenTab(pid);}
 
+// ── Code runner (code-runner.js): live sandboxed website preview + Run button for JS/Python ──
+// Complete HTML documents get an inline preview; standalone JS/Python code blocks get an editable Run box.
+// Everything executes in a sandboxed iframe in the user's browser, never on a server.
+function nxrBlocks(text) {
+  if (!window.NexGenRunner || !text || String(text).indexOf('&#9888;') === 0) return [];
+  var all = NexGenRunner.runnableBlocks(text), withHtml = hasHTML(text);
+  return all.filter(function (b) { return b.kind === 'web' ? withHtml : true; });
+}
+function nxrAskFix(prompt) {
+  var inp = document.getElementById('chatIn');
+  if (!inp || _busy) return;
+  inp.value = prompt; doSend();
+}
+function nxrMountInto(mbody, text) {
+  var blocks = nxrBlocks(text); if (!blocks.length) return false;
+  var host = document.createElement('div'); host.className = 'nxr-host';
+  NexGenRunner.mount(host, blocks, { onFix: nxrAskFix });
+  mbody.appendChild(host); return true;
+}
+
 // ── Hook into finalMsg ────────────────────────────────────────────────
 var _baseFinalMsg = finalMsg;
 finalMsg = function(el, text, model, ms, tok, thinking) {
   var htmlCode = hasHTML(text) ? extractHTML(text) : null;
   var renderText = htmlCode ? stripHTMLFromDisplay(text) : text;
   _baseFinalMsg(el, renderText, model, ms, tok, thinking);
-  if (htmlCode) {
+  if (window.NexGenRunner && nxrBlocks(text).length) {
+    var mb = el.querySelector('.mbody'); if (mb) nxrMountInto(mb, text);
+  } else if (htmlCode) {
     var mbody = el.querySelector('.mbody'); if (!mbody) return;
     _previewCount++;
     var pid = 'prev' + _previewCount;
@@ -4738,6 +4761,12 @@ rMsgs = function(msgs) {
   (msgs||[]).forEach(function(m, idx) {
     if (m.role !== 'assistant') return;
     var raw = m._raw || m.content || '';
+    if (window.NexGenRunner && nxrBlocks(raw).length) {
+      var rEl = document.getElementById('m' + idx);
+      var rBody = rEl && rEl.querySelector('.mbody');
+      if (rBody && !rBody.querySelector('.nxr-host')) nxrMountInto(rBody, raw);
+      return;
+    }
     if (!hasHTML(raw)) return;
     var htmlCode = extractHTML(raw); if (!htmlCode) return;
     var msgEl = document.getElementById('m' + idx); if (!msgEl) return;
