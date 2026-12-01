@@ -106,12 +106,17 @@ module.exports = function registerUltraData(app, deps) {
   }
 
   // ── Speech-to-text (optional: needs OPENAI_API_KEY) ──────────────────────────
+  // Provider: GROQ_API_KEY (whisper-large-v3, cheap) or OPENAI_API_KEY (whisper-1). Groq wins if both are set.
+  const sttProvider = () => process.env.GROQ_API_KEY
+    ? { name: 'groq', apiKey: process.env.GROQ_API_KEY, baseURL: 'https://api.groq.com/openai/v1', model: process.env.ULTRA_STT_MODEL || 'whisper-large-v3' }
+    : process.env.OPENAI_API_KEY ? { name: 'openai', apiKey: process.env.OPENAI_API_KEY, baseURL: undefined, model: process.env.ULTRA_STT_MODEL || 'whisper-1' } : null;
   async function transcribeWav(wavBuffer) {
-    if (!process.env.OPENAI_API_KEY) throw new Error('Automatic transcription needs OPENAI_API_KEY on the server. Type or paste the transcript instead.');
+    const p = sttProvider();
+    if (!p) throw new Error('Automatic transcription needs GROQ_API_KEY or OPENAI_API_KEY on the server. Type or paste the transcript instead.');
     const OpenAI = require('openai');
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    const client = new OpenAI({ apiKey: p.apiKey, baseURL: p.baseURL });
     const file = await OpenAI.toFile(wavBuffer, 'clip.wav', { type: 'audio/wav' });
-    const out = await client.audio.transcriptions.create({ file, model: process.env.ULTRA_STT_MODEL || 'whisper-1' });
+    const out = await client.audio.transcriptions.create({ file, model: p.model });
     return (out.text || '').trim();
   }
 
@@ -273,11 +278,16 @@ module.exports = function registerUltraData(app, deps) {
       durationMs: a.durationMs, sampleRate: 16000, transcript: t || null, response: (response || '').trim() || null,
       contentStatus: t ? 'ready' : 'pending', sourceDoc: sourceDoc || null, uploadedById: uploadedById || null,
     } });
+    let created = rec;
+    if (!t && sttProvider()) {   // no transcript supplied: transcribe now; on failure the clip stays pending
+      try { created = await prisma.ultraRecord.update({ where: { id: rec.id }, data: { transcript: await transcribeWav(a.wav), contentStatus: 'ready' } }); }
+      catch (e) { console.error('Auto-transcribe failed for', rec.id, e.message); }
+    }
     const warnings = [];
     if (a.maxDb != null && a.maxDb >= AUDIO_CLIP_DB) warnings.push(flag('warn', 'clipping', `Audio peaks at ${a.maxDb.toFixed(1)} dB; it may be clipped/distorted.`));
     if (a.meanDb != null && a.meanDb < -40) warnings.push(flag('warn', 'quiet', `Audio is very quiet (mean ${a.meanDb.toFixed(0)} dB).`));
     if (warnings.length) await prisma.ultraRecord.update({ where: { id: rec.id }, data: { qcFlags: JSON.stringify(warnings) } });
-    return { record: rec, warnings };
+    return { record: created, warnings };
   }
 
   const pickDomain = (req, res) => {
@@ -291,7 +301,7 @@ module.exports = function registerUltraData(app, deps) {
   // ── Routes ───────────────────────────────────────────────────────────────────
   app.get('/api/ultra-data/config', authenticate, (req, res) => res.json({
     modalities: MODALITIES,
-    audio_processing: !!FFMPEG, transcription: !!process.env.OPENAI_API_KEY, ai_judge: !!anthropic,
+    audio_processing: !!FFMPEG, transcription: !!sttProvider(), transcription_provider: sttProvider()?.name || null, ai_judge: !!anthropic,
     limits: { audio_min_s: AUDIO_MIN_MS / 1000, audio_max_s: AUDIO_MAX_MS / 1000, audio_max_mb: AUDIO_MAX_BYTES / 1048576, image_min_px: 200, zip_max_files: ZIP_MAX_FILES },
   }));
 
@@ -415,7 +425,7 @@ module.exports = function registerUltraData(app, deps) {
       else return res.status(400).json({ error: 'Text records need no generation.' });
       const updated = await prisma.ultraRecord.update({ where: { id: r.id }, data: { ...data, contentStatus: 'ready', ...invalidate } });
       res.json(toDto(updated));
-    } catch (e) { res.status(r.modality === 'voice' && /OPENAI_API_KEY/.test(e.message) ? 503 : 500).json({ error: e.message }); }
+    } catch (e) { res.status(r.modality === 'voice' && /_API_KEY/.test(e.message) ? 503 : 500).json({ error: e.message }); }
   });
 
   const bulkWhere = q => {
@@ -434,7 +444,7 @@ module.exports = function registerUltraData(app, deps) {
         const data = r.modality === 'vision' ? { response: await captionImage(r) } : { transcript: await transcribeWav(await readVisionImageBuffer(r)) };
         await prisma.ultraRecord.update({ where: { id: r.id }, data: { ...data, contentStatus: 'ready', ...invalidate } });
         done++;
-      } catch (e) { failed++; lastError = e.message; if (/OPENAI_API_KEY|ANTHROPIC_API_KEY/.test(e.message)) break; }
+      } catch (e) { failed++; lastError = e.message; if (/_API_KEY/.test(e.message)) break; }
     }
     res.json({ processed: done, failed, remaining: Math.max(0, remainingBefore - done), last_error: lastError });
   });

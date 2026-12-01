@@ -205,7 +205,8 @@
     return card(
       dc('div', { className: 'card-label' }, 'QUALITY PIPELINE'),
       U.cfg && !c.audio_processing && note('Audio processing (ffmpeg) is not available on this server, so voice uploads will be rejected.', 'var(--red,#f87171)'),
-      U.cfg && !c.transcription && note('Automatic transcription is off (no OPENAI_API_KEY on the server). Voice clips need a typed transcript, or add the key to enable "Generate transcript".', 'var(--yellow,#fbbf24)'),
+      U.cfg && !c.transcription && note('Automatic transcription is off. Add GROQ_API_KEY (or OPENAI_API_KEY) on the server to transcribe clips automatically; until then type the transcript.', 'var(--yellow,#fbbf24)'),
+      U.cfg && c.transcription && note('Automatic transcription is on (' + c.transcription_provider + '). Clips uploaded without a transcript are transcribed on upload.', 'var(--green,#4ade80)'),
       U.cfg && !c.ai_judge && note('AI judge is off (no ANTHROPIC_API_KEY). The quality check runs the rule checks only, and image captions cannot be generated.', 'var(--yellow,#fbbf24)'),
       field('SCOPE', scopeEl),
       dc('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' },
@@ -252,7 +253,7 @@
         r.url && dc('audio', { src: r.url, controls: true, style: 'width:100%;margin-bottom:10px' }),
         field('…OR AUDIO FILE (wav, mp3, m4a, ogg, webm, flac)', fileInput('audio/*,.wav,.mp3,.m4a,.ogg,.webm,.flac,.opus', f => { U.file = f; if (f) clearRecording(); })),
         U.file && dc('div', { style: mono + 'font-size:9px;color:var(--cyan,#00CFFF);margin:-6px 0 6px' }, '✓ ' + U.file.name),
-        field('TRANSCRIPT (leave blank to generate automatically)', ta(3, U.transcript, v => { U.transcript = v; })),
+        field('TRANSCRIPT (leave blank to auto-transcribe)', ta(3, U.transcript, v => { U.transcript = v; })),
         field('ASSISTANT REPLY (optional)', ta(3, U.reply, v => { U.reply = v; })),
         dc('div', { style: 'margin-top:10px' }, btn('⬆ Upload Clip', 'btn btn-cyan btn-full', addAudio, b || r.on)));
     }
