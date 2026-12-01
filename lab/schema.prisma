@@ -534,6 +534,16 @@ model UltraRecord {
   @@map("ultra_records")
 }
 
+// Domains added in the Ultra tab, on top of the built-in Pro vision domains.
+model UltraDomain {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  groupId   String   @map("group_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("ultra_domains")
+}
+
 model UltraSkipped {
   id            String   @id @default(cuid())
   modality      String
