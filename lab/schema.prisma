@@ -497,6 +497,57 @@ model VisionZipImportJob {
   @@map("vision_zip_import_jobs")
 }
 
+// ── NexGen Ultra training data (text + vision + voice) ──────────────────────
+// One table for all three modalities. Pro's VisionRecord is untouched.
+//   modality: text | vision | voice
+//   text:   prompt + response
+//   vision: image (storageKey) + response (= caption)
+//   voice:  16 kHz mono WAV (storageKey) + transcript (+ optional response)
+model UltraRecord {
+  id            String   @id @default(cuid())
+  modality      String
+  domain        String
+  groupId       String   @map("group_id")
+  storageKey    String?  @map("storage_key")
+  persistent    Boolean  @default(false)
+  originalName  String?  @map("original_name")
+  contentHash   String   @map("content_hash")
+  width         Int?
+  height        Int?
+  durationMs    Int?     @map("duration_ms")
+  sampleRate    Int?     @map("sample_rate")
+  prompt        String?  @db.Text
+  response      String?  @db.Text
+  transcript    String?  @db.Text
+  contentStatus String   @default("pending") @map("content_status")   // pending | generating | ready
+  qcStatus      String   @default("unchecked") @map("qc_status")      // unchecked | passed | review | failed
+  qcScore       Int?     @map("qc_score")
+  qcFlags       String?  @map("qc_flags") @db.Text                    // JSON array of {level, code, message}
+  reviewStatus  String   @default("pending") @map("review_status")    // pending | approved | rejected
+  sourceDoc     String?  @map("source_doc")
+  uploadedById  String?  @map("uploaded_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([contentHash])
+  @@index([modality, domain])
+  @@map("ultra_records")
+}
+
+model UltraSkipped {
+  id            String   @id @default(cuid())
+  modality      String
+  domain        String
+  groupId       String   @map("group_id")
+  sourceName    String   @map("source_name")
+  reason        String
+  duplicateOfId String?  @map("duplicate_of_id")
+  uploadedById  String?  @map("uploaded_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("ultra_skipped")
+}
+
 // ── Activity Log — tracks every meaningful action per user ───────────────────
 // ─────────────────────────────────────────────────────────────────────────────
 // BEHAVIORAL REGRESSION & DRIFT DETECTION  —  Phase 3

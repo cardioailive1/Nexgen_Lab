@@ -589,6 +589,7 @@ main{flex:1;overflow-y:auto;padding:28px}
 <main id="main-content"></main>
 
 <script src="/code-runner.js"></script>
+<script src="/ultra-data-ui.js"></script>
 <script>
 'use strict';
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -686,6 +687,7 @@ const NAV = [
   {id:'testchat',  icon:'▶', label:'Test Chat'},
   {id:'visiondata', icon:'◈', label:'Vision Data'},
   {id:'visionreview', icon:'⚠', label:'Vision Review'},
+  {id:'ultradata', icon:'◆', label:'Ultra Data'},
   {id:'browser',   icon:'⊞', label:'Dataset Browser'},
   {id:'pipelines', icon:'⟐', label:'Pipelines'},
   {id:'rag',       icon:'⊛', label:'RAG & Vectors'},
@@ -6228,6 +6230,7 @@ function renderModule() {
     testchat:      renderTestChat,
     visiondata:    renderVisionData,
     visionreview:  renderVisionReview,
+    ultradata:     renderUltraData,
     browser:       renderBrowser,
     pipelines:     renderPipelines,
     rag:           renderRAG,

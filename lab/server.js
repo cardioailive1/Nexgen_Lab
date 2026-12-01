@@ -6112,6 +6112,12 @@ app.delete('/api/vision-data/:id', authenticate, async (req, res) => {
   }
 });
 
+// NexGen Ultra data collection (text + vision + voice) — see ultra-data.js
+require('./ultra-data')(app, {
+  prisma, authenticate, anthropic, storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
+  validateAndHashVisionImage, VISION_DOMAIN_GROUPS, findVisionGroupForDomain, buildVisionCaptionPrompt,
+});
+
 const ML_DOWNLOAD_TOKEN_TTL_HOURS = 24 * 14;   // 2 weeks — a GPU pod may not pull immediately
 const RUNPOD_API_BASE = 'https://api.runpod.io/graphql';
 
