@@ -9,7 +9,7 @@
     tab: 'text', domain: null, scope: '', busy: '', msg: null, err: null,
     text: { prompt: '', response: '' }, file: null, caption: '', transcript: '', reply: '', zip: null,
     rec: { on: false, ms: 0, blob: null, url: null, recorder: null, timer: null, stream: null },
-    f: { modality: '', qc: '', review: '', page: 0 }, showSkipped: false, edit: {}, groups: null,
+    f: { modality: '', qc: 'attention', review: '', page: 0 }, showSkipped: false, edit: {}, groups: null,
   };
   const PAGE = 20;
   const mono = 'font-family:var(--mono);';
@@ -54,7 +54,7 @@
   async function loadAll() {
     U.loaded = true;
     try {
-      [U.cfg, U.groups] = await Promise.all([get('/api/ultra-data/config'), get('/api/vision-data/groups')]);
+      [U.cfg, U.groups] = await Promise.all([get('/api/ultra-data/config'), get('/api/ultra-data/groups')]);
       if (!U.domain && U.groups.length) U.domain = U.groups[0].domains[0];
     } catch (e) { U.err = e.message; }
     await refresh();
@@ -211,11 +211,11 @@
       field('SCOPE', scopeEl),
       dc('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' },
         btn('✎ Generate Captions / Transcripts', 'btn-sm btn-cyan', generateAll, b),
-        btn('✔ Run Quality Check', 'btn-sm btn-cyan', checkAll, b),
+        btn('✔ Re-run Checks Now', 'btn-sm btn-muted', checkAll, b),
         btn('★ Approve All Passed', 'btn-sm btn-cyan', approvePassed, b),
         dc('a', { href: base() + '/api/ultra-data/export' + (U.scope ? '?modality=' + U.scope : ''), style: 'text-decoration:none' }, btn('⬇ Export Approved', 'btn-sm btn-muted'))),
       dc('div', { style: mono + 'font-size:9px;color:var(--text3);margin-top:10px;line-height:1.7' },
-        'The quality check applies hard rules (text length, duplicates, placeholders; image size and caption sanity; audio duration 1-120 s, decodable, not silent, transcript length vs. duration) and an AI judge score. FAILED items cannot be approved. REVIEW items (warnings) need your decision.'),
+        'Checks run automatically after every upload, caption and edit. They apply hard rules (text length, duplicates, placeholders; image size and caption sanity; audio duration 1-120 s, decodable, not silent, transcript length vs. duration) and an AI judge score. FAILED items cannot be approved. REVIEW items (warnings) need your decision.'),
       U.busy && dc('div', { style: mono + 'font-size:10px;color:var(--cyan,#00CFFF);margin-top:10px' }, '⟳ ' + U.busy));
   }
 
@@ -223,7 +223,16 @@
     const el = dc('select', { style: sel, onChange: e => { U.domain = e.target.value; } });
     (U.groups || []).forEach(g => g.domains.forEach(d => el.append(dc('option', { value: d }, `${d} (${g.name})`))));
     el.value = U.domain || '';
-    return field('DOMAIN', el);
+    const gsel = dc('select', { style: sel.replace('width:100%', 'width:auto'), onChange: e => { U.newGroup = e.target.value; } }, ...(U.groups || []).map(g => dc('option', { value: g.id }, g.name)));
+    gsel.value = U.newGroup || (U.groups && U.groups[0] ? U.groups[0].id : '');
+    const nameIn = dc('input', { type: 'text', placeholder: 'new domain, e.g. agriculture', style: sel.replace('width:100%', 'width:200px'), onInput: e => { U.newName = e.target.value; } });
+    nameIn.value = U.newName || '';
+    return dc('div', {}, field('DOMAIN', el),
+      dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:-4px 0 10px' }, nameIn, gsel,
+        btn('+ Add domain', 'btn-sm btn-muted', run('Adding domain', async () => {
+          const g = await post('/api/ultra-data/domains', { domain: U.newName || '', group_id: gsel.value || U.newGroup || (U.groups[0] && U.groups[0].id) });
+          U.groups = g; const n = U.newName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); U.domain = n; U.newName = ''; U.msg = `Domain '${n}' added.`;
+        }), !!U.busy)));
   }
   const fileInput = (accept, onPick, label) => dc('input', { type: 'file', accept, style: sel.replace('width:100%;', 'width:100%;') + ';font-size:10px', onChange: e => { onPick(e.target.files?.[0] || null); render(); } });
   const ta = (rows, val, onIn, ph) => { const el = dc('textarea', { rows, style: area, placeholder: ph || '', onInput: e => onIn(e.target.value) }); el.value = val; return el; };
@@ -317,9 +326,10 @@
     const l = U.list;
     return card(
       dc('div', { className: 'card-label' }, 'REVIEW QUEUE', l ? ` (${l.total})` : ''),
+      hint('Quality checks run automatically in the background. Anything that fails or gets a warning appears here. Fix the text or transcript and it is re-checked on its own, or reject it. Clean items wait under "Passed" for approval.'),
       dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px' },
         filterSelect('modality', [['', 'All types'], ['text', 'Text'], ['vision', 'Vision'], ['voice', 'Voice']]),
-        filterSelect('qc', [['', 'Any check result'], ['unchecked', 'Unchecked'], ['passed', 'Passed'], ['review', 'Needs review'], ['failed', 'Failed']]),
+        filterSelect('qc', [['attention', 'Needs review (failed + warnings)'], ['', 'Any check result'], ['unchecked', 'Unchecked'], ['passed', 'Passed'], ['review', 'Needs review'], ['failed', 'Failed']]),
         filterSelect('review', [['', 'Any decision'], ['pending', 'Undecided'], ['approved', 'Approved'], ['rejected', 'Rejected']])),
       !l ? dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…')
         : l.records.length === 0 ? dc('div', { style: mono + 'font-size:10px;color:var(--text3);padding:20px;text-align:center' }, 'Nothing here yet.')
@@ -348,6 +358,9 @@
     c.append(modHeader('ULTRA TRAINING DATA', 'Ultra Data Collection · text · vision · voice'));
     if (U.err) c.append(note(U.err, 'var(--red,#f87171)'));
     if (U.msg) c.append(note(U.msg, 'var(--green,#4ade80)'));
+    const o = U.summary && U.summary.overall;
+    if (o && o.needs_review) c.append(note(o.needs_review + ' item(s) need your review. They are in the Review Queue below.', 'var(--yellow,#fbbf24)'));
+    if (o && o.unchecked > 0 && !U.poll) { U.poll = setTimeout(() => { U.poll = null; refresh(); }, 4000); }
     c.append(progressCard(), actionsCard(), collectCard(), listCard(), skippedCard());
     return c;
   };
