@@ -4791,6 +4791,13 @@ function goldenKindWhere(kind) {
 app.post('/api/regression/golden/import-vision', authenticate, authorize('records:write'), async (req, res) => {
   const { jsonl, difficulty = 'standard' } = req.body || {};
   if (typeof jsonl !== 'string' || !jsonl.trim()) return res.status(400).json({ error: 'jsonl (the text of eval.jsonl) is required' });
+  // Wrong-file guard: eval.json (one pretty-printed JSON document, e.g. training metrics) is not eval.jsonl (one example per line).
+  try {
+    const whole = JSON.parse(jsonl);
+    if (whole && typeof whole === 'object' && !Array.isArray(whole.messages)) {
+      return res.status(400).json({ error: 'This looks like a single JSON document (for example eval.json with training results), not the held-out dataset. Upload eval.jsonl: one example per line, each with an image.' });
+    }
+  } catch (_) { /* not one JSON document — expected for JSON Lines */ }
   const lines = jsonl.split('\n').map(l => l.trim()).filter(Boolean);
   if (lines.length > 500) return res.status(400).json({ error: `At most 500 examples per import (got ${lines.length}).` });
   try {
@@ -4823,6 +4830,9 @@ app.post('/api/regression/golden/import-vision', authenticate, authorize('record
         expectedOutput: expected, difficulty, tags: ['image', 'held-out'], sourceRecordId: rec.id, createdById: req.user?.id || null,
       }});
       have.add(rec.id); imported++; byDomain[rec.domain] = (byDomain[rec.domain] || 0) + 1;
+    }
+    if (imported === 0 && skipped.length > 0 && skipped.every(s => s.reason === 'no image reference found' || s.reason === 'not valid JSON')) {
+      return res.status(400).json({ error: `None of the ${skipped.length} lines contain an image, so this is not the image eval file (it may be the text dataset). Upload the held-out eval.jsonl from the Pro training run, the one whose examples have "type": "image".` });
     }
     res.json({ imported, skipped: skipped.length, skipped_detail: skipped.slice(0, 40), by_domain: byDomain });
   } catch (err) { res.status(500).json({ error: err.message }); }
