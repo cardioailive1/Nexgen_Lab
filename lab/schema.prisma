@@ -512,6 +512,7 @@ model UltraRecord {
   persistent    Boolean  @default(false)
   originalName  String?  @map("original_name")
   contentHash   String   @map("content_hash")
+  language      String   @default("en")   // ISO code of the spoken/written language
   width         Int?
   height        Int?
   durationMs    Int?     @map("duration_ms")

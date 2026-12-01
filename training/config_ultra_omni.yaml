@@ -1,0 +1,45 @@
+# NexGen Ultra — Qwen3-Omni-30B-A3B (text + vision + voice in)
+#
+# Run:  python train_omni_lora.py --config config_ultra_omni.yaml --data train.jsonl
+# Smoke test first:  ... --preview   (no GPU: shows rendered examples and the loss mask)
+#                    ... --max-steps 5   (a few real steps on the GPU)
+#
+# Hardware: the model card lists ~79 GB just to RUN it in BF16, so 1x80GB cannot train it.
+# Use one 141 GB GPU (H200) with use_4bit: false, or 2x80GB. use_4bit: true on 80GB is
+# untested for this MoE model; only try it with short audio and max_seq_len <= 2048.
+#
+# Only the "thinker" is trained (attention projections of its language model). The speech
+# output part (talker) and the audio/vision encoders stay frozen.
+
+base_model: "Qwen/Qwen3-Omni-30B-A3B-Instruct"
+
+train_file: "train.jsonl"
+eval_file: "eval.jsonl"
+audio_root: "."          # where audio/ and images/ from the exported ZIP live
+output_dir: "checkpoints/nexgen-ultra-v1"
+
+max_seq_len: 4096
+use_4bit: false
+
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.05
+# Applied to the thinker's own module tree (model.thinker), so names start with "model.layers".
+# The audio encoder ("audio_tower...") and vision encoder ("visual...") do not match.
+lora_target_regex: 'model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|o_proj)'
+
+assistant_only_loss: true
+chat_template_kwargs: {}
+
+learning_rate: 0.0001    # 5e-5 is safe but slow for LoRA; lower it if eval loss turns up
+num_train_epochs: 2
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+warmup_ratio: 0.03
+
+logging_steps: 5
+eval_steps: 50
+save_steps: 50
+save_total_limit: 2
+seed: 42
+report_to: "none"

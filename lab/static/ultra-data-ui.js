@@ -6,7 +6,7 @@
 
   const U = window.__ultra = {
     cfg: null, summary: null, list: null, skipped: null, loaded: false,
-    tab: 'text', domain: null, scope: '', busy: '', msg: null, err: null,
+    tab: 'text', domain: null, language: 'en', scope: '', busy: '', msg: null, err: null,
     text: { prompt: '', response: '' }, file: null, caption: '', transcript: '', reply: '', zip: null,
     rec: { on: false, ms: 0, blob: null, url: null, recorder: null, timer: null, stream: null },
     f: { modality: '', qc: 'attention', review: '', page: 0 }, showSkipped: false, edit: {}, groups: null,
@@ -15,6 +15,7 @@
   const mono = 'font-family:var(--mono);';
   const sel = 'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;' + mono + 'font-size:11px;outline:none';
   const area = sel + ';resize:vertical';
+  const LANGS = [['en','English'],['zh','Chinese'],['es','Spanish'],['fr','French'],['de','German'],['it','Italian'],['pt','Portuguese'],['ru','Russian'],['ja','Japanese'],['ko','Korean'],['ar','Arabic'],['hi','Hindi'],['id','Indonesian'],['th','Thai'],['vi','Vietnamese'],['tr','Turkish'],['ur','Urdu']];
   const MOD_LABEL = { text: 'TEXT', vision: 'VISION', voice: 'VOICE' };
   const MOD_ICON = { text: '✎', vision: '🖼', voice: '🎙' };
   const QC_COLOR = { passed: 'var(--green,#4ade80)', review: 'var(--yellow,#fbbf24)', failed: 'var(--red,#f87171)', unchecked: 'var(--text3)' };
@@ -72,12 +73,12 @@
 
   // ── Collection actions ─────────────────────────────────────────────────────
   const addText = run('Saving text', async () => {
-    await post('/api/ultra-data/text', { domain: U.domain, prompt: U.text.prompt, response: U.text.response });
+    await post('/api/ultra-data/text', { domain: U.domain, language: U.language, prompt: U.text.prompt, response: U.text.response });
     U.text = { prompt: '', response: '' }; U.msg = 'Text example saved.';
   });
   const addImage = run('Uploading image', async () => {
     if (!U.file) throw new Error('Choose an image first.');
-    const fd = new FormData(); fd.append('file', U.file); fd.append('domain', U.domain);
+    const fd = new FormData(); fd.append('file', U.file); fd.append('domain', U.domain); fd.append('language', U.language);
     if (U.caption.trim()) fd.append('caption', U.caption.trim());
     await postForm('/api/ultra-data/image', fd);
     U.file = null; U.caption = ''; U.msg = 'Image saved.';
@@ -85,7 +86,7 @@
   const addAudio = run('Uploading audio', async () => {
     const file = U.file || (U.rec.blob && new File([U.rec.blob], 'recording.' + (U.rec.blob.type.includes('mp4') ? 'm4a' : 'webm'), { type: U.rec.blob.type }));
     if (!file) throw new Error('Choose an audio file or record a clip first.');
-    const fd = new FormData(); fd.append('file', file); fd.append('domain', U.domain);
+    const fd = new FormData(); fd.append('file', file); fd.append('domain', U.domain); fd.append('language', U.language);
     if (U.transcript.trim()) fd.append('transcript', U.transcript.trim());
     if (U.reply.trim()) fd.append('response', U.reply.trim());
     const out = await postForm('/api/ultra-data/audio', fd);
@@ -94,7 +95,7 @@
   });
   const addZip = run('Importing ZIP', async () => {
     if (!U.zip) throw new Error('Choose a ZIP first.');
-    const fd = new FormData(); fd.append('file', U.zip); fd.append('domain', U.domain);
+    const fd = new FormData(); fd.append('file', U.zip); fd.append('domain', U.domain); fd.append('language', U.language);
     const out = await postForm('/api/ultra-data/upload-zip', fd);
     U.zip = null;
     U.msg = `${out.created} of ${out.total} imported.` + (out.skipped.length ? ' Skipped: ' + out.skipped.slice(0, 5).map(s => `${s.name} (${s.reason})`).join('; ') + (out.skipped.length > 5 ? ` and ${out.skipped.length - 5} more (see Skipped list).` : '') : '');
@@ -193,7 +194,7 @@
       !s ? dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…')
         : dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, ...s.by_modality.map(m => tallyBox(m, `${MOD_ICON[m.modality]} ${MOD_LABEL[m.modality]}`))),
       s && dc('div', { style: mono + 'font-size:9px;color:var(--text3);margin-top:12px;line-height:1.8' },
-        s.by_group.map(g => `${g.group_name}: ${g.modalities.text} text · ${g.modalities.vision} vision · ${g.modalities.voice} voice · ${g.approved} approved`).join('\n').split('\n').map(l => dc('div', {}, l))));
+        (s.by_language && s.by_language.length ? ['Languages: ' + s.by_language.map(l => l.language + ' ' + l.count).join(' · ')] : []).concat(s.by_group.map(g => `${g.group_name}: ${g.modalities.text} text · ${g.modalities.vision} vision · ${g.modalities.voice} voice · ${g.approved} approved`)).join('\n').split('\n').map(l => dc('div', {}, l))));
   }
 
   function actionsCard() {
@@ -227,7 +228,9 @@
     gsel.value = U.newGroup || (U.groups && U.groups[0] ? U.groups[0].id : '');
     const nameIn = dc('input', { type: 'text', placeholder: 'new domain, e.g. agriculture', style: sel.replace('width:100%', 'width:200px'), onInput: e => { U.newName = e.target.value; } });
     nameIn.value = U.newName || '';
-    return dc('div', {}, field('DOMAIN', el),
+    const lsel = dc('select', { style: sel, onChange: e => { U.language = e.target.value; } }, ...LANGS.map(([c, n]) => dc('option', { value: c }, `${n} (${c})`)));
+    lsel.value = U.language;
+    return dc('div', {}, field('DOMAIN', el), field('LANGUAGE (spoken or written in this item)', lsel),
       dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:-4px 0 10px' }, nameIn, gsel,
         btn('+ Add domain', 'btn-sm btn-muted', run('Adding domain', async () => {
           const g = await post('/api/ultra-data/domains', { domain: U.newName || '', group_id: gsel.value || U.newGroup || (U.groups[0] && U.groups[0].id) });
@@ -302,7 +305,7 @@
     return dc('div', { style: 'display:flex;gap:12px;padding:10px;border:1px solid var(--border);border-radius:6px' }, media,
       dc('div', { style: 'flex:1;min-width:0' },
         dc('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
-          dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, `${MOD_ICON[r.modality]} ${r.domain}${r.original_name ? ' · ' + r.original_name : ''}`),
+          dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, `${MOD_ICON[r.modality]} ${r.domain} · ${r.language || 'en'}${r.original_name ? ' · ' + r.original_name : ''}`),
           pill(r.qc_status.toUpperCase() + (r.qc_score != null ? ' ' + r.qc_score : ''), QC_COLOR[r.qc_status] || 'var(--text3)'),
           r.review_status !== 'pending' && pill(r.review_status.toUpperCase(), r.review_status === 'approved' ? 'var(--cyan,#00CFFF)' : 'var(--text3)')),
         ...fields, ...flagLines(r),
