@@ -290,9 +290,14 @@ module.exports = function registerUltraData(app, deps) {
     return { record: created, warnings };
   }
 
-  const pickDomain = (req, res) => {
+  // Ultra starts with every Pro vision domain; more can be added from the tab (stored in UltraDomain).
+  async function allGroups() {
+    const custom = await prisma.ultraDomain.findMany({ orderBy: { createdAt: 'asc' } });
+    return VISION_DOMAIN_GROUPS.map(g => ({ id: g.id, name: g.name, domains: [...g.domains, ...custom.filter(c => c.groupId === g.id).map(c => c.name)], custom: custom.filter(c => c.groupId === g.id).map(c => c.name) }));
+  }
+  const pickDomain = async (req, res) => {
     const domain = req.body.domain;
-    const group = findVisionGroupForDomain(domain);
+    const group = (await allGroups()).find(g => g.domains.includes(domain));
     if (!group) { res.status(400).json({ error: `'${domain}' is not a recognized training domain.` }); return null; }
     return { domain, group };
   };
@@ -304,6 +309,21 @@ module.exports = function registerUltraData(app, deps) {
     audio_processing: !!FFMPEG, transcription: !!sttProvider(), transcription_provider: sttProvider()?.name || null, ai_judge: !!anthropic,
     limits: { audio_min_s: AUDIO_MIN_MS / 1000, audio_max_s: AUDIO_MAX_MS / 1000, audio_max_mb: AUDIO_MAX_BYTES / 1048576, image_min_px: 200, zip_max_files: ZIP_MAX_FILES },
   }));
+
+  app.get('/api/ultra-data/groups', authenticate, async (req, res) => {
+    try { res.json(await allGroups()); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/ultra-data/domains', authenticate, async (req, res) => {
+    try {
+      const name = String(req.body?.domain || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      if (name.length < 2 || name.length > 60) return res.status(400).json({ error: 'Domain name must be 2-60 characters (letters, numbers, underscores).' });
+      const group = VISION_DOMAIN_GROUPS.find(g => g.id === req.body?.group_id);
+      if (!group) return res.status(400).json({ error: 'Choose a group for the new domain.' });
+      if ((await allGroups()).some(g => g.domains.includes(name))) return res.status(409).json({ error: `Domain '${name}' already exists.` });
+      await prisma.ultraDomain.create({ data: { name, groupId: group.id } });
+      res.json(await allGroups());
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
 
   app.get('/api/ultra-data/summary', authenticate, async (req, res) => {
     try {
@@ -356,7 +376,7 @@ module.exports = function registerUltraData(app, deps) {
 
   // Text
   app.post('/api/ultra-data/text', authenticate, async (req, res) => {
-    const d = pickDomain(req, res); if (!d) return;
+    const d = await pickDomain(req, res); if (!d) return;
     try {
       const out = await ingestText({ domain: d.domain, groupId: d.group.id, prompt: req.body.prompt, response: req.body.response, uploadedById: req.user?.id });
       if (out.error) return res.status(out.status).json({ error: out.error });
@@ -367,7 +387,7 @@ module.exports = function registerUltraData(app, deps) {
   // Vision
   app.post('/api/ultra-data/image', authenticate, uploader(imageUpload.single('file')), async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
-    const d = pickDomain(req, res); if (!d) return;
+    const d = await pickDomain(req, res); if (!d) return;
     try {
       const out = await ingestImage({ domain: d.domain, groupId: d.group.id, buffer: req.file.buffer, name: req.file.originalname, caption: (req.body.caption || '').trim(), uploadedById: req.user?.id });
       if (out.error) return res.status(out.status).json({ error: out.error });
@@ -378,7 +398,7 @@ module.exports = function registerUltraData(app, deps) {
   // Voice (file upload or in-browser recording; both arrive as a file)
   app.post('/api/ultra-data/audio', authenticate, uploader(audioUpload.single('file')), async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
-    const d = pickDomain(req, res); if (!d) return;
+    const d = await pickDomain(req, res); if (!d) return;
     try {
       const out = await ingestAudio({ domain: d.domain, groupId: d.group.id, buffer: req.file.buffer, name: req.file.originalname || 'recording.webm', transcript: req.body.transcript, response: req.body.response, uploadedById: req.user?.id });
       if (out.error) return res.status(out.status).json({ error: out.error });
@@ -390,7 +410,7 @@ module.exports = function registerUltraData(app, deps) {
   // "<name>.reply.txt" holds an optional assistant reply for audio.
   app.post('/api/ultra-data/upload-zip', authenticate, uploader(zipUpload.single('file')), async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
-    const d = pickDomain(req, res); if (!d) return;
+    const d = await pickDomain(req, res); if (!d) return;
     try {
       const AdmZip = require('adm-zip');
       const entries = new AdmZip(req.file.buffer).getEntries().filter(e => !e.isDirectory && !/(^|\/)(__MACOSX|\.)/.test(e.entryName));

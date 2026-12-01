@@ -54,7 +54,7 @@
   async function loadAll() {
     U.loaded = true;
     try {
-      [U.cfg, U.groups] = await Promise.all([get('/api/ultra-data/config'), get('/api/vision-data/groups')]);
+      [U.cfg, U.groups] = await Promise.all([get('/api/ultra-data/config'), get('/api/ultra-data/groups')]);
       if (!U.domain && U.groups.length) U.domain = U.groups[0].domains[0];
     } catch (e) { U.err = e.message; }
     await refresh();
@@ -223,7 +223,16 @@
     const el = dc('select', { style: sel, onChange: e => { U.domain = e.target.value; } });
     (U.groups || []).forEach(g => g.domains.forEach(d => el.append(dc('option', { value: d }, `${d} (${g.name})`))));
     el.value = U.domain || '';
-    return field('DOMAIN', el);
+    const gsel = dc('select', { style: sel.replace('width:100%', 'width:auto'), onChange: e => { U.newGroup = e.target.value; } }, ...(U.groups || []).map(g => dc('option', { value: g.id }, g.name)));
+    gsel.value = U.newGroup || (U.groups && U.groups[0] ? U.groups[0].id : '');
+    const nameIn = dc('input', { type: 'text', placeholder: 'new domain, e.g. agriculture', style: sel.replace('width:100%', 'width:200px'), onInput: e => { U.newName = e.target.value; } });
+    nameIn.value = U.newName || '';
+    return dc('div', {}, field('DOMAIN', el),
+      dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:-4px 0 10px' }, nameIn, gsel,
+        btn('+ Add domain', 'btn-sm btn-muted', run('Adding domain', async () => {
+          const g = await post('/api/ultra-data/domains', { domain: U.newName || '', group_id: gsel.value || U.newGroup || (U.groups[0] && U.groups[0].id) });
+          U.groups = g; const n = U.newName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); U.domain = n; U.newName = ''; U.msg = `Domain '${n}' added.`;
+        }), !!U.busy)));
   }
   const fileInput = (accept, onPick, label) => dc('input', { type: 'file', accept, style: sel.replace('width:100%;', 'width:100%;') + ';font-size:10px', onChange: e => { onPick(e.target.files?.[0] || null); render(); } });
   const ta = (rows, val, onIn, ph) => { const el = dc('textarea', { rows, style: area, placeholder: ph || '', onInput: e => onIn(e.target.value) }); el.value = val; return el; };
