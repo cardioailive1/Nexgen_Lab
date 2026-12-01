@@ -216,6 +216,30 @@ module.exports = function registerUltraData(app, deps) {
     return prisma.ultraRecord.update({ where: { id: r.id }, data: { qcStatus: status, qcScore: score, qcFlags: JSON.stringify(flags) } });
   }
 
+  // ── Background quality check ───────────────────────────────────────────────
+  // Anything with content and no check yet is checked automatically, one batch at a time. Items that fail
+  // or get warnings land in the review queue ("Needs review"); clean ones wait for approval.
+  let sweeping = false, again = false;
+  async function sweep() {
+    if (sweeping) { again = true; return; }   // a kick during a sweep must not be lost
+    sweeping = true;
+    try {
+      for (let i = 0; i < 100; i++) {
+        again = false;
+        const batch = await prisma.ultraRecord.findMany({ where: { contentStatus: 'ready', qcStatus: 'unchecked' }, take: 10, orderBy: { createdAt: 'asc' } });
+        if (!batch.length) { if (again) continue; break; }
+        for (const r of batch) {
+          try { await runQualityCheck(r); }
+          catch (e) { console.error('Ultra background check failed', r.id, e.message); try { await prisma.ultraRecord.update({ where: { id: r.id }, data: { qcStatus: 'review', qcFlags: JSON.stringify([flag('warn', 'check_error', 'The automatic check could not finish; run it again.')]) } }); } catch (_) {} }
+        }
+      }
+    } catch (e) { console.error('Ultra sweep error:', e.message); }
+    finally { sweeping = false; }
+  }
+  const kick = () => setImmediate(sweep);
+  const timer = setInterval(sweep, 30000); if (timer.unref) timer.unref();
+  kick();
+
   // Edits to content invalidate the old check and any approval.
   const invalidate = { qcStatus: 'unchecked', qcScore: null, qcFlags: null, reviewStatus: 'pending' };
 
@@ -244,6 +268,7 @@ module.exports = function registerUltraData(app, deps) {
     const promptDupe = await prisma.ultraRecord.findFirst({ where: { modality: 'text', contentHash: hash }, select: { id: true } });
     if (promptDupe) { await logSkip({ modality: 'text', domain, groupId, sourceName: sourceName || p.slice(0, 40), reason: 'Exact duplicate of an existing text example.', duplicateOfId: promptDupe.id, uploadedById }); return { error: 'This exact example already exists.', status: 409 }; }
     const rec = await prisma.ultraRecord.create({ data: { modality: 'text', domain, groupId, contentHash: hash, prompt: p, response: a, contentStatus: 'ready', uploadedById: uploadedById || null } });
+    kick();
     return { record: rec };
   }
 
@@ -258,6 +283,7 @@ module.exports = function registerUltraData(app, deps) {
       width: check.width, height: check.height, response: caption || null, contentStatus: caption ? 'ready' : 'pending',
       sourceDoc: sourceDoc || null, uploadedById: uploadedById || null,
     } });
+    kick();
     return { record: rec };
   }
 
@@ -287,6 +313,7 @@ module.exports = function registerUltraData(app, deps) {
     if (a.maxDb != null && a.maxDb >= AUDIO_CLIP_DB) warnings.push(flag('warn', 'clipping', `Audio peaks at ${a.maxDb.toFixed(1)} dB; it may be clipped/distorted.`));
     if (a.meanDb != null && a.meanDb < -40) warnings.push(flag('warn', 'quiet', `Audio is very quiet (mean ${a.meanDb.toFixed(0)} dB).`));
     if (warnings.length) await prisma.ultraRecord.update({ where: { id: rec.id }, data: { qcFlags: JSON.stringify(warnings) } });
+    kick();
     return { record: created, warnings };
   }
 
@@ -331,6 +358,7 @@ module.exports = function registerUltraData(app, deps) {
       const tally = rs => ({
         total: rs.length, awaiting_content: rs.filter(r => r.contentStatus !== 'ready').length,
         unchecked: rs.filter(r => r.contentStatus === 'ready' && r.qcStatus === 'unchecked').length,
+        needs_review: rs.filter(r => (r.qcStatus === 'failed' || r.qcStatus === 'review') && r.reviewStatus === 'pending').length,
         passed: rs.filter(r => r.qcStatus === 'passed').length, review: rs.filter(r => r.qcStatus === 'review').length,
         failed: rs.filter(r => r.qcStatus === 'failed').length, approved: rs.filter(r => r.reviewStatus === 'approved').length,
       });
@@ -356,6 +384,7 @@ module.exports = function registerUltraData(app, deps) {
     try {
       const where = {};
       for (const [q, k] of [['modality', 'modality'], ['group_id', 'groupId'], ['domain', 'domain'], ['qc', 'qcStatus'], ['review', 'reviewStatus']]) if (req.query[q]) where[k] = String(req.query[q]);
+      if (where.qcStatus === 'attention') { where.qcStatus = { in: ['failed', 'review'] }; where.reviewStatus = 'pending'; }   // the review queue
       const take = Math.min(parseInt(req.query.limit) || 50, 200), skip = parseInt(req.query.offset) || 0;
       const [rows, total] = await Promise.all([prisma.ultraRecord.findMany({ where, orderBy: { createdAt: 'desc' }, take, skip }), prisma.ultraRecord.count({ where })]);
       res.json({ total, records: rows.map(toDto) });
@@ -444,6 +473,7 @@ module.exports = function registerUltraData(app, deps) {
       else if (r.modality === 'voice') data = { transcript: await transcribeWav(await readVisionImageBuffer(r)) };
       else return res.status(400).json({ error: 'Text records need no generation.' });
       const updated = await prisma.ultraRecord.update({ where: { id: r.id }, data: { ...data, contentStatus: 'ready', ...invalidate } });
+      kick();
       res.json(toDto(updated));
     } catch (e) { res.status(r.modality === 'voice' && /_API_KEY/.test(e.message) ? 503 : 500).json({ error: e.message }); }
   });
@@ -466,6 +496,7 @@ module.exports = function registerUltraData(app, deps) {
         done++;
       } catch (e) { failed++; lastError = e.message; if (/_API_KEY/.test(e.message)) break; }
     }
+    if (done) kick();
     res.json({ processed: done, failed, remaining: Math.max(0, remainingBefore - done), last_error: lastError });
   });
 
@@ -509,7 +540,9 @@ module.exports = function registerUltraData(app, deps) {
         }
         data.reviewStatus = b.review_status;
       }
-      res.json(toDto(await prisma.ultraRecord.update({ where: { id: r.id }, data })));
+      const saved = await prisma.ultraRecord.update({ where: { id: r.id }, data });
+      if (editing) kick();
+      res.json(toDto(saved));
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 

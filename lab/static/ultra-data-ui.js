@@ -9,7 +9,7 @@
     tab: 'text', domain: null, scope: '', busy: '', msg: null, err: null,
     text: { prompt: '', response: '' }, file: null, caption: '', transcript: '', reply: '', zip: null,
     rec: { on: false, ms: 0, blob: null, url: null, recorder: null, timer: null, stream: null },
-    f: { modality: '', qc: '', review: '', page: 0 }, showSkipped: false, edit: {}, groups: null,
+    f: { modality: '', qc: 'attention', review: '', page: 0 }, showSkipped: false, edit: {}, groups: null,
   };
   const PAGE = 20;
   const mono = 'font-family:var(--mono);';
@@ -211,11 +211,11 @@
       field('SCOPE', scopeEl),
       dc('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' },
         btn('✎ Generate Captions / Transcripts', 'btn-sm btn-cyan', generateAll, b),
-        btn('✔ Run Quality Check', 'btn-sm btn-cyan', checkAll, b),
+        btn('✔ Re-run Checks Now', 'btn-sm btn-muted', checkAll, b),
         btn('★ Approve All Passed', 'btn-sm btn-cyan', approvePassed, b),
         dc('a', { href: base() + '/api/ultra-data/export' + (U.scope ? '?modality=' + U.scope : ''), style: 'text-decoration:none' }, btn('⬇ Export Approved', 'btn-sm btn-muted'))),
       dc('div', { style: mono + 'font-size:9px;color:var(--text3);margin-top:10px;line-height:1.7' },
-        'The quality check applies hard rules (text length, duplicates, placeholders; image size and caption sanity; audio duration 1-120 s, decodable, not silent, transcript length vs. duration) and an AI judge score. FAILED items cannot be approved. REVIEW items (warnings) need your decision.'),
+        'Checks run automatically after every upload, caption and edit. They apply hard rules (text length, duplicates, placeholders; image size and caption sanity; audio duration 1-120 s, decodable, not silent, transcript length vs. duration) and an AI judge score. FAILED items cannot be approved. REVIEW items (warnings) need your decision.'),
       U.busy && dc('div', { style: mono + 'font-size:10px;color:var(--cyan,#00CFFF);margin-top:10px' }, '⟳ ' + U.busy));
   }
 
@@ -326,9 +326,10 @@
     const l = U.list;
     return card(
       dc('div', { className: 'card-label' }, 'REVIEW QUEUE', l ? ` (${l.total})` : ''),
+      hint('Quality checks run automatically in the background. Anything that fails or gets a warning appears here. Fix the text or transcript and it is re-checked on its own, or reject it. Clean items wait under "Passed" for approval.'),
       dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px' },
         filterSelect('modality', [['', 'All types'], ['text', 'Text'], ['vision', 'Vision'], ['voice', 'Voice']]),
-        filterSelect('qc', [['', 'Any check result'], ['unchecked', 'Unchecked'], ['passed', 'Passed'], ['review', 'Needs review'], ['failed', 'Failed']]),
+        filterSelect('qc', [['attention', 'Needs review (failed + warnings)'], ['', 'Any check result'], ['unchecked', 'Unchecked'], ['passed', 'Passed'], ['review', 'Needs review'], ['failed', 'Failed']]),
         filterSelect('review', [['', 'Any decision'], ['pending', 'Undecided'], ['approved', 'Approved'], ['rejected', 'Rejected']])),
       !l ? dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…')
         : l.records.length === 0 ? dc('div', { style: mono + 'font-size:10px;color:var(--text3);padding:20px;text-align:center' }, 'Nothing here yet.')
@@ -357,6 +358,9 @@
     c.append(modHeader('ULTRA TRAINING DATA', 'Ultra Data Collection · text · vision · voice'));
     if (U.err) c.append(note(U.err, 'var(--red,#f87171)'));
     if (U.msg) c.append(note(U.msg, 'var(--green,#4ade80)'));
+    const o = U.summary && U.summary.overall;
+    if (o && o.needs_review) c.append(note(o.needs_review + ' item(s) need your review. They are in the Review Queue below.', 'var(--yellow,#fbbf24)'));
+    if (o && o.unchecked > 0 && !U.poll) { U.poll = setTimeout(() => { U.poll = null; refresh(); }, 4000); }
     c.append(progressCard(), actionsCard(), collectCard(), listCard(), skippedCard());
     return c;
   };
