@@ -1,3 +1,6 @@
+# NOTE: the current Ultra plan uses Qwen3-Omni-30B-A3B. See config_ultra_omni.yaml and ULTRA_TRAINING.md.
+# This file is the older 397B plan and is kept for reference only.
+
 # NexGen Ultra — largest available tier
 #
 # Base: Qwen3.5-397B-A17B (MoE: 397B total / 17B active params per
