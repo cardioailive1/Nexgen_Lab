@@ -1,0 +1,547 @@
+'use strict';
+// NexGen Ultra training-data collection: text + vision + voice.
+// Mirrors the Pro Vision Data flow (upload -> hard ingest checks -> content
+// generation -> quality check -> review -> export) for all three modalities.
+// Registered from server.js:  require('./ultra-data')(app, deps)
+
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
+const multer = require('multer');
+
+// ── Limits (the quality bar for ingest) ──────────────────────────────────────
+const AUDIO_MAX_BYTES = 25 * 1024 * 1024;
+const AUDIO_MIN_MS = 1000;
+const AUDIO_MAX_MS = 120 * 1000;
+const AUDIO_SILENCE_DB = -50;          // mean volume below this = effectively silent
+const AUDIO_CLIP_DB = -1;              // max volume at/above this = likely clipped
+const TEXT_MIN_PROMPT = 10;
+const TEXT_MIN_RESPONSE = 30;
+const TEXT_MAX_CHARS = 20000;
+const CAPTION_MIN = 40;
+const TRANSCRIPT_MIN_WORDS = 3;
+const ZIP_MAX_FILES = 200;
+const MODALITIES = ['text', 'vision', 'voice'];
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
+const AUDIO_EXTS = ['.wav', '.mp3', '.m4a', '.mp4', '.webm', '.ogg', '.oga', '.opus', '.flac', '.aac'];
+
+let FFMPEG = null;
+try { FFMPEG = require('ffmpeg-static'); } catch (_) { FFMPEG = null; }
+
+function run(bin, args, timeout = 60000) {
+  return new Promise((resolve) => {
+    execFile(bin, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+const flag = (level, code, message) => ({ level, code, message });   // level: fail | warn
+
+module.exports = function registerUltraData(app, deps) {
+  const {
+    prisma, authenticate, anthropic, storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
+    validateAndHashVisionImage, VISION_DOMAIN_GROUPS, findVisionGroupForDomain, buildVisionCaptionPrompt,
+  } = deps;
+
+  const memUpload = (maxBytes, filter) => multer({
+    storage: multer.memoryStorage(), limits: { fileSize: maxBytes },
+    fileFilter: (req, file, cb) => { const ok = filter(file); cb(ok ? null : new Error('Unsupported file type: ' + file.originalname), ok); },
+  });
+  const extOf = f => path.extname(f.originalname || '').toLowerCase();
+  const imageUpload = memUpload(20 * 1024 * 1024, f => IMAGE_EXTS.includes(extOf(f)) || /^image\/(jpeg|png|webp)$/.test(f.mimetype));
+  const audioUpload = memUpload(AUDIO_MAX_BYTES, f => AUDIO_EXTS.includes(extOf(f)) || /^audio\//.test(f.mimetype) || f.mimetype === 'video/webm');
+  const zipUpload = memUpload(300 * 1024 * 1024, f => extOf(f) === '.zip' || /zip/.test(f.mimetype));
+
+  const sha = buf => crypto.createHash('sha256').update(buf).digest('hex');
+  const normText = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const words = s => (String(s || '').trim().match(/\S+/g) || []).length;
+  const parseFlags = r => { try { return JSON.parse(r.qcFlags || '[]'); } catch (_) { return []; } };
+
+  const toDto = r => ({
+    id: r.id, modality: r.modality, domain: r.domain, group_id: r.groupId,
+    group_name: VISION_DOMAIN_GROUPS.find(g => g.id === r.groupId)?.name || r.groupId,
+    original_name: r.originalName, has_media: !!r.storageKey, width: r.width, height: r.height,
+    duration_ms: r.durationMs, prompt: r.prompt, response: r.response, transcript: r.transcript,
+    content_status: r.contentStatus, qc_status: r.qcStatus, qc_score: r.qcScore, qc_flags: parseFlags(r),
+    review_status: r.reviewStatus, source_doc: r.sourceDoc, created_at: r.createdAt,
+  });
+
+  async function logSkip({ modality, domain, groupId, sourceName, reason, duplicateOfId, uploadedById }) {
+    return prisma.ultraSkipped.create({ data: { modality, domain, groupId, sourceName: sourceName || 'unnamed', reason, duplicateOfId: duplicateOfId || null, uploadedById: uploadedById || null } });
+  }
+  const dupeOf = async (hash) => prisma.ultraRecord.findFirst({ where: { contentHash: hash }, select: { id: true } });
+
+  async function storeBuffer(buf, ext) {
+    const filename = `ultra-${crypto.randomBytes(8).toString('hex')}${ext}`;
+    const tmp = path.join(GENERATED_DIR, filename);
+    fs.writeFileSync(tmp, buf);
+    return storeGeneratedFile(tmp, filename);
+  }
+
+  // ── Audio: decode -> 16 kHz mono WAV, measure duration and loudness ─────────
+  async function analyzeAudio(buffer, origName) {
+    if (!FFMPEG) return { ok: false, reason: 'Audio processing is unavailable on this server (ffmpeg missing).' };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ultra-aud-'));
+    const inPath = path.join(dir, 'in' + (path.extname(origName || '') || '.bin'));
+    const outPath = path.join(dir, 'out.wav');
+    try {
+      fs.writeFileSync(inPath, buffer);
+      const conv = await run(FFMPEG, ['-v', 'error', '-y', '-i', inPath, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', outPath], 120000);
+      if (conv.err || !fs.existsSync(outPath)) return { ok: false, reason: 'File is not decodable audio: ' + (conv.stderr.trim().split('\n').pop() || 'unknown error') };
+      const wav = fs.readFileSync(outPath);
+      const durationMs = Math.round(Math.max(0, wav.length - 44) / 32000 * 1000);   // 16 kHz * 2 bytes
+      const vol = await run(FFMPEG, ['-hide_banner', '-nostats', '-i', outPath, '-af', 'volumedetect', '-f', 'null', '-'], 60000);
+      const mean = /mean_volume:\s*(-?[\d.]+|-inf)\s*dB/.exec(vol.stderr);
+      const max = /max_volume:\s*(-?[\d.]+|-inf)\s*dB/.exec(vol.stderr);
+      const num = m => (m ? (m[1] === '-inf' ? -120 : parseFloat(m[1])) : null);
+      return { ok: true, wav, durationMs, meanDb: num(mean), maxDb: num(max) };
+    } catch (e) {
+      return { ok: false, reason: 'Audio processing failed: ' + e.message };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // ── Speech-to-text (optional: needs OPENAI_API_KEY) ──────────────────────────
+  // Provider: GROQ_API_KEY (whisper-large-v3, cheap) or OPENAI_API_KEY (whisper-1). Groq wins if both are set.
+  const sttProvider = () => process.env.GROQ_API_KEY
+    ? { name: 'groq', apiKey: process.env.GROQ_API_KEY, baseURL: 'https://api.groq.com/openai/v1', model: process.env.ULTRA_STT_MODEL || 'whisper-large-v3' }
+    : process.env.OPENAI_API_KEY ? { name: 'openai', apiKey: process.env.OPENAI_API_KEY, baseURL: undefined, model: process.env.ULTRA_STT_MODEL || 'whisper-1' } : null;
+  async function transcribeWav(wavBuffer) {
+    const p = sttProvider();
+    if (!p) throw new Error('Automatic transcription needs GROQ_API_KEY or OPENAI_API_KEY on the server. Type or paste the transcript instead.');
+    const OpenAI = require('openai');
+    const client = new OpenAI({ apiKey: p.apiKey, baseURL: p.baseURL });
+    const file = await OpenAI.toFile(wavBuffer, 'clip.wav', { type: 'audio/wav' });
+    const out = await client.audio.transcriptions.create({ file, model: p.model });
+    return (out.text || '').trim();
+  }
+
+  // ── Quality check: deterministic rules, then an AI judge ────────────────────
+  // Hard failures (fail) block approval; warnings (warn) push to manual review.
+  function ruleChecks(r) {
+    const f = [];
+    if (r.modality === 'text') {
+      const p = (r.prompt || '').trim(), a = (r.response || '').trim();
+      if (p.length < TEXT_MIN_PROMPT) f.push(flag('fail', 'prompt_short', `Prompt under ${TEXT_MIN_PROMPT} characters.`));
+      if (a.length < TEXT_MIN_RESPONSE) f.push(flag('fail', 'response_short', `Response under ${TEXT_MIN_RESPONSE} characters.`));
+      if (p.length > TEXT_MAX_CHARS || a.length > TEXT_MAX_CHARS) f.push(flag('fail', 'too_long', `Prompt or response over ${TEXT_MAX_CHARS} characters.`));
+      if (p && normText(p) === normText(a)) f.push(flag('fail', 'echo', 'Response is identical to the prompt.'));
+      if (/lorem ipsum|\[insert|\bTODO\b|<placeholder>/i.test(p + ' ' + a)) f.push(flag('fail', 'placeholder', 'Contains placeholder text.'));
+      if (/as an ai language model|i('| a)m sorry, but i (can('|no)t|am unable)/i.test(a)) f.push(flag('warn', 'boilerplate', 'Response contains refusal/boilerplate wording.'));
+      if (a.length >= TEXT_MIN_RESPONSE && !/[.!?)"'`\]}\d]\s*$/.test(a)) f.push(flag('warn', 'truncated', 'Response does not end cleanly; it may be cut off.'));
+    } else if (r.modality === 'vision') {
+      const c = (r.response || '').trim();
+      if (!c) f.push(flag('fail', 'no_caption', 'No caption yet.'));
+      else {
+        if (c.length < CAPTION_MIN) f.push(flag('fail', 'caption_short', `Caption under ${CAPTION_MIN} characters.`));
+        if (c.length > 4000) f.push(flag('warn', 'caption_long', 'Caption is unusually long.'));
+        if (/i (can('|no)t|am unable to) (see|view|open|access)|no image (was )?(provided|attached)|unable to (see|view) (the|this) image/i.test(c)) f.push(flag('fail', 'caption_refusal', 'Caption says the image could not be seen.'));
+        if (!/[.!?)"']\s*$/.test(c)) f.push(flag('warn', 'truncated', 'Caption does not end cleanly; it may be cut off.'));
+      }
+    } else if (r.modality === 'voice') {
+      const t = (r.transcript || '').trim();
+      if (r.durationMs != null) {
+        if (r.durationMs < AUDIO_MIN_MS) f.push(flag('fail', 'too_short', 'Clip is under 1 second.'));
+        if (r.durationMs > AUDIO_MAX_MS) f.push(flag('fail', 'too_long', 'Clip is over 120 seconds.'));
+      }
+      if (!t) f.push(flag('fail', 'no_transcript', 'No transcript yet.'));
+      else {
+        const n = words(t);
+        if (n < TRANSCRIPT_MIN_WORDS) f.push(flag('fail', 'transcript_short', `Transcript has fewer than ${TRANSCRIPT_MIN_WORDS} words.`));
+        if (r.durationMs) {
+          const wps = n / (r.durationMs / 1000);
+          if (wps > 6) f.push(flag('warn', 'transcript_too_dense', `Transcript has ${wps.toFixed(1)} words/second; it looks too long for the audio.`));
+          if (wps < 0.4 && r.durationMs > 5000) f.push(flag('warn', 'transcript_too_sparse', `Only ${wps.toFixed(2)} words/second; the transcript may miss most of the speech.`));
+        }
+      }
+      if (r.response && r.response.trim().length < 20) f.push(flag('warn', 'response_short', 'Assistant response is under 20 characters.'));
+    }
+    return f;
+  }
+
+  async function judge(r) {
+    if (!anthropic) return null;
+    let content;
+    const rubric = 'Rate this training example for a domain-specific AI model from 1 (unusable) to 5 (excellent). ' +
+      'Judge accuracy, specificity, domain relevance and whether it would teach good behavior. Reply with JSON only: {"score":<1-5>,"issue":"<one short sentence, empty if none>"}.\n';
+    try {
+      if (r.modality === 'text') {
+        content = [{ type: 'text', text: `${rubric}Domain: ${r.domain}\n\nUSER:\n${r.prompt}\n\nASSISTANT:\n${r.response}` }];
+      } else if (r.modality === 'vision') {
+        const buf = await readVisionImageBuffer(r);
+        const ext = path.extname(r.originalName || '').toLowerCase();
+        const mt = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        content = [
+          { type: 'image', source: { type: 'base64', media_type: mt, data: buf.toString('base64') } },
+          { type: 'text', text: `${rubric}Domain: ${r.domain}. The caption below should accurately describe the image above.\n\nCAPTION:\n${r.response}` },
+        ];
+      } else {
+        content = [{ type: 'text', text: `${rubric}Domain: ${r.domain}. This is the transcript of a spoken clip (${Math.round((r.durationMs || 0) / 1000)} s). Judge whether it reads as clean, plausible, correctly punctuated speech for this domain${r.response ? ', and whether the assistant reply answers it well' : ''}.\n\nTRANSCRIPT:\n${r.transcript}${r.response ? `\n\nASSISTANT REPLY:\n${r.response}` : ''}` }];
+      }
+      const msg = await anthropic.messages.create({ model: 'claude-sonnet-4-6', max_tokens: 200, messages: [{ role: 'user', content }] });
+      const m = /\{[\s\S]*\}/.exec(msg.content[0]?.text || '');
+      if (!m) return null;
+      const j = JSON.parse(m[0]);
+      const score = Math.max(1, Math.min(5, Math.round(Number(j.score))));
+      return Number.isFinite(score) ? { score, issue: String(j.issue || '').slice(0, 300) } : null;
+    } catch (e) {
+      console.error('Ultra judge failed for', r.id, e.message);
+      return null;
+    }
+  }
+
+  async function runQualityCheck(r, { useJudge = true } = {}) {
+    const flags = ruleChecks(r);
+    // Re-check duplicates for text content (media duplicates are caught at ingest by hash).
+    const hasFail = flags.some(x => x.level === 'fail');
+    let judged = null;
+    if (useJudge && !hasFail) {
+      judged = await judge(r);
+      if (judged) {
+        if (judged.score <= 2) flags.push(flag('fail', 'judge_low', `AI judge ${judged.score}/5: ${judged.issue || 'low quality'}`));
+        else if (judged.score === 3) flags.push(flag('warn', 'judge_mid', `AI judge 3/5: ${judged.issue || 'borderline quality'}`));
+      } else if (anthropic) {
+        flags.push(flag('warn', 'judge_unavailable', 'AI judge could not score this item.'));
+      }
+    }
+    const fails = flags.filter(x => x.level === 'fail').length;
+    const warns = flags.filter(x => x.level === 'warn').length;
+    const status = fails ? 'failed' : warns ? 'review' : 'passed';
+    let score = judged ? judged.score * 20 : 80;
+    score = Math.max(0, Math.min(100, score - fails * 40 - warns * 10));
+    return prisma.ultraRecord.update({ where: { id: r.id }, data: { qcStatus: status, qcScore: score, qcFlags: JSON.stringify(flags) } });
+  }
+
+  // Edits to content invalidate the old check and any approval.
+  const invalidate = { qcStatus: 'unchecked', qcScore: null, qcFlags: null, reviewStatus: 'pending' };
+
+  async function captionImage(r) {
+    if (!anthropic) throw new Error('ANTHROPIC_API_KEY is not configured on this server.');
+    const group = VISION_DOMAIN_GROUPS.find(g => g.id === r.groupId);
+    const buf = await readVisionImageBuffer(r);
+    const ext = path.extname(r.originalName || '').toLowerCase();
+    const mt = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const msg = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6', max_tokens: 500,
+      messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: mt, data: buf.toString('base64') } },
+        { type: 'text', text: buildVisionCaptionPrompt(r.domain, group?.caption_hint || 'relevant visual content') },
+      ] }],
+    });
+    return (msg.content[0]?.text || '').trim();
+  }
+
+  // ── Ingest helpers shared by single uploads and ZIP import ───────────────────
+  async function ingestText({ domain, groupId, prompt, response, uploadedById, sourceName }) {
+    const p = String(prompt || '').trim(), a = String(response || '').trim();
+    const early = ruleChecks({ modality: 'text', prompt: p, response: a }).filter(x => x.level === 'fail');
+    if (early.length) { await logSkip({ modality: 'text', domain, groupId, sourceName: sourceName || p.slice(0, 40), reason: early.map(x => x.message).join(' '), uploadedById }); return { error: early.map(x => x.message).join(' '), status: 400 }; }
+    const hash = sha(Buffer.from(normText(p) + '\n' + normText(a)));
+    const promptDupe = await prisma.ultraRecord.findFirst({ where: { modality: 'text', contentHash: hash }, select: { id: true } });
+    if (promptDupe) { await logSkip({ modality: 'text', domain, groupId, sourceName: sourceName || p.slice(0, 40), reason: 'Exact duplicate of an existing text example.', duplicateOfId: promptDupe.id, uploadedById }); return { error: 'This exact example already exists.', status: 409 }; }
+    const rec = await prisma.ultraRecord.create({ data: { modality: 'text', domain, groupId, contentHash: hash, prompt: p, response: a, contentStatus: 'ready', uploadedById: uploadedById || null } });
+    return { record: rec };
+  }
+
+  async function ingestImage({ domain, groupId, buffer, name, caption, uploadedById, sourceDoc }) {
+    const check = await validateAndHashVisionImage(buffer);
+    if (!check.valid) { await logSkip({ modality: 'vision', domain, groupId, sourceName: name, reason: check.reason, uploadedById }); return { error: check.reason, status: 400 }; }
+    const d = await dupeOf(check.hash);
+    if (d) { await logSkip({ modality: 'vision', domain, groupId, sourceName: name, reason: 'Exact duplicate of an existing record.', duplicateOfId: d.id, uploadedById }); return { error: 'This exact image has already been uploaded.', status: 409 }; }
+    const { storageKey, persistent } = await storeBuffer(buffer, path.extname(name) || '.jpg');
+    const rec = await prisma.ultraRecord.create({ data: {
+      modality: 'vision', domain, groupId, storageKey, persistent, originalName: name, contentHash: check.hash,
+      width: check.width, height: check.height, response: caption || null, contentStatus: caption ? 'ready' : 'pending',
+      sourceDoc: sourceDoc || null, uploadedById: uploadedById || null,
+    } });
+    return { record: rec };
+  }
+
+  async function ingestAudio({ domain, groupId, buffer, name, transcript, response, uploadedById, sourceDoc }) {
+    const hash = sha(buffer);
+    const d = await dupeOf(hash);
+    if (d) { await logSkip({ modality: 'voice', domain, groupId, sourceName: name, reason: 'Exact duplicate of an existing clip.', duplicateOfId: d.id, uploadedById }); return { error: 'This exact audio clip has already been uploaded.', status: 409 }; }
+    const a = await analyzeAudio(buffer, name);
+    const fail = async reason => { await logSkip({ modality: 'voice', domain, groupId, sourceName: name, reason, uploadedById }); return { error: reason, status: 400 }; };
+    if (!a.ok) return fail(a.reason);
+    if (a.durationMs < AUDIO_MIN_MS) return fail(`Clip too short (${(a.durationMs / 1000).toFixed(1)} s); minimum is 1 s.`);
+    if (a.durationMs > AUDIO_MAX_MS) return fail(`Clip too long (${Math.round(a.durationMs / 1000)} s); maximum is 120 s.`);
+    if (a.meanDb != null && a.meanDb < AUDIO_SILENCE_DB) return fail(`Clip is silent or nearly silent (mean ${a.meanDb.toFixed(0)} dB).`);
+    const { storageKey, persistent } = await storeBuffer(a.wav, '.wav');
+    const t = (transcript || '').trim();
+    const rec = await prisma.ultraRecord.create({ data: {
+      modality: 'voice', domain, groupId, storageKey, persistent, originalName: name, contentHash: hash,
+      durationMs: a.durationMs, sampleRate: 16000, transcript: t || null, response: (response || '').trim() || null,
+      contentStatus: t ? 'ready' : 'pending', sourceDoc: sourceDoc || null, uploadedById: uploadedById || null,
+    } });
+    let created = rec;
+    if (!t && sttProvider()) {   // no transcript supplied: transcribe now; on failure the clip stays pending
+      try { created = await prisma.ultraRecord.update({ where: { id: rec.id }, data: { transcript: await transcribeWav(a.wav), contentStatus: 'ready' } }); }
+      catch (e) { console.error('Auto-transcribe failed for', rec.id, e.message); }
+    }
+    const warnings = [];
+    if (a.maxDb != null && a.maxDb >= AUDIO_CLIP_DB) warnings.push(flag('warn', 'clipping', `Audio peaks at ${a.maxDb.toFixed(1)} dB; it may be clipped/distorted.`));
+    if (a.meanDb != null && a.meanDb < -40) warnings.push(flag('warn', 'quiet', `Audio is very quiet (mean ${a.meanDb.toFixed(0)} dB).`));
+    if (warnings.length) await prisma.ultraRecord.update({ where: { id: rec.id }, data: { qcFlags: JSON.stringify(warnings) } });
+    return { record: created, warnings };
+  }
+
+  const pickDomain = (req, res) => {
+    const domain = req.body.domain;
+    const group = findVisionGroupForDomain(domain);
+    if (!group) { res.status(400).json({ error: `'${domain}' is not a recognized training domain.` }); return null; }
+    return { domain, group };
+  };
+  const uploader = (mw) => (req, res, next) => mw(req, res, err => err ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File too large.' : err.message }) : next());
+
+  // ── Routes ───────────────────────────────────────────────────────────────────
+  app.get('/api/ultra-data/config', authenticate, (req, res) => res.json({
+    modalities: MODALITIES,
+    audio_processing: !!FFMPEG, transcription: !!sttProvider(), transcription_provider: sttProvider()?.name || null, ai_judge: !!anthropic,
+    limits: { audio_min_s: AUDIO_MIN_MS / 1000, audio_max_s: AUDIO_MAX_MS / 1000, audio_max_mb: AUDIO_MAX_BYTES / 1048576, image_min_px: 200, zip_max_files: ZIP_MAX_FILES },
+  }));
+
+  app.get('/api/ultra-data/summary', authenticate, async (req, res) => {
+    try {
+      const all = await prisma.ultraRecord.findMany({ select: { modality: true, groupId: true, qcStatus: true, reviewStatus: true, contentStatus: true } });
+      const tally = rs => ({
+        total: rs.length, awaiting_content: rs.filter(r => r.contentStatus !== 'ready').length,
+        unchecked: rs.filter(r => r.contentStatus === 'ready' && r.qcStatus === 'unchecked').length,
+        passed: rs.filter(r => r.qcStatus === 'passed').length, review: rs.filter(r => r.qcStatus === 'review').length,
+        failed: rs.filter(r => r.qcStatus === 'failed').length, approved: rs.filter(r => r.reviewStatus === 'approved').length,
+      });
+      res.json({
+        overall: tally(all),
+        by_modality: MODALITIES.map(m => ({ modality: m, ...tally(all.filter(r => r.modality === m)) })),
+        by_group: VISION_DOMAIN_GROUPS.map(g => ({ group_id: g.id, group_name: g.name, ...tally(all.filter(r => r.groupId === g.id)),
+          modalities: Object.fromEntries(MODALITIES.map(m => [m, all.filter(r => r.groupId === g.id && r.modality === m).length])) })),
+      });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get('/api/ultra-data/skipped', authenticate, async (req, res) => {
+    const rows = await prisma.ultraSkipped.findMany({ orderBy: { createdAt: 'desc' }, take: 500 });
+    res.json(rows.map(s => ({ id: s.id, modality: s.modality, domain: s.domain, group_id: s.groupId, source_name: s.sourceName, reason: s.reason, duplicate_of_id: s.duplicateOfId, created_at: s.createdAt })));
+  });
+  app.delete('/api/ultra-data/skipped/:id', authenticate, async (req, res) => {
+    try { await prisma.ultraSkipped.delete({ where: { id: req.params.id } }); res.json({ deleted: req.params.id }); }
+    catch (e) { res.status(e.code === 'P2025' ? 404 : 500).json({ error: e.message }); }
+  });
+
+  app.get('/api/ultra-data', authenticate, async (req, res) => {
+    try {
+      const where = {};
+      for (const [q, k] of [['modality', 'modality'], ['group_id', 'groupId'], ['domain', 'domain'], ['qc', 'qcStatus'], ['review', 'reviewStatus']]) if (req.query[q]) where[k] = String(req.query[q]);
+      const take = Math.min(parseInt(req.query.limit) || 50, 200), skip = parseInt(req.query.offset) || 0;
+      const [rows, total] = await Promise.all([prisma.ultraRecord.findMany({ where, orderBy: { createdAt: 'desc' }, take, skip }), prisma.ultraRecord.count({ where })]);
+      res.json({ total, records: rows.map(toDto) });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get('/api/ultra-data/:id/media', authenticate, async (req, res) => {
+    try {
+      const r = await prisma.ultraRecord.findUnique({ where: { id: req.params.id } });
+      if (!r || !r.storageKey) return res.status(404).json({ error: 'No media for this record' });
+      const buf = await readVisionImageBuffer(r);
+      const ext = path.extname(r.storageKey).toLowerCase();
+      res.set('Content-Type', r.modality === 'voice' ? 'audio/wav' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg');
+      res.set('Cache-Control', 'private, max-age=3600');
+      res.send(buf);
+    } catch (e) { res.status(404).json({ error: e.message }); }
+  });
+
+  // Text
+  app.post('/api/ultra-data/text', authenticate, async (req, res) => {
+    const d = pickDomain(req, res); if (!d) return;
+    try {
+      const out = await ingestText({ domain: d.domain, groupId: d.group.id, prompt: req.body.prompt, response: req.body.response, uploadedById: req.user?.id });
+      if (out.error) return res.status(out.status).json({ error: out.error });
+      res.json(toDto(out.record));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // Vision
+  app.post('/api/ultra-data/image', authenticate, uploader(imageUpload.single('file')), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
+    const d = pickDomain(req, res); if (!d) return;
+    try {
+      const out = await ingestImage({ domain: d.domain, groupId: d.group.id, buffer: req.file.buffer, name: req.file.originalname, caption: (req.body.caption || '').trim(), uploadedById: req.user?.id });
+      if (out.error) return res.status(out.status).json({ error: out.error });
+      res.json(toDto(out.record));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // Voice (file upload or in-browser recording; both arrive as a file)
+  app.post('/api/ultra-data/audio', authenticate, uploader(audioUpload.single('file')), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
+    const d = pickDomain(req, res); if (!d) return;
+    try {
+      const out = await ingestAudio({ domain: d.domain, groupId: d.group.id, buffer: req.file.buffer, name: req.file.originalname || 'recording.webm', transcript: req.body.transcript, response: req.body.response, uploadedById: req.user?.id });
+      if (out.error) return res.status(out.status).json({ error: out.error });
+      res.json({ ...toDto(out.record), warnings: out.warnings });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ZIP: images and audio together. A sidecar "<name>.txt" holds the caption (image) or transcript (audio);
+  // "<name>.reply.txt" holds an optional assistant reply for audio.
+  app.post('/api/ultra-data/upload-zip', authenticate, uploader(zipUpload.single('file')), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
+    const d = pickDomain(req, res); if (!d) return;
+    try {
+      const AdmZip = require('adm-zip');
+      const entries = new AdmZip(req.file.buffer).getEntries().filter(e => !e.isDirectory && !/(^|\/)(__MACOSX|\.)/.test(e.entryName));
+      const side = new Map(entries.filter(e => extOf({ originalname: e.entryName }) === '.txt').map(e => [e.entryName.toLowerCase(), e.getData().toString('utf8').trim()]));
+      const media = entries.filter(e => { const x = extOf({ originalname: e.entryName }); return IMAGE_EXTS.includes(x) || AUDIO_EXTS.includes(x); });
+      if (!media.length) return res.status(400).json({ error: 'No supported images or audio files found in this ZIP.' });
+      if (media.length > ZIP_MAX_FILES) return res.status(400).json({ error: `ZIP has ${media.length} media files; the limit is ${ZIP_MAX_FILES} per upload. Split it up.` });
+      const created = [], skipped = [];
+      for (const e of media) {
+        const name = path.basename(e.entryName), base = e.entryName.replace(/\.[^.]+$/, '').toLowerCase();
+        const text = side.get(base + '.txt') || '', reply = side.get(base + '.reply.txt') || '';
+        try {
+          const isImg = IMAGE_EXTS.includes(extOf({ originalname: name }));
+          const out = isImg
+            ? await ingestImage({ domain: d.domain, groupId: d.group.id, buffer: e.getData(), name, caption: text, uploadedById: req.user?.id, sourceDoc: req.file.originalname })
+            : await ingestAudio({ domain: d.domain, groupId: d.group.id, buffer: e.getData(), name, transcript: text, response: reply, uploadedById: req.user?.id, sourceDoc: req.file.originalname });
+          out.error ? skipped.push({ name, reason: out.error }) : created.push(out.record.id);
+        } catch (err) { skipped.push({ name, reason: err.message }); }
+      }
+      res.json({ total: media.length, created: created.length, skipped });
+    } catch (e) { res.status(500).json({ error: 'ZIP import failed: ' + e.message }); }
+  });
+
+  // Content generation: caption an image, or transcribe a clip
+  app.post('/api/ultra-data/:id/generate', authenticate, async (req, res) => {
+    const r = await prisma.ultraRecord.findUnique({ where: { id: req.params.id } });
+    if (!r) return res.status(404).json({ error: 'Record not found' });
+    try {
+      let data;
+      if (r.modality === 'vision') data = { response: await captionImage(r) };
+      else if (r.modality === 'voice') data = { transcript: await transcribeWav(await readVisionImageBuffer(r)) };
+      else return res.status(400).json({ error: 'Text records need no generation.' });
+      const updated = await prisma.ultraRecord.update({ where: { id: r.id }, data: { ...data, contentStatus: 'ready', ...invalidate } });
+      res.json(toDto(updated));
+    } catch (e) { res.status(r.modality === 'voice' && /_API_KEY/.test(e.message) ? 503 : 500).json({ error: e.message }); }
+  });
+
+  const bulkWhere = q => {
+    const w = { contentStatus: 'pending' };
+    if (q.modality) w.modality = q.modality;
+    if (q.group_id) w.groupId = q.group_id;
+    return w;
+  };
+  // Bulk generate (sequential, capped per call so a request never runs long)
+  app.post('/api/ultra-data/generate-bulk', authenticate, async (req, res) => {
+    const batch = await prisma.ultraRecord.findMany({ where: { ...bulkWhere(req.body || {}), modality: (req.body || {}).modality || { in: ['vision', 'voice'] } }, take: 15, orderBy: { createdAt: 'asc' } });
+    const remainingBefore = await prisma.ultraRecord.count({ where: { ...bulkWhere(req.body || {}), modality: (req.body || {}).modality || { in: ['vision', 'voice'] } } });
+    let done = 0, failed = 0, lastError = null;
+    for (const r of batch) {
+      try {
+        const data = r.modality === 'vision' ? { response: await captionImage(r) } : { transcript: await transcribeWav(await readVisionImageBuffer(r)) };
+        await prisma.ultraRecord.update({ where: { id: r.id }, data: { ...data, contentStatus: 'ready', ...invalidate } });
+        done++;
+      } catch (e) { failed++; lastError = e.message; if (/_API_KEY/.test(e.message)) break; }
+    }
+    res.json({ processed: done, failed, remaining: Math.max(0, remainingBefore - done), last_error: lastError });
+  });
+
+  // Quality check: one record, or every unchecked record (capped per call)
+  app.post('/api/ultra-data/:id/check', authenticate, async (req, res) => {
+    const r = await prisma.ultraRecord.findUnique({ where: { id: req.params.id } });
+    if (!r) return res.status(404).json({ error: 'Record not found' });
+    try { res.json(toDto(await runQualityCheck(r))); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/ultra-data/check-bulk', authenticate, async (req, res) => {
+    const where = { contentStatus: 'ready', qcStatus: 'unchecked' };
+    if (req.body?.modality) where.modality = req.body.modality;
+    if (req.body?.group_id) where.groupId = req.body.group_id;
+    const batch = await prisma.ultraRecord.findMany({ where, take: 20, orderBy: { createdAt: 'asc' } });
+    const remainingBefore = await prisma.ultraRecord.count({ where });
+    let checked = 0;
+    for (const r of batch) { try { await runQualityCheck(r); checked++; } catch (e) { console.error('Ultra check failed', r.id, e.message); } }
+    res.json({ checked, remaining: Math.max(0, remainingBefore - checked) });
+  });
+
+  // Edit content (prompt/response/transcript) and/or review decision
+  app.patch('/api/ultra-data/:id', authenticate, async (req, res) => {
+    const r = await prisma.ultraRecord.findUnique({ where: { id: req.params.id } });
+    if (!r) return res.status(404).json({ error: 'Record not found' });
+    try {
+      const b = req.body || {}, data = {};
+      const editing = ['prompt', 'response', 'transcript'].some(k => typeof b[k] === 'string');
+      for (const k of ['prompt', 'response', 'transcript']) if (typeof b[k] === 'string') data[k] = b[k].trim() || null;
+      if (editing) {
+        const next = { ...r, ...data };
+        data.contentStatus = (r.modality === 'text' || (r.modality === 'vision' ? next.response : next.transcript)) ? 'ready' : 'pending';
+        Object.assign(data, invalidate);
+        if (r.modality === 'text') data.contentHash = sha(Buffer.from(normText(next.prompt) + '\n' + normText(next.response)));
+      }
+      if (b.review_status) {
+        if (!['approved', 'rejected', 'pending'].includes(b.review_status)) return res.status(400).json({ error: 'review_status must be approved, rejected or pending' });
+        if (b.review_status === 'approved') {
+          if (editing) return res.status(400).json({ error: 'Save the edit first; edited items must be re-checked before approval.' });
+          if (r.qcStatus === 'unchecked') return res.status(400).json({ error: 'Run the quality check before approving.' });
+          if (r.qcStatus === 'failed') return res.status(400).json({ error: 'This item failed the quality check. Fix it and re-check, or reject it.' });
+        }
+        data.reviewStatus = b.review_status;
+      }
+      res.json(toDto(await prisma.ultraRecord.update({ where: { id: r.id }, data })));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // Approve everything that passed the check cleanly
+  app.post('/api/ultra-data/approve-passed', authenticate, async (req, res) => {
+    const where = { qcStatus: 'passed', reviewStatus: 'pending' };
+    if (req.body?.modality) where.modality = req.body.modality;
+    if (req.body?.group_id) where.groupId = req.body.group_id;
+    const out = await prisma.ultraRecord.updateMany({ where, data: { reviewStatus: 'approved' } });
+    res.json({ approved: out.count });
+  });
+
+  app.delete('/api/ultra-data/:id', authenticate, async (req, res) => {
+    try { await prisma.ultraRecord.delete({ where: { id: req.params.id } }); res.json({ deleted: req.params.id }); }
+    catch (e) { res.status(e.code === 'P2025' ? 404 : 500).json({ error: e.message }); }
+  });
+
+  // Export: approved + not-failed records only, as train.jsonl plus images/ and audio/.
+  app.get('/api/ultra-data/export', authenticate, async (req, res) => {
+    try {
+      const AdmZip = require('adm-zip');
+      const where = { reviewStatus: 'approved', qcStatus: { in: ['passed', 'review'] } };
+      for (const [q, k] of [['modality', 'modality'], ['group_id', 'groupId'], ['domain', 'domain']]) if (req.query[q]) where[k] = String(req.query[q]);
+      const rows = await prisma.ultraRecord.findMany({ where, orderBy: { createdAt: 'asc' } });
+      if (!rows.length) return res.status(400).json({ error: 'No approved records match this filter. Run the quality check and approve items first.' });
+      const zip = new AdmZip(), lines = [], counts = { text: 0, vision: 0, voice: 0 };
+      for (const r of rows) {
+        const system = `You are an expert assistant specializing in the ${r.domain} domain.`;
+        try {
+          if (r.modality === 'text') {
+            lines.push({ system, messages: [{ role: 'user', content: r.prompt }, { role: 'assistant', content: r.response }] });
+          } else if (r.modality === 'vision') {
+            const name = `images/${r.id}${path.extname(r.originalName || '') || '.jpg'}`;
+            zip.addFile(name, await readVisionImageBuffer(r));
+            lines.push({ system, messages: [{ role: 'user', content: [{ type: 'image', image: name }, { type: 'text', text: 'Describe what is shown in this image.' }] }, { role: 'assistant', content: r.response }] });
+          } else {
+            const name = `audio/${r.id}.wav`;
+            zip.addFile(name, await readVisionImageBuffer(r));
+            const userContent = r.response ? [{ type: 'audio', audio: name }] : [{ type: 'audio', audio: name }, { type: 'text', text: 'Transcribe this audio.' }];
+            lines.push({ system, messages: [{ role: 'user', content: userContent }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript });
+          }
+          counts[r.modality]++;
+        } catch (e) { console.error(`Ultra export: skipping ${r.id} (${e.message})`); }
+      }
+      if (!lines.length) return res.status(500).json({ error: 'None of the matched records had readable media.' });
+      zip.addFile('train.jsonl', Buffer.from(lines.map(l => JSON.stringify(l)).join('\n')));
+      zip.addFile('manifest.json', Buffer.from(JSON.stringify({ tier: 'ultra', exported_at: new Date().toISOString(), counts, audio_format: 'wav 16 kHz mono PCM16' }, null, 2)));
+      res.set('Content-Type', 'application/zip');
+      res.set('Content-Disposition', 'attachment; filename="ultra-training-export.zip"');
+      res.send(zip.toBuffer());
+    } catch (e) { res.status(500).json({ error: 'Export failed: ' + e.message }); }
+  });
+
+  return { runQualityCheck, ruleChecks };
+};
