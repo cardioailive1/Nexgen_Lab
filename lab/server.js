@@ -1207,7 +1207,9 @@ app.get('/api/jobs', authenticate, authorize('jobs:read'), async (req, res) => {
       // Vision tiers (pro/ultra) snapshot captioned VisionRecords, so compare
       // against those, not approved text Records (that table is a different set).
       let currentCount;
-      if (VISION_TIERS.includes(j.tier)) {
+      if (j.tier === 'ultra' && ultraData) {
+        currentCount = await ultraData.countUltraApproved(domains);
+      } else if (VISION_TIERS.includes(j.tier)) {
         const vWhere = { captionStatus: { in: ['captioned', 'manual'] } };
         if (domains && domains.length > 0) vWhere.domain = { in: domains };
         currentCount = await prisma.visionRecord.count({ where: vWhere });
@@ -1363,7 +1365,7 @@ app.get('/api/jobs/dataset/:token', async (req, res) => {
 
     res.setHeader('Content-Type', job.datasetFormat === 'zip' ? 'application/zip' : 'application/x-ndjson');
     res.setHeader('Content-Disposition', job.datasetFormat === 'zip'
-      ? `attachment; filename="nexgen-vision-dataset-${job.id}.zip"`
+      ? `attachment; filename="nexgen-${job.tier === 'ultra' ? 'ultra' : 'vision'}-dataset-${job.id}.zip"`
       : `attachment; filename="nexgen-dataset-${job.id}.jsonl"`);
 
     if (job.datasetPersistent && isS3Configured()) {
@@ -1392,6 +1394,16 @@ app.post('/api/jobs/:id/regenerate-export', authenticate, authorize('jobs:write'
     // never silently widen back to "all domains" just because this is a
     // regenerate call rather than the original creation.
     const domains = Array.isArray(job.domainsIncluded) ? job.domainsIncluded : null;
+
+    if (job.tier === 'ultra') {
+      if (VISION_EXPORTS_RUNNING.has(job.id)) return res.status(409).json({ error: 'An export for this job is already running. Wait for it to finish before clicking Regenerate again.' });
+      VISION_EXPORTS_RUNNING.add(job.id);
+      let snap;
+      try { snap = await snapshotUltraJobDataset(job.id, domains); }
+      finally { VISION_EXPORTS_RUNNING.delete(job.id); }
+      await prisma.job.update({ where:{ id:job.id }, data:{ recordCount: snap.recordCount } });
+      return res.json({ export_url: buildDatasetExportUrl(snap.token), record_count: snap.recordCount, record_counts: snap.counts, domains_included: domains || 'all' });
+    }
 
     if (VISION_TIERS.includes(job.tier)) {
       const visionWhere = { captionStatus: { in: ['captioned', 'manual'] } };
@@ -1423,12 +1435,35 @@ app.post('/api/jobs/:id/regenerate-export', authenticate, authorize('jobs:write'
 // these pulls from VisionRecord and snapshots a ZIP, not the text Record
 // model and a flat JSONL.
 const VISION_TIERS = ['pro', 'ultra'];
+let ultraData = null;   // set when ultra-data.js registers (below); Ultra jobs read UltraRecord, not VisionRecord
+
+// Streams an Ultra snapshot to storage and stamps the job with its download token.
+async function snapshotUltraJobDataset(jobId, domains) {
+  const snap = await ultraData.snapshotUltraDataset(jobId, domains);
+  const { storageKey, persistent } = await storeGeneratedFile(snap.localPath, snap.filename);
+  const token = crypto.randomBytes(24).toString('hex');
+  await prisma.job.update({ where:{ id:jobId }, data:{ datasetToken: token, datasetStorageKey: storageKey, datasetPersistent: persistent, datasetTokenExpiresAt: new Date(Date.now() + 90 * 24 * 3600 * 1000), datasetFormat: 'zip' } });
+  return { token, recordCount: snap.recordCount, counts: snap.counts, skipped: snap.skipped };
+}
 
 app.post('/api/jobs', authenticate, authorize('jobs:write'), async (req, res) => {
   const { tier, base_model, domains, epochs=3, seq_len=4096, lora_r=32, lr=0.0001 } = req.body;
   if (!tier || !base_model) return res.status(400).json({ error:'tier and base_model required' });
   try {
     const isVision = VISION_TIERS.includes(tier);
+
+    if (tier === 'ultra') {
+      // Ultra = text + vision + voice, from approved UltraRecord items only.
+      const dom = (Array.isArray(domains) && domains.length > 0) ? domains : null;
+      const n = await ultraData.countUltraApproved(dom);
+      if (n === 0) return res.status(400).json({ error: 'No approved Ultra records match this filter. Approve items in the Ultra Data tab first.' });
+      const j = await prisma.job.create({ data:{ tier, baseModel:base_model, recordCount:n, epochs, seqLen:seq_len, loraR:lora_r, lr, status:'queued', domainsIncluded: dom, datasetFormat:'zip' } });
+      let snap;
+      try { snap = await snapshotUltraJobDataset(j.id, dom); }
+      catch (snapErr) { await prisma.job.delete({ where:{ id:j.id } }).catch(() => {}); return res.status(500).json({ error: 'Dataset export failed: ' + snapErr.message }); }
+      await prisma.job.update({ where:{ id:j.id }, data:{ recordCount: snap.recordCount } });
+      return res.status(201).json({ ...toJob(j), dataset_export_url: buildDatasetExportUrl(snap.token), record_counts: snap.counts, domains_included: dom || 'all' });
+    }
 
     if (isVision) {
       // ── Vision job — pulls from VisionRecord, not Record. Only captions
@@ -6123,7 +6158,7 @@ app.delete('/api/vision-data/:id', authenticate, async (req, res) => {
 });
 
 // NexGen Ultra data collection (text + vision + voice) — see ultra-data.js
-require('./ultra-data')(app, {
+ultraData = require('./ultra-data')(app, {
   prisma, authenticate, anthropic, storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
   validateAndHashVisionImage, VISION_DOMAIN_GROUPS, findVisionGroupForDomain, buildVisionCaptionPrompt,
 });

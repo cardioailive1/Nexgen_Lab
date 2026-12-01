@@ -38,6 +38,9 @@ function run(bin, args, timeout = 60000) {
   });
 }
 
+const LANG_RE = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
+const normLang = v => { const l = String(v || 'en').trim(); return LANG_RE.test(l) ? l : null; };
+
 const flag = (level, code, message) => ({ level, code, message });   // level: fail | warn
 
 module.exports = function registerUltraData(app, deps) {
@@ -66,7 +69,7 @@ module.exports = function registerUltraData(app, deps) {
     original_name: r.originalName, has_media: !!r.storageKey, width: r.width, height: r.height,
     duration_ms: r.durationMs, prompt: r.prompt, response: r.response, transcript: r.transcript,
     content_status: r.contentStatus, qc_status: r.qcStatus, qc_score: r.qcScore, qc_flags: parseFlags(r),
-    review_status: r.reviewStatus, source_doc: r.sourceDoc, created_at: r.createdAt,
+    language: r.language, review_status: r.reviewStatus, source_doc: r.sourceDoc, created_at: r.createdAt,
   });
 
   async function logSkip({ modality, domain, groupId, sourceName, reason, duplicateOfId, uploadedById }) {
@@ -110,13 +113,13 @@ module.exports = function registerUltraData(app, deps) {
   const sttProvider = () => process.env.GROQ_API_KEY
     ? { name: 'groq', apiKey: process.env.GROQ_API_KEY, baseURL: 'https://api.groq.com/openai/v1', model: process.env.ULTRA_STT_MODEL || 'whisper-large-v3' }
     : process.env.OPENAI_API_KEY ? { name: 'openai', apiKey: process.env.OPENAI_API_KEY, baseURL: undefined, model: process.env.ULTRA_STT_MODEL || 'whisper-1' } : null;
-  async function transcribeWav(wavBuffer) {
+  async function transcribeWav(wavBuffer, language) {
     const p = sttProvider();
     if (!p) throw new Error('Automatic transcription needs GROQ_API_KEY or OPENAI_API_KEY on the server. Type or paste the transcript instead.');
     const OpenAI = require('openai');
     const client = new OpenAI({ apiKey: p.apiKey, baseURL: p.baseURL });
     const file = await OpenAI.toFile(wavBuffer, 'clip.wav', { type: 'audio/wav' });
-    const out = await client.audio.transcriptions.create({ file, model: p.model });
+    const out = await client.audio.transcriptions.create({ file, model: p.model, ...(language && language.length === 2 ? { language } : {}) });
     return (out.text || '').trim();
   }
 
@@ -260,26 +263,26 @@ module.exports = function registerUltraData(app, deps) {
   }
 
   // ── Ingest helpers shared by single uploads and ZIP import ───────────────────
-  async function ingestText({ domain, groupId, prompt, response, uploadedById, sourceName }) {
+  async function ingestText({ domain, groupId, language = 'en', prompt, response, uploadedById, sourceName }) {
     const p = String(prompt || '').trim(), a = String(response || '').trim();
     const early = ruleChecks({ modality: 'text', prompt: p, response: a }).filter(x => x.level === 'fail');
     if (early.length) { await logSkip({ modality: 'text', domain, groupId, sourceName: sourceName || p.slice(0, 40), reason: early.map(x => x.message).join(' '), uploadedById }); return { error: early.map(x => x.message).join(' '), status: 400 }; }
     const hash = sha(Buffer.from(normText(p) + '\n' + normText(a)));
     const promptDupe = await prisma.ultraRecord.findFirst({ where: { modality: 'text', contentHash: hash }, select: { id: true } });
     if (promptDupe) { await logSkip({ modality: 'text', domain, groupId, sourceName: sourceName || p.slice(0, 40), reason: 'Exact duplicate of an existing text example.', duplicateOfId: promptDupe.id, uploadedById }); return { error: 'This exact example already exists.', status: 409 }; }
-    const rec = await prisma.ultraRecord.create({ data: { modality: 'text', domain, groupId, contentHash: hash, prompt: p, response: a, contentStatus: 'ready', uploadedById: uploadedById || null } });
+    const rec = await prisma.ultraRecord.create({ data: { modality: 'text', domain, groupId, language, contentHash: hash, prompt: p, response: a, contentStatus: 'ready', uploadedById: uploadedById || null } });
     kick();
     return { record: rec };
   }
 
-  async function ingestImage({ domain, groupId, buffer, name, caption, uploadedById, sourceDoc }) {
+  async function ingestImage({ domain, groupId, language = 'en', buffer, name, caption, uploadedById, sourceDoc }) {
     const check = await validateAndHashVisionImage(buffer);
     if (!check.valid) { await logSkip({ modality: 'vision', domain, groupId, sourceName: name, reason: check.reason, uploadedById }); return { error: check.reason, status: 400 }; }
     const d = await dupeOf(check.hash);
     if (d) { await logSkip({ modality: 'vision', domain, groupId, sourceName: name, reason: 'Exact duplicate of an existing record.', duplicateOfId: d.id, uploadedById }); return { error: 'This exact image has already been uploaded.', status: 409 }; }
     const { storageKey, persistent } = await storeBuffer(buffer, path.extname(name) || '.jpg');
     const rec = await prisma.ultraRecord.create({ data: {
-      modality: 'vision', domain, groupId, storageKey, persistent, originalName: name, contentHash: check.hash,
+      modality: 'vision', domain, groupId, language, storageKey, persistent, originalName: name, contentHash: check.hash,
       width: check.width, height: check.height, response: caption || null, contentStatus: caption ? 'ready' : 'pending',
       sourceDoc: sourceDoc || null, uploadedById: uploadedById || null,
     } });
@@ -287,7 +290,7 @@ module.exports = function registerUltraData(app, deps) {
     return { record: rec };
   }
 
-  async function ingestAudio({ domain, groupId, buffer, name, transcript, response, uploadedById, sourceDoc }) {
+  async function ingestAudio({ domain, groupId, language = 'en', buffer, name, transcript, response, uploadedById, sourceDoc }) {
     const hash = sha(buffer);
     const d = await dupeOf(hash);
     if (d) { await logSkip({ modality: 'voice', domain, groupId, sourceName: name, reason: 'Exact duplicate of an existing clip.', duplicateOfId: d.id, uploadedById }); return { error: 'This exact audio clip has already been uploaded.', status: 409 }; }
@@ -300,13 +303,13 @@ module.exports = function registerUltraData(app, deps) {
     const { storageKey, persistent } = await storeBuffer(a.wav, '.wav');
     const t = (transcript || '').trim();
     const rec = await prisma.ultraRecord.create({ data: {
-      modality: 'voice', domain, groupId, storageKey, persistent, originalName: name, contentHash: hash,
+      modality: 'voice', domain, groupId, language, storageKey, persistent, originalName: name, contentHash: hash,
       durationMs: a.durationMs, sampleRate: 16000, transcript: t || null, response: (response || '').trim() || null,
       contentStatus: t ? 'ready' : 'pending', sourceDoc: sourceDoc || null, uploadedById: uploadedById || null,
     } });
     let created = rec;
     if (!t && sttProvider()) {   // no transcript supplied: transcribe now; on failure the clip stays pending
-      try { created = await prisma.ultraRecord.update({ where: { id: rec.id }, data: { transcript: await transcribeWav(a.wav), contentStatus: 'ready' } }); }
+      try { created = await prisma.ultraRecord.update({ where: { id: rec.id }, data: { transcript: await transcribeWav(a.wav, language), contentStatus: 'ready' } }); }
       catch (e) { console.error('Auto-transcribe failed for', rec.id, e.message); }
     }
     const warnings = [];
@@ -326,7 +329,9 @@ module.exports = function registerUltraData(app, deps) {
     const domain = req.body.domain;
     const group = (await allGroups()).find(g => g.domains.includes(domain));
     if (!group) { res.status(400).json({ error: `'${domain}' is not a recognized training domain.` }); return null; }
-    return { domain, group };
+    const language = normLang(req.body.language);
+    if (!language) { res.status(400).json({ error: 'language must be a code like en, es, zh, fr.' }); return null; }
+    return { domain, group, language };
   };
   const uploader = (mw) => (req, res, next) => mw(req, res, err => err ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File too large.' : err.message }) : next());
 
@@ -354,7 +359,7 @@ module.exports = function registerUltraData(app, deps) {
 
   app.get('/api/ultra-data/summary', authenticate, async (req, res) => {
     try {
-      const all = await prisma.ultraRecord.findMany({ select: { modality: true, groupId: true, qcStatus: true, reviewStatus: true, contentStatus: true } });
+      const all = await prisma.ultraRecord.findMany({ select: { modality: true, language: true, groupId: true, qcStatus: true, reviewStatus: true, contentStatus: true } });
       const tally = rs => ({
         total: rs.length, awaiting_content: rs.filter(r => r.contentStatus !== 'ready').length,
         unchecked: rs.filter(r => r.contentStatus === 'ready' && r.qcStatus === 'unchecked').length,
@@ -364,6 +369,7 @@ module.exports = function registerUltraData(app, deps) {
       });
       res.json({
         overall: tally(all),
+        by_language: Object.entries(all.reduce((o, r) => { o[r.language || 'en'] = (o[r.language || 'en'] || 0) + 1; return o; }, {})).map(([language, count]) => ({ language, count })).sort((a, b) => b.count - a.count),
         by_modality: MODALITIES.map(m => ({ modality: m, ...tally(all.filter(r => r.modality === m)) })),
         by_group: VISION_DOMAIN_GROUPS.map(g => ({ group_id: g.id, group_name: g.name, ...tally(all.filter(r => r.groupId === g.id)),
           modalities: Object.fromEntries(MODALITIES.map(m => [m, all.filter(r => r.groupId === g.id && r.modality === m).length])) })),
@@ -383,7 +389,7 @@ module.exports = function registerUltraData(app, deps) {
   app.get('/api/ultra-data', authenticate, async (req, res) => {
     try {
       const where = {};
-      for (const [q, k] of [['modality', 'modality'], ['group_id', 'groupId'], ['domain', 'domain'], ['qc', 'qcStatus'], ['review', 'reviewStatus']]) if (req.query[q]) where[k] = String(req.query[q]);
+      for (const [q, k] of [['modality', 'modality'], ['group_id', 'groupId'], ['domain', 'domain'], ['language', 'language'], ['qc', 'qcStatus'], ['review', 'reviewStatus']]) if (req.query[q]) where[k] = String(req.query[q]);
       if (where.qcStatus === 'attention') { where.qcStatus = { in: ['failed', 'review'] }; where.reviewStatus = 'pending'; }   // the review queue
       const take = Math.min(parseInt(req.query.limit) || 50, 200), skip = parseInt(req.query.offset) || 0;
       const [rows, total] = await Promise.all([prisma.ultraRecord.findMany({ where, orderBy: { createdAt: 'desc' }, take, skip }), prisma.ultraRecord.count({ where })]);
@@ -407,7 +413,7 @@ module.exports = function registerUltraData(app, deps) {
   app.post('/api/ultra-data/text', authenticate, async (req, res) => {
     const d = await pickDomain(req, res); if (!d) return;
     try {
-      const out = await ingestText({ domain: d.domain, groupId: d.group.id, prompt: req.body.prompt, response: req.body.response, uploadedById: req.user?.id });
+      const out = await ingestText({ domain: d.domain, groupId: d.group.id, language: d.language, prompt: req.body.prompt, response: req.body.response, uploadedById: req.user?.id });
       if (out.error) return res.status(out.status).json({ error: out.error });
       res.json(toDto(out.record));
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -418,7 +424,7 @@ module.exports = function registerUltraData(app, deps) {
     if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
     const d = await pickDomain(req, res); if (!d) return;
     try {
-      const out = await ingestImage({ domain: d.domain, groupId: d.group.id, buffer: req.file.buffer, name: req.file.originalname, caption: (req.body.caption || '').trim(), uploadedById: req.user?.id });
+      const out = await ingestImage({ domain: d.domain, groupId: d.group.id, language: d.language, buffer: req.file.buffer, name: req.file.originalname, caption: (req.body.caption || '').trim(), uploadedById: req.user?.id });
       if (out.error) return res.status(out.status).json({ error: out.error });
       res.json(toDto(out.record));
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -429,7 +435,7 @@ module.exports = function registerUltraData(app, deps) {
     if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
     const d = await pickDomain(req, res); if (!d) return;
     try {
-      const out = await ingestAudio({ domain: d.domain, groupId: d.group.id, buffer: req.file.buffer, name: req.file.originalname || 'recording.webm', transcript: req.body.transcript, response: req.body.response, uploadedById: req.user?.id });
+      const out = await ingestAudio({ domain: d.domain, groupId: d.group.id, language: d.language, buffer: req.file.buffer, name: req.file.originalname || 'recording.webm', transcript: req.body.transcript, response: req.body.response, uploadedById: req.user?.id });
       if (out.error) return res.status(out.status).json({ error: out.error });
       res.json({ ...toDto(out.record), warnings: out.warnings });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -454,8 +460,8 @@ module.exports = function registerUltraData(app, deps) {
         try {
           const isImg = IMAGE_EXTS.includes(extOf({ originalname: name }));
           const out = isImg
-            ? await ingestImage({ domain: d.domain, groupId: d.group.id, buffer: e.getData(), name, caption: text, uploadedById: req.user?.id, sourceDoc: req.file.originalname })
-            : await ingestAudio({ domain: d.domain, groupId: d.group.id, buffer: e.getData(), name, transcript: text, response: reply, uploadedById: req.user?.id, sourceDoc: req.file.originalname });
+            ? await ingestImage({ domain: d.domain, groupId: d.group.id, language: d.language, buffer: e.getData(), name, caption: text, uploadedById: req.user?.id, sourceDoc: req.file.originalname })
+            : await ingestAudio({ domain: d.domain, groupId: d.group.id, language: d.language, buffer: e.getData(), name, transcript: text, response: reply, uploadedById: req.user?.id, sourceDoc: req.file.originalname });
           out.error ? skipped.push({ name, reason: out.error }) : created.push(out.record.id);
         } catch (err) { skipped.push({ name, reason: err.message }); }
       }
@@ -470,7 +476,7 @@ module.exports = function registerUltraData(app, deps) {
     try {
       let data;
       if (r.modality === 'vision') data = { response: await captionImage(r) };
-      else if (r.modality === 'voice') data = { transcript: await transcribeWav(await readVisionImageBuffer(r)) };
+      else if (r.modality === 'voice') data = { transcript: await transcribeWav(await readVisionImageBuffer(r), r.language) };
       else return res.status(400).json({ error: 'Text records need no generation.' });
       const updated = await prisma.ultraRecord.update({ where: { id: r.id }, data: { ...data, contentStatus: 'ready', ...invalidate } });
       kick();
@@ -491,7 +497,7 @@ module.exports = function registerUltraData(app, deps) {
     let done = 0, failed = 0, lastError = null;
     for (const r of batch) {
       try {
-        const data = r.modality === 'vision' ? { response: await captionImage(r) } : { transcript: await transcribeWav(await readVisionImageBuffer(r)) };
+        const data = r.modality === 'vision' ? { response: await captionImage(r) } : { transcript: await transcribeWav(await readVisionImageBuffer(r), r.language) };
         await prisma.ultraRecord.update({ where: { id: r.id }, data: { ...data, contentStatus: 'ready', ...invalidate } });
         done++;
       } catch (e) { failed++; lastError = e.message; if (/_API_KEY/.test(e.message)) break; }
@@ -573,16 +579,16 @@ module.exports = function registerUltraData(app, deps) {
         const system = `You are an expert assistant specializing in the ${r.domain} domain.`;
         try {
           if (r.modality === 'text') {
-            lines.push({ system, messages: [{ role: 'user', content: r.prompt }, { role: 'assistant', content: r.response }] });
+            lines.push({ system, language: r.language, messages: [{ role: 'user', content: r.prompt }, { role: 'assistant', content: r.response }] });
           } else if (r.modality === 'vision') {
             const name = `images/${r.id}${path.extname(r.originalName || '') || '.jpg'}`;
             zip.addFile(name, await readVisionImageBuffer(r));
-            lines.push({ system, messages: [{ role: 'user', content: [{ type: 'image', image: name }, { type: 'text', text: 'Describe what is shown in this image.' }] }, { role: 'assistant', content: r.response }] });
+            lines.push({ system, language: r.language, messages: [{ role: 'user', content: [{ type: 'image', image: name }, { type: 'text', text: 'Describe what is shown in this image.' }] }, { role: 'assistant', content: r.response }] });
           } else {
             const name = `audio/${r.id}.wav`;
             zip.addFile(name, await readVisionImageBuffer(r));
             const userContent = r.response ? [{ type: 'audio', audio: name }] : [{ type: 'audio', audio: name }, { type: 'text', text: 'Transcribe this audio.' }];
-            lines.push({ system, messages: [{ role: 'user', content: userContent }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript });
+            lines.push({ system, language: r.language, messages: [{ role: 'user', content: userContent }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript });
           }
           counts[r.modality]++;
         } catch (e) { console.error(`Ultra export: skipping ${r.id} (${e.message})`); }
@@ -596,5 +602,60 @@ module.exports = function registerUltraData(app, deps) {
     } catch (e) { res.status(500).json({ error: 'Export failed: ' + e.message }); }
   });
 
-  return { runQualityCheck, ruleChecks };
+  // ── Training-job snapshot ───────────────────────────────────────────────────
+  // Streams approved Ultra records (text + vision + voice) into a ZIP on disk, one media file at a time
+  // so memory stays flat. Same layout as the manual export: train.jsonl + images/ + audio/ + manifest.json.
+  const approvedWhere = domains => {
+    const w = { reviewStatus: 'approved', qcStatus: { in: ['passed', 'review'] } };
+    if (Array.isArray(domains) && domains.length) w.domain = { in: domains };
+    return w;
+  };
+  const countUltraApproved = domains => prisma.ultraRecord.count({ where: approvedWhere(domains) });
+
+  async function snapshotUltraDataset(jobId, domains) {
+    const archiver = require('archiver');
+    const rows = await prisma.ultraRecord.findMany({ where: approvedWhere(domains), orderBy: { createdAt: 'asc' } });
+    if (!rows.length) throw new Error('No approved Ultra records match this filter. Approve items in the Ultra Data tab first.');
+    const filename = `nexgen-ultra-dataset-${jobId}-${Date.now()}.zip`;
+    const localPath = path.join(GENERATED_DIR, filename);
+    const output = fs.createWriteStream(localPath);
+    const archive = archiver('zip', { zlib: { level: 0 } });
+    const closed = new Promise((resolve, reject) => { output.on('close', resolve); output.on('error', reject); archive.on('error', reject); });
+    closed.catch(() => {});
+    archive.pipe(output);
+    const lines = [], counts = { text: 0, vision: 0, voice: 0 }, languages = {};
+    let skipped = 0;
+    const addMedia = async (name, buf) => {
+      const written = new Promise(resolve => archive.once('entry', resolve));
+      archive.append(require('stream').Readable.from([buf]), { name });
+      await written;
+      while (archive.readableLength + output.writableLength > 8 * 1024 * 1024) await new Promise(r => setTimeout(r, 5));
+    };
+    for (const r of rows) {
+      const system = `You are an expert assistant specializing in the ${r.domain} domain.`;
+      try {
+        if (r.modality === 'text') {
+          lines.push({ system, language: r.language, messages: [{ role: 'user', content: r.prompt }, { role: 'assistant', content: r.response }] });
+        } else if (r.modality === 'vision') {
+          const name = `images/${r.id}${path.extname(r.originalName || '') || '.jpg'}`;
+          await addMedia(name, await readVisionImageBuffer(r));
+          lines.push({ system, language: r.language, messages: [{ role: 'user', content: [{ type: 'image', image: name }, { type: 'text', text: 'Describe what is shown in this image.' }] }, { role: 'assistant', content: r.response }] });
+        } else {
+          const name = `audio/${r.id}.wav`;
+          await addMedia(name, await readVisionImageBuffer(r));
+          const user = r.response ? [{ type: 'audio', audio: name }] : [{ type: 'audio', audio: name }, { type: 'text', text: 'Transcribe this audio.' }];
+          lines.push({ system, language: r.language, messages: [{ role: 'user', content: user }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript });
+        }
+        counts[r.modality]++; languages[r.language || 'en'] = (languages[r.language || 'en'] || 0) + 1;
+      } catch (e) { skipped++; console.error(`Ultra snapshot ${jobId}: skipping ${r.id} (${e.message})`); }
+    }
+    if (!lines.length) { archive.abort(); fs.unlink(localPath, () => {}); throw new Error(`None of the ${rows.length} approved records had readable media.`); }
+    archive.append(Buffer.from(lines.map(l => JSON.stringify(l)).join('\n')), { name: 'train.jsonl' });
+    archive.append(Buffer.from(JSON.stringify({ tier: 'ultra', exported_at: new Date().toISOString(), counts, languages, skipped, audio_format: 'wav 16 kHz mono PCM16' }, null, 2)), { name: 'manifest.json' });
+    await archive.finalize();
+    await closed;
+    return { filename, localPath, recordCount: lines.length, counts, skipped };
+  }
+
+  return { runQualityCheck, ruleChecks, snapshotUltraDataset, countUltraApproved };
 };
