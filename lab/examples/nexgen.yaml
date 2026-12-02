@@ -1,0 +1,17 @@
+# Put this file at the root of your config repo (the repo set as "config_repo" on the GitHub connection).
+# Pushing a change to it on the default branch re-syncs these agents (if the webhook is set up), or click Sync.
+# Agents managed here are overwritten on every sync: change them in this file, not in the console.
+agents:
+  - slug: docs-bot                 # stable id; renaming it creates a new agent
+    name: Docs Bot
+    tier: pro                      # flash | pro | ultra
+    description: Answers questions about our docs and API
+    system_prompt: |
+      You are the documentation assistant for Acme. Answer from the repositories you can read.
+      If the answer is not in them, say so.
+    temperature: 0.3
+    max_tokens: 1024
+    github:
+      repos: [acme/docs, acme/api]   # must be inside the connection's allowed repositories
+      write: false                   # true lets it open pull requests (connection must also allow write)
+    deployment: docs-bot           # optional: also creates an active deployment with this slug
