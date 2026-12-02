@@ -2960,7 +2960,7 @@ function renderTraining() {
       dc('div', {style:'font-family:var(--mono);font-size:9px;color:var(--text3);letter-spacing:1px;margin-bottom:8px'},
         isUltraTier ? 'DOMAINS TO INCLUDE — ULTRA DATA' : isVisionTier ? 'DOMAINS TO INCLUDE — VISION DATA' : 'DOMAINS TO INCLUDE'),
       isUltraTier && dc('div', {style:'font-family:var(--mono);font-size:9px;color:var(--yellow, #FBBF24);margin-bottom:8px;line-height:1.5'},
-        `${t.label} trains on approved items from the Ultra Data tab: text, images and voice (${(state._ultraApproved||[]).reduce((o,x)=>(o[x.modality]=(o[x.modality]||0)+x.count,o),{}).text||0} text, ${(state._ultraApproved||[]).reduce((o,x)=>(o[x.modality]=(o[x.modality]||0)+x.count,o),{}).vision||0} image, ${(state._ultraApproved||[]).reduce((o,x)=>(o[x.modality]=(o[x.modality]||0)+x.count,o),{}).voice||0} voice).`),
+        `${t.label} trains on everything in the Ultra Data tab that passed the quality check (plus items you approved after review): text, images and voice (${(state._ultraApproved||[]).reduce((o,x)=>(o[x.modality]=(o[x.modality]||0)+x.count,o),{}).text||0} text, ${(state._ultraApproved||[]).reduce((o,x)=>(o[x.modality]=(o[x.modality]||0)+x.count,o),{}).vision||0} image, ${(state._ultraApproved||[]).reduce((o,x)=>(o[x.modality]=(o[x.modality]||0)+x.count,o),{}).voice||0} voice).`),
       !isUltraTier && isVisionTier && dc('div', {style:'font-family:var(--mono);font-size:9px;color:var(--yellow, #FBBF24);margin-bottom:8px;line-height:1.5'},
         `${t.label} trains on captioned images from the Vision Data tab, not text records. Only "captioned" or "manual" status images are used — pending ones are skipped.`),
       domainsWithApproved.length === 0
