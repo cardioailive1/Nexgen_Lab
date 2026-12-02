@@ -497,6 +497,43 @@ model VisionZipImportJob {
   @@map("vision_zip_import_jobs")
 }
 
+// ── GitHub integration: one connection per org (fine-grained personal access token, stored encrypted).
+model GithubConnection {
+  id              String   @id @default(cuid())
+  organizationId  String   @map("organization_id")
+  label           String
+  login           String                                   // GitHub user the token belongs to
+  tokenEnc        String   @map("token_enc") @db.Text      // AES-256-GCM, never returned by the API
+  allowedRepos    Json     @map("allowed_repos")           // ["owner/repo", "owner/*"]; nothing outside this list is reachable
+  allowWrite      Boolean  @default(false) @map("allow_write")
+  directPush      Boolean  @default(false) @map("direct_push")  // lets agents commit straight to a branch (incl. default); needs allowWrite
+  configRepo      String?  @map("config_repo")             // "owner/repo" holding nexgen.yaml
+  configPath      String   @default("nexgen.yaml") @map("config_path")
+  webhookSecretEnc String? @map("webhook_secret_enc") @db.Text
+  lastSyncAt      DateTime? @map("last_sync_at")
+  lastSyncStatus  String?  @map("last_sync_status") @db.Text
+  createdByUserId String?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId])
+  @@map("github_connections")
+}
+
+model GithubAudit {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  connectionId   String   @map("connection_id")
+  actor          String                                    // "agent:<name>" or "user:<id>" or "sync" / "webhook"
+  action         String
+  repo           String?
+  detail         String?  @db.Text
+  ok             Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@map("github_audit")
+}
+
 // ── NexGen Ultra training data (text + vision + voice) ──────────────────────
 // One table for all three modalities. Pro's VisionRecord is untouched.
 //   modality: text | vision | voice
@@ -990,6 +1027,10 @@ model Agent {
   baseTier       String   @default("flash") @map("base_tier")   // "flash" | "pro" | "ultra"
   trainingJobId  String?  @map("training_job_id")   // if set, this agent is meant to use that job's fine-tuned checkpoint
   customInferenceUrl String? @map("custom_inference_url")   // required for a trainingJobId-based agent to actually be callable — checkpoint_uri alone is a storage location, not a live server; the org must deploy serve.py themselves and register the resulting URL here
+  githubConnectionId String? @map("github_connection_id")   // if set, this agent can use the org's GitHub connection (server-side tools)
+  githubRepos    Json?    @map("github_repos")               // optional narrower list of "owner/repo" or "owner/*"; empty = whole connection allowlist
+  githubWrite    Boolean  @default(false) @map("github_write")  // may open pull requests/issues (also needs connection.allowWrite)
+  configKey      String?  @map("config_key")                 // set when the agent is managed by a nexgen.yaml in GitHub
   temperature    Float    @default(1.0)
   maxTokens      Int      @default(1024) @map("max_tokens")
   icon           String   @default("🤖")
