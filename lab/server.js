@@ -15,6 +15,7 @@ const express       = require('express');
 const cors          = require('cors');
 const path          = require('path');
 const crypto        = require('crypto');
+const structured    = require('./structured');   // tool calling + JSON output
 const cookieParser  = require('cookie-parser');
 const bcrypt        = require('bcryptjs');
 const jwt           = require('jsonwebtoken');
@@ -7767,7 +7768,17 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     const memoryEntries = await getRelevantMemoryEntries(keyRow.organizationId, latestUserMsg?.content || '', 5);
     if (memoryEntries.length > 0) requestBody.system = injectMemoryIntoSystemPrompt(requestBody.system || '', memoryEntries);
 
-    const result = await callInferenceUrl(resolved.url, requestBody);
+    // ── Tool calling / JSON output (same on every tier): tools, tool_choice and response_format are
+    // handled here, the model never needs a special server mode. See structured.js.
+    let structuredPlan = null;
+    try { structuredPlan = structured.buildPlan(requestBody); }
+    catch (e) { if (e instanceof structured.StructuredError) return res.status(e.status).json({ error: e.message }); throw e; }
+    if (!structuredPlan) { delete requestBody.tools; delete requestBody.tool_choice; delete requestBody.response_format; }
+    if (!structuredPlan && Array.isArray(requestBody.messages) && requestBody.messages.some(m => m && (m.role === 'tool' || m.tool_calls))) requestBody.messages = structured.convertMessages(requestBody.messages);
+
+    const result = structuredPlan
+      ? await structured.run(structuredPlan, requestBody, b => callInferenceUrl(resolved.url, b))
+      : await callInferenceUrl(resolved.url, requestBody);
     const data = result.data;
 
     // ── Real per-token cost, deducted from the org's actual balance — not
@@ -7776,7 +7787,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // separately, which also matters since the two are priced differently).
     const inputTokens = data?.usage?.input_tokens || 0;
     const outputTokens = data?.usage?.output_tokens || 0;
-    const callCost = result.ok ? calculateCallCost(costTier, inputTokens, outputTokens) : 0;
+    const callCost = (result.ok || result.passStatus) ? calculateCallCost(costTier, inputTokens, outputTokens) : 0;
 
     await prisma.customerApiKey.update({ where:{ id:keyRow.id }, data:{
       lastUsedAt: new Date(), usageCalls: { increment: 1 },
@@ -7814,7 +7825,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // from what actually happened (an upstream inference call failed for
     // reasons unrelated to the customer's credentials, which were already
     // validated earlier in this route).
-    res.status(result.ok ? result.status : 502).json(data);
+    res.status(result.ok || result.passStatus ? result.status : 502).json(data);
   } catch (err) {
     res.status(500).json({ error: 'Routing failed: ' + err.message });
   }
