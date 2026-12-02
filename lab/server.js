@@ -16,6 +16,7 @@ const cors          = require('cors');
 const path          = require('path');
 const crypto        = require('crypto');
 const structured    = require('./structured');   // tool calling + JSON output
+const githubIntegration = require('./github-integration');   // GitHub tools for agents + nexgen.yaml sync
 const cookieParser  = require('cookie-parser');
 const bcrypt        = require('bcryptjs');
 const jwt           = require('jsonwebtoken');
@@ -7100,11 +7101,14 @@ const toAgent = a => ({
   id:a.id, name:a.name, description:a.description, system_prompt:a.systemPrompt,
   base_tier:a.baseTier, training_job_id:a.trainingJobId, custom_inference_url:a.customInferenceUrl,
   temperature:a.temperature, max_tokens:a.maxTokens, icon:a.icon, created_at:a.createdAt,
+  github_connection_id:a.githubConnectionId, github_repos:a.githubRepos, github_write:a.githubWrite, managed_by_config:!!a.configKey,
 });
 const toDeployment = d => ({
   id:d.id, name:d.name, slug:d.slug, status:d.status, agent_id:d.agentId, environment_id:d.environmentId,
   call_count:d.callCount, created_at:d.createdAt,
 });
+
+githubIntegration.register(app, { prisma, authenticateCustomer, requireOrgMembership, roleAtLeast });
 
 app.post('/api/organizations/:orgId/agents', authenticateCustomer, requireOrgMembership, async (req, res) => {
   if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can create agents.' });
@@ -7711,6 +7715,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     if (!keyRow || keyRow.status !== 'active') return res.status(401).json({ error:'Invalid or revoked API key' });
     if (keyRow.expiresAt && keyRow.expiresAt < new Date()) return res.status(401).json({ error:'This API key has expired' });
 
+    let agentForGithub = null;
     let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
 
@@ -7742,6 +7747,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       resolved = resolveAgentInferenceUrl(agent, environment);
       if (resolved.error) return res.status(503).json({ error: resolved.error });
       costTier = agent.baseTier;
+      agentForGithub = agent;
 
       // The agent's own system prompt and parameters are authoritative for
       // a deployed agent — that's the point of deploying a specific config.
@@ -7776,9 +7782,27 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     if (!structuredPlan) { delete requestBody.tools; delete requestBody.tool_choice; delete requestBody.response_format; }
     if (!structuredPlan && Array.isArray(requestBody.messages) && requestBody.messages.some(m => m && (m.role === 'tool' || m.tool_calls))) requestBody.messages = structured.convertMessages(requestBody.messages);
 
-    const result = structuredPlan
-      ? await structured.run(structuredPlan, requestBody, b => callInferenceUrl(resolved.url, b))
-      : await callInferenceUrl(resolved.url, requestBody);
+    // ── GitHub: an agent linked to a connection can read (and, if allowed, open PRs in) the org's repos.
+    let ghConn = null;
+    if (agentForGithub && agentForGithub.githubConnectionId) {
+      ghConn = await prisma.githubConnection.findUnique({ where:{ id: agentForGithub.githubConnectionId } });
+      if (ghConn && ghConn.organizationId !== keyRow.organizationId) ghConn = null;   // never cross tenants
+    }
+
+    let result;
+    try {
+      if (ghConn) {
+        if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with GitHub access yet.' });
+        result = await githubIntegration.runAgentLoop({ structured, conn: ghConn, agent: agentForGithub, orgId: keyRow.organizationId, requestBody, prisma, call: b => callInferenceUrl(resolved.url, b) });
+      } else if (structuredPlan) {
+        result = await structured.run(structuredPlan, requestBody, b => callInferenceUrl(resolved.url, b));
+      } else {
+        result = await callInferenceUrl(resolved.url, requestBody);
+      }
+    } catch (e) {
+      if (e instanceof githubIntegration.GithubError) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
     const data = result.data;
 
     // ── Real per-token cost, deducted from the org's actual balance — not
