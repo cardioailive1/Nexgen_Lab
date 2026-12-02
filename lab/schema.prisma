@@ -506,6 +506,7 @@ model GithubConnection {
   tokenEnc        String   @map("token_enc") @db.Text      // AES-256-GCM, never returned by the API
   allowedRepos    Json     @map("allowed_repos")           // ["owner/repo", "owner/*"]; nothing outside this list is reachable
   allowWrite      Boolean  @default(false) @map("allow_write")
+  directPush      Boolean  @default(false) @map("direct_push")  // lets agents commit straight to a branch (incl. default); needs allowWrite
   configRepo      String?  @map("config_repo")             // "owner/repo" holding nexgen.yaml
   configPath      String   @default("nexgen.yaml") @map("config_path")
   webhookSecretEnc String? @map("webhook_secret_enc") @db.Text
