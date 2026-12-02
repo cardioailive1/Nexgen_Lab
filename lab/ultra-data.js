@@ -243,6 +243,13 @@ module.exports = function registerUltraData(app, deps) {
   const timer = setInterval(sweep, 30000); if (timer.unref) timer.unref();
   kick();
 
+  // Rule-only result (no AI judge): used for bulk-imported items that already have Claude captions.
+  function ruleOnlyResult(r) {
+    const flags = ruleChecks(r);
+    const fails = flags.filter(x => x.level === 'fail').length, warns = flags.filter(x => x.level === 'warn').length;
+    return { qcStatus: fails ? 'failed' : warns ? 'review' : 'passed', qcScore: Math.max(0, Math.min(100, 80 - fails * 40 - warns * 10)), qcFlags: JSON.stringify(flags) };
+  }
+
   // Edits to content invalidate the old check and any approval.
   const invalidate = { qcStatus: 'unchecked', qcScore: null, qcFlags: null, reviewStatus: 'pending' };
 
@@ -355,6 +362,52 @@ module.exports = function registerUltraData(app, deps) {
       await prisma.ultraDomain.create({ data: { name, groupId: group.id } });
       res.json(await allGroups());
     } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ── Copy captioned Pro vision records into Ultra (Pro is left untouched) ─────
+  // Images are shared by storage key (no re-upload, no extra storage). Re-running only adds new ones.
+  let importing = false;
+  async function proImportPlan(domains, groupId) {
+    const where = { captionStatus: { in: ['captioned', 'manual'] } };
+    if (Array.isArray(domains) && domains.length) where.domain = { in: domains };
+    if (groupId) where.groupId = groupId;
+    const have = new Set((await prisma.ultraRecord.findMany({ where: { modality: 'vision' }, select: { contentHash: true } })).map(r => r.contentHash));
+    return { where, have };
+  }
+  app.get('/api/ultra-data/import-pro-vision/preview', authenticate, async (req, res) => {
+    try {
+      const { where, have } = await proImportPlan(null, req.query.group_id);
+      const pro = await prisma.visionRecord.findMany({ where, select: { contentHash: true } });
+      const seen = new Set(), fresh = pro.filter(r => !have.has(r.contentHash) && !seen.has(r.contentHash) && seen.add(r.contentHash));
+      res.json({ pro_captioned: pro.length, already_in_ultra: pro.filter(r => have.has(r.contentHash)).length, to_import: fresh.length });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/ultra-data/import-pro-vision', authenticate, async (req, res) => {
+    if (importing) return res.status(409).json({ error: 'An import is already running.' });
+    importing = true;
+    try {
+      const { where, have } = await proImportPlan(req.body?.domains, req.body?.group_id);
+      const out = { considered: 0, imported: 0, duplicates: 0, failed_checks: 0, needs_review: 0, passed: 0 };
+      for (let skip = 0; ; skip += 500) {
+        const page = await prisma.visionRecord.findMany({ where, orderBy: { createdAt: 'asc' }, take: 500, skip });
+        if (!page.length) break;
+        const rows = [];
+        for (const v of page) {
+          out.considered++;
+          if (have.has(v.contentHash)) { out.duplicates++; continue; }
+          have.add(v.contentHash);
+          const base = { modality: 'vision', response: (v.caption || '').trim() };
+          const qc = ruleOnlyResult(base);
+          out[qc.qcStatus === 'passed' ? 'passed' : qc.qcStatus === 'review' ? 'needs_review' : 'failed_checks']++;
+          rows.push({ modality: 'vision', domain: v.domain, groupId: v.groupId, language: 'en', storageKey: v.storageKey, persistent: v.persistent,
+            originalName: v.originalName, contentHash: v.contentHash, width: v.width, height: v.height, response: base.response,
+            contentStatus: base.response ? 'ready' : 'pending', sourceDoc: v.sourceDoc ? 'pro:' + v.sourceDoc : 'pro-vision', uploadedById: req.user?.id || null, ...qc });
+        }
+        if (rows.length) { await prisma.ultraRecord.createMany({ data: rows }); out.imported += rows.length; }
+      }
+      res.json(out);
+    } catch (e) { res.status(500).json({ error: 'Import failed: ' + e.message }); }
+    finally { importing = false; }
   });
 
   app.get('/api/ultra-data/summary', authenticate, async (req, res) => {

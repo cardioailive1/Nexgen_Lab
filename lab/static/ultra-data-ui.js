@@ -157,6 +157,12 @@
     const r = await post('/api/ultra-data/approve-passed', scopeBody());
     U.msg = `${r.approved} item(s) that passed cleanly were approved. Items marked "review" still need your decision.`;
   });
+  const loadProPreview = async () => { try { U.pro = await get('/api/ultra-data/import-pro-vision/preview'); } catch (e) { U.err = e.message; } render(); };
+  const importPro = run('Importing Pro vision data', async () => {
+    const r = await post('/api/ultra-data/import-pro-vision', {});
+    U.pro = null;
+    U.msg = `Imported ${r.imported} Pro vision items (${r.duplicates} already in Ultra). Rule check: ${r.passed} passed, ${r.needs_review} need review, ${r.failed_checks} failed. They were not judged by AI or approved; use Approve All Passed (scope: Vision only) when ready.`;
+  });
   const generateOne = id => run('Generating', async () => { await post('/api/ultra-data/' + id + '/generate'); })();
   const checkOne = id => run('Checking', async () => { await post('/api/ultra-data/' + id + '/check'); })();
   const decide = (id, review_status) => run('Saving', async () => { await patch('/api/ultra-data/' + id, { review_status }); })();
@@ -276,6 +282,17 @@
       dc('div', { style: 'margin-top:10px' }, btn('⬆ Import ZIP', 'btn btn-cyan btn-full', addZip, b)));
   }
 
+  function proImportCard() {
+    const p = U.pro;
+    return card(
+      dc('div', { className: 'card-label' }, 'IMPORT FROM NEXGEN PRO'),
+      hint('Copies every captioned Pro vision image and its caption into Ultra. Pro is not changed, and the image files are shared, so nothing is re-uploaded. Safe to run again: only new items are added.'),
+      !p ? btn('Check what can be imported', 'btn-sm btn-muted', loadProPreview, !!U.busy)
+        : dc('div', {},
+          dc('div', { style: mono + 'font-size:10px;color:var(--text2);margin-bottom:10px;line-height:1.8' }, `${p.pro_captioned} captioned in Pro · ${p.already_in_ultra} already in Ultra · ${p.to_import} to import`),
+          btn(p.to_import ? `Import ${p.to_import} items` : 'Nothing new to import', 'btn btn-cyan btn-full', importPro, !!U.busy || !p.to_import)));
+  }
+
   function collectCard() {
     const tabs = [['text', '✎ Text'], ['vision', '🖼 Image'], ['voice', '🎙 Voice'], ['zip', '▣ ZIP']];
     return card(
@@ -364,7 +381,7 @@
     const o = U.summary && U.summary.overall;
     if (o && o.needs_review) c.append(note(o.needs_review + ' item(s) need your review. They are in the Review Queue below.', 'var(--yellow,#fbbf24)'));
     if (o && o.unchecked > 0 && !U.poll) { U.poll = setTimeout(() => { U.poll = null; refresh(); }, 4000); }
-    c.append(progressCard(), actionsCard(), collectCard(), listCard(), skippedCard());
+    c.append(progressCard(), actionsCard(), proImportCard(), collectCard(), listCard(), skippedCard());
     return c;
   };
 })();
