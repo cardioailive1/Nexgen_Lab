@@ -38,6 +38,14 @@ function run(bin, args, timeout = 60000) {
   });
 }
 
+// Domains Ultra has beyond Pro's vision domains (they come from Flash's text data), by Pro group id.
+const ULTRA_EXTRA_DOMAINS = {
+  group1: ['life_science'],
+  group2: ['automation'],
+  group3: ['ai_engineering'],
+  group6: ['clinical', 'cardiovascular'],
+};
+
 const LANG_RE = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
 const normLang = v => { const l = String(v || 'en').trim(); return LANG_RE.test(l) ? l : null; };
 
@@ -330,7 +338,7 @@ module.exports = function registerUltraData(app, deps) {
   // Ultra starts with every Pro vision domain; more can be added from the tab (stored in UltraDomain).
   async function allGroups() {
     const custom = await prisma.ultraDomain.findMany({ orderBy: { createdAt: 'asc' } });
-    return VISION_DOMAIN_GROUPS.map(g => ({ id: g.id, name: g.name, domains: [...g.domains, ...custom.filter(c => c.groupId === g.id).map(c => c.name)], custom: custom.filter(c => c.groupId === g.id).map(c => c.name) }));
+    return VISION_DOMAIN_GROUPS.map(g => ({ id: g.id, name: g.name, domains: [...new Set([...g.domains, ...(ULTRA_EXTRA_DOMAINS[g.id] || []), ...custom.filter(c => c.groupId === g.id).map(c => c.name)])], custom: custom.filter(c => c.groupId === g.id).map(c => c.name) }));
   }
   const pickDomain = async (req, res) => {
     const domain = req.body.domain;
