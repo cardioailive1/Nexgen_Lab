@@ -737,6 +737,13 @@ module.exports = function registerUltraData(app, deps) {
     if (Array.isArray(domains) && domains.length) w.domain = { in: domains };
     return w;
   };
+  // Per-domain/modality counts of what a training job would include (used by the Training screen).
+  app.get('/api/ultra-data/approved-by-domain', authenticate, async (req, res) => {
+    try {
+      const g = await prisma.ultraRecord.groupBy({ by: ['domain', 'modality'], where: approvedWhere(null), _count: { _all: true } });
+      res.json(g.map(x => ({ domain: x.domain, modality: x.modality, count: x._count._all })));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   const countUltraApproved = domains => prisma.ultraRecord.count({ where: approvedWhere(domains) });
 
   async function snapshotUltraDataset(jobId, domains) {
