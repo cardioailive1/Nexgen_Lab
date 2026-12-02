@@ -409,7 +409,8 @@ module.exports = function registerUltraData(app, deps) {
           out[qc.qcStatus === 'passed' ? 'passed' : qc.qcStatus === 'review' ? 'needs_review' : 'failed_checks']++;
           rows.push({ modality: 'vision', domain: v.domain, groupId: v.groupId, language: 'en', storageKey: v.storageKey, persistent: v.persistent,
             originalName: v.originalName, contentHash: v.contentHash, width: v.width, height: v.height, response: base.response,
-            contentStatus: base.response ? 'ready' : 'pending', sourceDoc: v.sourceDoc ? 'pro:' + v.sourceDoc : 'pro-vision', uploadedById: req.user?.id || null, ...qc });
+            contentStatus: base.response ? 'ready' : 'pending', sourceDoc: v.sourceDoc ? 'pro:' + v.sourceDoc : 'pro-vision', uploadedById: req.user?.id || null, ...qc,
+            reviewStatus: qc.qcStatus === 'passed' ? 'approved' : 'pending' });
         }
         if (rows.length) { await prisma.ultraRecord.createMany({ data: rows }); out.imported += rows.length; }
       }
@@ -733,7 +734,12 @@ module.exports = function registerUltraData(app, deps) {
   // Streams approved Ultra records (text + vision + voice) into a ZIP on disk, one media file at a time
   // so memory stays flat. Same layout as the manual export: train.jsonl + images/ + audio/ + manifest.json.
   const approvedWhere = domains => {
-    const w = { reviewStatus: 'approved', qcStatus: { in: ['passed', 'review'] } };
+    // Training set = everything that passed the quality check (unless a person rejected it), plus items a person
+    // approved after review. Failed items and un-approved "review" items stay out.
+    const w = { OR: [
+      { qcStatus: 'passed', reviewStatus: { not: 'rejected' } },
+      { qcStatus: 'review', reviewStatus: 'approved' },
+    ] };
     if (Array.isArray(domains) && domains.length) w.domain = { in: domains };
     return w;
   };
