@@ -163,6 +163,13 @@
     U.pro = null;
     U.msg = `Imported ${r.imported} Pro vision items (${r.duplicates} already in Ultra). Rule check: ${r.passed} passed, ${r.needs_review} need review, ${r.failed_checks} failed. They were not judged by AI or approved; use Approve All Passed (scope: Vision only) when ready.`;
   });
+  const loadFlashPreview = async () => { try { U.flash = await get('/api/ultra-data/import-flash-text/preview'); } catch (e) { U.err = e.message; } render(); };
+  const importFlash = run('Importing Flash text data', async () => {
+    const r = await post('/api/ultra-data/import-flash-text', {});
+    U.flash = null;
+    const unk = Object.keys(r.unknown_domain || {});
+    U.msg = `Imported ${r.imported} Flash text items: ${r.approved} passed the check and arrived approved, ${r.needs_review} need review, ${r.failed_checks} failed. Skipped ${r.multi_turn_skipped} multi-turn, ${r.duplicates} duplicates` + (unk.length ? `, and domains not in Ultra: ${unk.join(', ')} (add them, then import again)` : '') + '.';
+  });
   const generateOne = id => run('Generating', async () => { await post('/api/ultra-data/' + id + '/generate'); })();
   const checkOne = id => run('Checking', async () => { await post('/api/ultra-data/' + id + '/check'); })();
   const decide = (id, review_status) => run('Saving', async () => { await patch('/api/ultra-data/' + id, { review_status }); })();
@@ -293,6 +300,19 @@
           btn(p.to_import ? `Import ${p.to_import} items` : 'Nothing new to import', 'btn btn-cyan btn-full', importPro, !!U.busy || !p.to_import)));
   }
 
+  function flashImportCard() {
+    const p = U.flash;
+    const unk = p ? Object.entries(p.unknown_domain || {}) : [];
+    return card(
+      dc('div', { className: 'card-label' }, 'IMPORT FROM NEXGEN FLASH'),
+      hint('Copies approved Flash text examples (one question, one answer) into Ultra. Flash is not changed. Items that pass the rule check keep their approval; the rest go to Needs review. Multi-turn conversations are skipped. Safe to run again: only new items are added.'),
+      !p ? btn('Check what can be imported', 'btn-sm btn-muted', loadFlashPreview, !!U.busy)
+        : dc('div', {},
+          dc('div', { style: mono + 'font-size:10px;color:var(--text2);margin-bottom:10px;line-height:1.8' },
+            `${p.flash_approved} approved in Flash · ${p.to_import} to import · ${p.duplicates} already in Ultra · ${p.multi_turn_skipped} multi-turn skipped` + (unk.length ? ` · domains not in Ultra: ${unk.map(([d, n]) => d + ' (' + n + ')').join(', ')}` : '')),
+          btn(p.to_import ? `Import ${p.to_import} items` : 'Nothing new to import', 'btn btn-cyan btn-full', importFlash, !!U.busy || !p.to_import)));
+  }
+
   function collectCard() {
     const tabs = [['text', '✎ Text'], ['vision', '🖼 Image'], ['voice', '🎙 Voice'], ['zip', '▣ ZIP']];
     return card(
@@ -381,7 +401,7 @@
     const o = U.summary && U.summary.overall;
     if (o && o.needs_review) c.append(note(o.needs_review + ' item(s) need your review. They are in the Review Queue below.', 'var(--yellow,#fbbf24)'));
     if (o && o.unchecked > 0 && !U.poll) { U.poll = setTimeout(() => { U.poll = null; refresh(); }, 4000); }
-    c.append(progressCard(), actionsCard(), proImportCard(), collectCard(), listCard(), skippedCard());
+    c.append(progressCard(), actionsCard(), proImportCard(), flashImportCard(), collectCard(), listCard(), skippedCard());
     return c;
   };
 })();

@@ -410,6 +410,72 @@ module.exports = function registerUltraData(app, deps) {
     finally { importing = false; }
   });
 
+  // ── Copy approved Flash text records into Ultra (Flash is left untouched) ─────
+  // Only plain single-turn examples (one user message, one assistant reply) map onto an Ultra text item;
+  // multi-turn conversations are counted and skipped rather than flattened. Humans already approved these
+  // in Flash, so items that also pass the rule checks arrive approved; the rest go to Needs review.
+  const asText = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b && b.type === 'text').map(b => b.text).join('\n') : '';
+  function flashPair(rec) {
+    const m = (Array.isArray(rec.messages) ? rec.messages : []).filter(x => x && x.role !== 'system');
+    if (m.length !== 2 || m[0].role !== 'user' || m[1].role !== 'assistant') return null;
+    const prompt = asText(m[0].content).trim(), response = asText(m[1].content).trim();
+    return prompt && response ? { prompt, response } : null;
+  }
+  const flashHash = p => sha(Buffer.from(normText(p.prompt) + '\n' + normText(p.response)));
+  let importingFlash = false;
+  async function flashPlan(domains) {
+    const where = { reviewStatus: 'approved' };
+    if (Array.isArray(domains) && domains.length) where.domain = { in: domains };
+    const have = new Set((await prisma.ultraRecord.findMany({ where: { modality: 'text' }, select: { contentHash: true } })).map(r => r.contentHash));
+    const groups = await allGroups();
+    return { where, have, groupOf: d => groups.find(g => g.domains.includes(d)) };
+  }
+  async function walkFlash(domains, visit) {
+    const { where, have, groupOf } = await flashPlan(domains);
+    const out = { flash_approved: 0, multi_turn_skipped: 0, unknown_domain: {}, duplicates: 0, to_import: 0 };
+    const batch = [];
+    for (let skip = 0; ; skip += 500) {
+      const page = await prisma.record.findMany({ where, orderBy: { createdAt: 'asc' }, take: 500, skip });
+      if (!page.length) break;
+      for (const rec of page) {
+        out.flash_approved++;
+        const pair = flashPair(rec);
+        if (!pair) { out.multi_turn_skipped++; continue; }
+        const group = groupOf(rec.domain);
+        if (!group) { out.unknown_domain[rec.domain] = (out.unknown_domain[rec.domain] || 0) + 1; continue; }
+        const hash = flashHash(pair);
+        if (have.has(hash)) { out.duplicates++; continue; }
+        have.add(hash); out.to_import++;
+        if (visit) batch.push({ rec, pair, group, hash });
+      }
+      if (visit) { await visit(batch.splice(0)); }
+    }
+    return out;
+  }
+  app.get('/api/ultra-data/import-flash-text/preview', authenticate, async (req, res) => {
+    try { res.json(await walkFlash(null, null)); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/ultra-data/import-flash-text', authenticate, async (req, res) => {
+    if (importingFlash) return res.status(409).json({ error: 'An import is already running.' });
+    importingFlash = true;
+    try {
+      const res2 = { imported: 0, approved: 0, needs_review: 0, failed_checks: 0 };
+      const summary = await walkFlash(req.body?.domains, async items => {
+        if (!items.length) return;
+        const rows = items.map(({ rec, pair, group, hash }) => {
+          const qc = ruleOnlyResult({ modality: 'text', prompt: pair.prompt, response: pair.response });
+          res2[qc.qcStatus === 'passed' ? 'approved' : qc.qcStatus === 'review' ? 'needs_review' : 'failed_checks']++;
+          return { modality: 'text', domain: rec.domain, groupId: group.id, language: 'en', contentHash: hash, prompt: pair.prompt, response: pair.response,
+            contentStatus: 'ready', sourceDoc: 'flash', uploadedById: req.user?.id || null, ...qc, reviewStatus: qc.qcStatus === 'passed' ? 'approved' : 'pending' };
+        });
+        await prisma.ultraRecord.createMany({ data: rows });
+        res2.imported += rows.length;
+      });
+      res.json({ ...summary, ...res2 });
+    } catch (e) { res.status(500).json({ error: 'Import failed: ' + e.message }); }
+    finally { importingFlash = false; }
+  });
+
   app.get('/api/ultra-data/summary', authenticate, async (req, res) => {
     try {
       const all = await prisma.ultraRecord.findMany({ select: { modality: true, language: true, groupId: true, qcStatus: true, reviewStatus: true, contentStatus: true } });
