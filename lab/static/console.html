@@ -1820,13 +1820,29 @@ async function callAPI(tab,text,img,key){
   if(stop.length)body.stop_sequences=stop;
 
   var url=getBackendUrl()+'/v1/console/chat/completions';
-  var hdrs={'Content-Type':'application/json','Authorization':'Bearer '+key};
+  var hdrs={'Content-Type':'application/json'};
+  var usingSession=false;
+  if(key){
+    hdrs['Authorization']='Bearer '+key;
+  }else{
+    // No API key saved: chat as the signed-in customer, billed to their organization's plan and credit.
+    // API keys are only for customers who build their own applications on NexGen.
+    var _tok=await getSupabaseAccessToken();
+    if(!_tok){hideThink();addErr(tab,'Please sign in to chat.');return;}
+    if(!getActiveOrg()&&typeof loadOrgs==='function'){try{await loadOrgs();}catch(_e){}}
+    var _org=getActiveOrg();
+    if(!_org){hideThink();addErr(tab,'Create an organization first (Organization tab), then you can chat.');return;}
+    hdrs['Authorization']='Bearer '+_tok;
+    hdrs['x-nexgen-org']=_org.id;
+    usingSession=true;
+  }
 try{
     var resp=await fetch(url,{method:'POST',headers:hdrs,body:JSON.stringify(body)});
     if(!resp.ok){
       var e=await resp.json().catch(function(){return{error:{message:'HTTP '+resp.status}}});
-      var em=(e.error&&e.error.message)||('HTTP '+resp.status);
-      if(resp.status===401)em='Invalid API key. Click Connect API to update it.';
+      var em=(typeof e.error==='string'?e.error:(e.error&&e.error.message))||('HTTP '+resp.status);
+      if(resp.status===401)em=usingSession?'Your sign-in expired. Please sign in again.':'Invalid API key. Click Connect API to update it.';
+      if(resp.status===402)em='You are out of credit. Open the Usage tab to add credit or upgrade your plan.';
       if(resp.status===429)em='Rate limit hit. Wait a moment and retry.';
       hideThink();addErr(tab,em);return;
     }

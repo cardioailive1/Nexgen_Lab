@@ -7708,16 +7708,41 @@ app.get('/api/organizations/:orgId/pipelines/:id/runs', authenticateCustomer, re
 // keys never touch Anthropic or RunPod directly; this is the only hop.
 app.post('/v1/console/chat/completions', async (req, res) => {
   const providedKey = (req.headers['x-api-key'] || (req.headers['authorization']||'').replace(/^Bearer\s+/i,'')).trim();
-  if (!providedKey) return res.status(401).json({ error:'Missing API key (x-api-key header)' });
+  if (!providedKey) return res.status(401).json({ error:'Missing API key (x-api-key header) or sign-in session' });
 
   try {
-    const keyRow = await prisma.customerApiKey.findUnique({ where:{ key: providedKey } });
-    if (!keyRow || keyRow.status !== 'active') return res.status(401).json({ error:'Invalid or revoked API key' });
-    if (keyRow.expiresAt && keyRow.expiresAt < new Date()) return res.status(401).json({ error:'This API key has expired' });
+    // Two ways in. (1) An nxr_sk_ API key — for customers who build applications on NexGen.
+    // (2) The customer's own signed-in session (Supabase token) — for people using the Console
+    // directly, who never need to create a key. Both end up with the same shape below, and
+    // both use the organization's CURRENT plan and credit balance.
+    let keyRow;
+    if (providedKey.startsWith('nxr_sk_')) {
+      keyRow = await prisma.customerApiKey.findUnique({ where:{ key: providedKey } });
+      if (!keyRow || keyRow.status !== 'active') return res.status(401).json({ error:'Invalid or revoked API key' });
+      if (keyRow.expiresAt && keyRow.expiresAt < new Date()) return res.status(401).json({ error:'This API key has expired' });
+    } else {
+      const sessionUser = await verifySupabaseUser(providedKey);
+      if (!sessionUser) return res.status(401).json({ error:'Invalid API key, or your sign-in expired. Please sign in again.' });
+      let orgId = (req.headers['x-nexgen-org'] || req.body.organization_id || '').toString().trim();
+      if (!orgId) {
+        const first = await prisma.organizationMember.findFirst({ where:{ supabaseUserId: sessionUser.id }, orderBy:{ joinedAt:'asc' } });
+        orgId = first ? first.organizationId : '';
+      }
+      if (!orgId) return res.status(403).json({ error:'Create an organization first.' });
+      const membership = await getMembership(orgId, sessionUser.id);
+      if (!membership) return res.status(403).json({ error:'You are not a member of this organization.' });
+      keyRow = { id: null, virtual: true, organizationId: orgId, planAtCreation: 'free' };
+    }
+    // Always route and bill by the organization's plan as it is now, so an upgrade takes effect
+    // immediately (an existing key used to keep the plan it was created with).
+    const orgNow = await prisma.organization.findUnique({ where:{ id: keyRow.organizationId } });
+    if (!orgNow) return res.status(404).json({ error:'Organization not found' });
+    keyRow = { ...keyRow, planAtCreation: orgNow.plan };
 
     let agentForGithub = null;
     let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
+    delete requestBody.organization_id;
     // The routing layer returns one complete JSON reply. Upstream SSE cannot be parsed by callInferenceUrl
     // (it would silently become {}), so streaming is always turned off here; the page handles JSON replies.
     delete requestBody.stream;
@@ -7816,7 +7841,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     const outputTokens = data?.usage?.output_tokens || 0;
     const callCost = (result.ok || result.passStatus) ? calculateCallCost(costTier, inputTokens, outputTokens) : 0;
 
-    await prisma.customerApiKey.update({ where:{ id:keyRow.id }, data:{
+    if (!keyRow.virtual) await prisma.customerApiKey.update({ where:{ id:keyRow.id }, data:{
       lastUsedAt: new Date(), usageCalls: { increment: 1 },
       usageTokens: { increment: inputTokens + outputTokens },
     }});
