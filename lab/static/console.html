@@ -1834,7 +1834,8 @@ try{
     var full='',thinking='';
     var msgEl=appendStream(model);
 
-    if(stream){
+    var _ct=(resp.headers.get('content-type')||'');
+    if(stream&&_ct.indexOf('text/event-stream')!==-1){
       var reader=resp.body.getReader(),dec=new TextDecoder(),buf='';
       while(true){
         if(_cancel){reader.cancel();break;}
@@ -1855,7 +1856,10 @@ try{
       }
     }else{
       var d=await resp.json();
-      if(d.content)d.content.forEach(function(b){if(b.type==='text')full+=b.text;if(b.type==='thinking')thinking+=b.thinking||'';});
+      if(typeof d.content==='string')full=d.content;
+      else if(d.content)d.content.forEach(function(b){if(b.type==='text')full+=b.text;if(b.type==='thinking')thinking+=b.thinking||'';});
+      if(!full&&d.choices&&d.choices[0]&&d.choices[0].message)full=d.choices[0].message.content||'';
+      if(!full){hideThink();addErr(tab,'The model returned an empty reply.');return;}
     }
 
     var ms=Date.now()-t0,tok=Math.round(full.length/4);

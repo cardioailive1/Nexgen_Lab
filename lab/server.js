@@ -7718,6 +7718,9 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     let agentForGithub = null;
     let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
+    // The routing layer returns one complete JSON reply. Upstream SSE cannot be parsed by callInferenceUrl
+    // (it would silently become {}), so streaming is always turned off here; the page handles JSON replies.
+    delete requestBody.stream;
 
     // ── Session — load prior turns and prepend them, so the caller never
     // has to manage or resend full history itself. Scoped to the key's own
