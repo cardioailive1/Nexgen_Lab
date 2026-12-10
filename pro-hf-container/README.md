@@ -1,4 +1,21 @@
-# NexGen Pro: container for Hugging Face Inference Endpoints
+# NexGen Pro: serving container (Hugging Face Inference Endpoints)
+
+## How customers use Pro (the product)
+
+Customers never deploy anything and don't need a Hugging Face account. **NexGen runs one shared Pro service**
+from this container, in NexGen's own account, and customers call it through the NexGen Lab with a NexGen API key:
+
+```
+customer app ──NexGen API key──> Lab (keys, orgs, usage, tools/JSON) ──one private credential──> this container
+```
+
+Only the Lab holds the endpoint URL and credential (`NEXGEN_PRO_INFERENCE_URL`, `NEXGEN_INFERENCE_API_KEY` on Render).
+Capacity grows by raising the endpoint's replica count, not by adding customers. How many replicas you need depends
+on requests per second and prompt length, not on the number of sign-ups: load-test one A100 before sizing.
+A customer that insists on hosting in its own cloud can use the same container and the script below (an
+enterprise extra, not the default path).
+
+## Container details
 
 A GPU container that serves the merged NexGen Pro model (Qwen3.8-27B fine-tune, text + image input) with
 vLLM 0.34.0, behind a small gateway that handles the API key and the NexGen Lab's request format.
@@ -11,8 +28,9 @@ caller ──HTTPS──> HF endpoint ──> gateway :8000 (auth, format) ─�
 
 ## Deploy (about 15 minutes, mostly the model download)
 
-You need: a Hugging Face account with billing on, read access to the NexGen Pro weights repo
-(`nexgen2/nexgen-pro-v1-vllm`; NexGen grants this per customer), and a token that can manage Inference Endpoints.
+NexGen does this once for the shared service (replicas: `--min-replicas 1 --max-replicas N`). A dedicated-hosting customer
+does the same in their own account. You need: a Hugging Face account with billing on, read access to the NexGen Pro
+weights repo (`nexgen2/nexgen-pro-v1-vllm`), and a token that can manage Inference Endpoints.
 
 ```bash
 pip install -U huggingface_hub
