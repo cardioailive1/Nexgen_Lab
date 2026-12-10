@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Create a NexGen Pro endpoint on Hugging Face Inference Endpoints, in YOUR Hugging Face account.
+
+    pip install -U huggingface_hub
+    export HF_TOKEN=hf_...            # fine-grained token: manage Inference Endpoints + read the model repo
+    python deploy_endpoint.py --name nexgen-pro --dry-run     # shows exactly what it would create
+    python deploy_endpoint.py --name nexgen-pro
+
+Two ways to protect the endpoint:
+  --access authenticated (default)  Hugging Face checks the caller's HF token before a request reaches the container.
+                                    Callers send `Authorization: Bearer <HF token>`. No NexGen key is set.
+  --access public                   Anyone with the URL can reach it, so the container demands its own NexGen API key
+                                    (generated here and printed once, or pass --api-key). Callers send `Bearer <that key>`.
+"""
+import argparse
+import json
+import os
+import secrets
+import sys
+
+DEFAULT_IMAGE = "ghcr.io/cardioailive1/nexgen-pro:latest"
+DEFAULT_REPO = "nexgen2/nexgen-pro-v1-vllm"
+
+
+def build_request(a):
+    env = {"MODEL_NAME": a.served_name, "MAX_MODEL_LEN": str(a.max_model_len)}
+    if a.quantization:
+        env["QUANTIZATION"] = a.quantization
+    secrets_ = {}
+    api_key = None
+    if a.access == "public":
+        api_key = a.api_key or secrets.token_urlsafe(32)
+        secrets_["NEXGEN_API_KEY"] = api_key
+    kwargs = dict(
+        name=a.name, repository=a.repository, framework="custom", task="custom", accelerator="gpu",
+        instance_type=a.instance_type, instance_size=a.instance_size, region=a.region,
+        type=a.access, min_replica=a.min_replicas, max_replica=a.max_replicas,
+        custom_image={"url": a.image, "port": 8000, "healthRoute": "/health"},
+        env=env, secrets=secrets_ or None, tags=["nexgen", "nexgen-pro"],
+    )
+    if a.scale_to_zero_minutes:
+        kwargs["min_replica"] = 0
+        kwargs["scale_to_zero_timeout"] = a.scale_to_zero_minutes
+    if a.registry_user:
+        pw = os.environ.get("REGISTRY_PASSWORD")
+        if not pw:
+            sys.exit("Set REGISTRY_PASSWORD in the environment for --registry-user.")
+        kwargs.update(container_registry_username=a.registry_user, container_registry_password=pw)
+    return kwargs, api_key
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--name", required=True, help="Endpoint name (lowercase letters, numbers, dashes)")
+    p.add_argument("--repository", default=DEFAULT_REPO, help="Model repo with the merged NexGen Pro weights (default: %(default)s)")
+    p.add_argument("--image", default=DEFAULT_IMAGE, help="Container image (default: %(default)s). Pin a version tag in production.")
+    p.add_argument("--access", choices=["authenticated", "public"], default="authenticated")
+    p.add_argument("--api-key", help="NexGen API key for --access public (generated if omitted)")
+    p.add_argument("--instance-type", default="nvidia-a100", help="GPU type (default: %(default)s, 80 GB)")
+    p.add_argument("--instance-size", default="x1", help="Number of GPUs as x1, x2, ... (default: %(default)s)")
+    p.add_argument("--region", default="us", help="us or eu (default: %(default)s)")
+    p.add_argument("--min-replicas", type=int, default=1)
+    p.add_argument("--max-replicas", type=int, default=1)
+    p.add_argument("--scale-to-zero-minutes", type=int, default=0, help="Stop the GPU after this many idle minutes (0 = always on). Cold start takes minutes.")
+    p.add_argument("--quantization", default="", help="e.g. fp8 to fit a 48 GB GPU. Unverified for NexGen Pro: run the eval first.")
+    p.add_argument("--max-model-len", type=int, default=8192)
+    p.add_argument("--served-name", default="nexgen-pro-v1")
+    p.add_argument("--registry-user", help="Registry username if the image is private (password in REGISTRY_PASSWORD)")
+    p.add_argument("--dry-run", action="store_true", help="Print the request and exit")
+    a = p.parse_args()
+
+    kwargs, api_key = build_request(a)
+    shown = {**kwargs, "secrets": {k: "***" for k in (kwargs.get("secrets") or {})} or None}
+    if kwargs.get("container_registry_password"):
+        shown["container_registry_password"] = "***"
+    print(json.dumps(shown, indent=2))
+    if a.dry_run:
+        return
+
+    from huggingface_hub import HfApi
+    api = HfApi()
+    try:
+        api.model_info(a.repository)
+    except Exception as e:
+        sys.exit(f"Cannot read {a.repository} with your token ({type(e).__name__}). Ask NexGen to grant your Hugging Face account access, "
+                 f"and make sure your token can read it.")
+    ep = api.create_inference_endpoint(**kwargs)
+    print(f"\nCreated endpoint '{ep.name}' (status: {ep.status}). The first start downloads ~55 GB and can take 10-20 minutes.")
+    print("Waiting for it to be ready (Ctrl+C is safe; the endpoint keeps starting)...")
+    ep.wait(timeout=3600)
+    print(f"\nReady: {ep.url}")
+    print("\nTest:")
+    token = api_key or "<your HF token>"
+    print(f"  curl -s {ep.url}/v1/chat/completions -H 'Authorization: Bearer {token}' -H 'Content-Type: application/json' \\\n"
+          f"    -d '{{\"messages\":[{{\"role\":\"user\",\"content\":\"Say hello\"}}],\"max_tokens\":50}}'")
+    print("\nLab settings:\n  NEXGEN_PRO_INFERENCE_URL=" + ep.url.rstrip("/"))
+    print("  NEXGEN_INFERENCE_API_KEY=" + (api_key if api_key else "<an HF token that can call this endpoint>"))
+    if api_key and not a.api_key:
+        print("\nThis key is shown once. Store it now.")
+
+
+if __name__ == "__main__":
+    main()
