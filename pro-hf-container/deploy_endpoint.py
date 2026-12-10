@@ -38,6 +38,8 @@ def build_request(a):
         custom_image={"url": a.image, "port": 8000, "healthRoute": "/health"},
         env=env, secrets=secrets_ or None, tags=["nexgen", "nexgen-pro"],
     )
+    if a.namespace:
+        kwargs["namespace"] = a.namespace
     if a.scale_to_zero_minutes:
         kwargs["min_replica"] = 0
         kwargs["scale_to_zero_timeout"] = a.scale_to_zero_minutes
@@ -58,6 +60,7 @@ def main():
     p.add_argument("--api-key", help="NexGen API key for --access public (generated if omitted)")
     p.add_argument("--instance-type", default="nvidia-a100", help="GPU type (default: %(default)s, 80 GB)")
     p.add_argument("--instance-size", default="x1", help="Number of GPUs as x1, x2, ... (default: %(default)s)")
+    p.add_argument("--namespace", help="HF organization to create it in (default: your own account)")
     p.add_argument("--region", default="us", help="us or eu (default: %(default)s)")
     p.add_argument("--min-replicas", type=int, default=1)
     p.add_argument("--max-replicas", type=int, default=1)
