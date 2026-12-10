@@ -3280,7 +3280,10 @@ function renderAgentsView() {
 
 async function getSupabaseAccessToken(){
   try {
-    var r = await getSB().auth.getSession();
+    // getSB() is private to the auth script further down the page; it shares its client through window._consoleSB.
+    var sb = typeof window._consoleSB === 'function' ? window._consoleSB() : null;
+    if (!sb) return null;
+    var r = await sb.auth.getSession();
     return (r && r.data && r.data.session && r.data.session.access_token) || null;
   } catch(e) { return null; }
 }
