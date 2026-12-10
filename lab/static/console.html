@@ -1834,7 +1834,8 @@ try{
     var full='',thinking='';
     var msgEl=appendStream(model);
 
-    if(stream){
+    var _ct=(resp.headers.get('content-type')||'');
+    if(stream&&_ct.indexOf('text/event-stream')!==-1){
       var reader=resp.body.getReader(),dec=new TextDecoder(),buf='';
       while(true){
         if(_cancel){reader.cancel();break;}
@@ -1855,7 +1856,10 @@ try{
       }
     }else{
       var d=await resp.json();
-      if(d.content)d.content.forEach(function(b){if(b.type==='text')full+=b.text;if(b.type==='thinking')thinking+=b.thinking||'';});
+      if(typeof d.content==='string')full=d.content;
+      else if(d.content)d.content.forEach(function(b){if(b.type==='text')full+=b.text;if(b.type==='thinking')thinking+=b.thinking||'';});
+      if(!full&&d.choices&&d.choices[0]&&d.choices[0].message)full=d.choices[0].message.content||'';
+      if(!full){hideThink();addErr(tab,'The model returned an empty reply.');return;}
     }
 
     var ms=Date.now()-t0,tok=Math.round(full.length/4);
@@ -2676,13 +2680,21 @@ function setActiveOrg(orgId) {
 }
 
 async function loadOrgs() {
+  // The Supabase session is restored asynchronously on page load. Asking for the token too early
+  // returned null, which left the org list empty ("You don't belong to an organization yet")
+  // until the user created another org. Wait briefly for the session before giving up.
   var token = await getSupabaseAccessToken();
+  for (var _try = 0; !token && _try < 12; _try++) {
+    await new Promise(function(r){ setTimeout(r, 400); });
+    token = await getSupabaseAccessToken();
+  }
   if (!token) { _orgs = []; return; }
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations', { headers:{ 'Authorization':'Bearer '+token } });
     if (!resp.ok) { _orgs = []; return; }
     _orgs = await resp.json();
-    if (!_activeOrgId && _orgs.length > 0) setActiveOrg(_orgs[0].id);   // default to the first org rather than leaving no context selected
+    // Default to the first org when nothing is selected, or when the remembered org is not one of this user's orgs.
+    if (_orgs.length > 0 && (!_activeOrgId || !_orgs.some(function(o){ return o.id === _activeOrgId; }))) setActiveOrg(_orgs[0].id);
   } catch(e) { _orgs = []; }
 }
 
@@ -3290,6 +3302,9 @@ async function getSupabaseAccessToken(){
 
 var _keys=[];
 async function loadKeys(){
+  // After a page reload the org list is empty until it has been fetched, so the key list
+  // used to render blank ("wiped") whenever the API Keys tab was opened before Organization.
+  if (!getActiveOrg() && typeof loadOrgs === 'function') { try { await loadOrgs(); } catch(e) {} }
   var org = getActiveOrg();
   if (!org) { _keys=[]; renderKeys(); return; }
   var token = await getSupabaseAccessToken();
