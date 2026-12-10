@@ -1828,10 +1828,10 @@ async function callAPI(tab,text,img,key){
     // No API key saved: chat as the signed-in customer, billed to their organization's plan and credit.
     // API keys are only for customers who build their own applications on NexGen.
     var _tok=await getSupabaseAccessToken();
-    if(!_tok){hideThink();addErr(tab,'Please sign in to chat.');return;}
+    if(!_tok){hideThink();addErr(tab,'Please sign in to chat.');_busy=false;document.getElementById('sendBtn').disabled=false;return;}
     if(!getActiveOrg()&&typeof loadOrgs==='function'){try{await loadOrgs();}catch(_e){}}
     var _org=getActiveOrg();
-    if(!_org){hideThink();addErr(tab,'Create an organization first (Organization tab), then you can chat.');return;}
+    if(!_org){hideThink();addErr(tab,'Create an organization first (Organization tab), then you can chat.');_busy=false;document.getElementById('sendBtn').disabled=false;return;}
     hdrs['Authorization']='Bearer '+_tok;
     hdrs['x-nexgen-org']=_org.id;
     usingSession=true;
