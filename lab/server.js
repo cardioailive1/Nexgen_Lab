@@ -7879,6 +7879,10 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // validated earlier in this route).
     res.status(result.ok || result.passStatus ? result.status : 502).json(data);
   } catch (err) {
+    console.error('Console chat routing failed:', err && err.message);
+    // Database trouble must never leak internal host names to a customer; they get a plain, retryable message.
+    const dbDown = err && (/^P1\d{3}$/.test(err.code || '') || /Can't reach database server|Timed out fetching a new connection|prisma\./i.test(err.message || ''));
+    if (dbDown) return res.status(503).json({ error: 'The service is temporarily unavailable. Please try again in a moment.' });
     res.status(500).json({ error: 'Routing failed: ' + err.message });
   }
 });
