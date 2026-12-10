@@ -3332,6 +3332,32 @@ function renderKeys(){
 
 function showNewKeyForm(){var el=document.getElementById('newKeyFormWrap');if(el)el.style.display=el.style.display==='none'?'':'none';}
 
+
+function showNewKeyModal(key){
+  var old=document.getElementById('newKeyModal'); if(old) old.remove();
+  var w=document.createElement('div'); w.id='newKeyModal';
+  w.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
+  var b=document.createElement('div');
+  b.style.cssText='background:#14161a;color:#e8e8e8;border:1px solid #333;border-radius:10px;padding:20px;max-width:560px;width:100%;font-family:system-ui,sans-serif';
+  var h=document.createElement('div'); h.style.cssText='font-size:15px;font-weight:600;margin-bottom:6px'; h.textContent='Your new API key';
+  var d=document.createElement('div'); d.style.cssText='font-size:12px;color:#aaa;margin-bottom:12px'; d.textContent='Copy it now. It will not be shown again.';
+  var inp=document.createElement('input'); inp.type='text'; inp.readOnly=true; inp.value=key;
+  inp.style.cssText='width:100%;box-sizing:border-box;padding:10px;font-family:monospace;font-size:12px;background:#0b0c0e;color:#7CFC9A;border:1px solid #333;border-radius:6px';
+  inp.onclick=function(){inp.select();};
+  var row=document.createElement('div'); row.style.cssText='display:flex;gap:8px;margin-top:14px;justify-content:flex-end';
+  var cp=document.createElement('button'); cp.className='key-act-btn primary'; cp.textContent='Copy key';
+  cp.onclick=function(){
+    function ok(){cp.textContent='Copied \u2713';}
+    function fb(){inp.focus();inp.select();try{document.execCommand('copy');ok();}catch(e){cp.textContent='Press Ctrl+C';}}
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(key).then(ok,fb);}else{fb();}
+  };
+  var done=document.createElement('button'); done.className='key-act-btn'; done.textContent="I've saved it";
+  done.onclick=function(){w.remove();};
+  row.appendChild(cp); row.appendChild(done);
+  b.appendChild(h); b.appendChild(d); b.appendChild(inp); b.appendChild(row);
+  w.appendChild(b); document.body.appendChild(w);
+  inp.focus(); inp.select();
+}
 async function createKey(){
   var org = getActiveOrg();
   if (!org) { toast('Select or create an organization first', 'err'); return; }
@@ -3352,7 +3378,7 @@ async function createKey(){
     if(document.getElementById('nkName'))document.getElementById('nkName').value='';
     // The full key is only ever returned this one time — show it plainly,
     // not just a toast, since a customer needs to actually copy it now.
-    alert('Your new API key (copy it now — it will not be shown again):\n\n'+data.key);
+    showNewKeyModal(data.key);
     await loadKeys();
     toast('Key "'+data.name+'" created','ok');
   } catch(e) { toast('Network error creating key','err'); }
