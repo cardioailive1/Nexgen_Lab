@@ -3,13 +3,15 @@
 ## How customers use Pro (the product)
 
 Customers never deploy anything and don't need a Hugging Face account. **NexGen runs one shared Pro service**
-from this container, in NexGen's own account, and customers call it through the NexGen Lab with a NexGen API key:
+from this container, in NexGen's own account. Customers use the NexGen **Console** (sign-up, API keys, agents,
+deployments) and call the Console API with a NexGen API key. The Lab is NexGen's private staff tool and is never
+exposed to customers. Console and Lab run in the same backend (`lab/server.js` on Render):
 
 ```
-customer app ──NexGen API key──> Lab (keys, orgs, usage, tools/JSON) ──one private credential──> this container
+customer app ──NexGen API key──> Console API /v1/console/* (keys, orgs, usage, tools/JSON) ──one private credential──> this container
 ```
 
-Only the Lab holds the endpoint URL and credential (`NEXGEN_PRO_INFERENCE_URL`, `NEXGEN_INFERENCE_API_KEY` on Render).
+Only the backend holds the endpoint URL and credential (`NEXGEN_PRO_INFERENCE_URL`, `NEXGEN_INFERENCE_API_KEY` on Render).
 Capacity grows by raising the endpoint's replica count, not by adding customers. How many replicas you need depends
 on requests per second and prompt length, not on the number of sign-ups: load-test one A100 before sizing.
 A customer that insists on hosting in its own cloud can use the same container and the script below (an
@@ -78,14 +80,14 @@ Limits: `max_tokens` is capped at 4096 (default 1024), request bodies at 25 MB, 
 `tools` and `response_format` are rejected with a 400 here: tool calling and JSON output run in the NexGen Lab
 gateway, which works with any tier.
 
-## Connect it to the NexGen Lab (Render settings)
+## Connect it to the NexGen backend (Render settings)
 
 ```
 NEXGEN_PRO_INFERENCE_URL=https://<your-endpoint>.endpoints.huggingface.cloud
 NEXGEN_INFERENCE_API_KEY=<HF token (authenticated) or the NexGen key (public)>
 ```
 
-Then test in the Lab's **Test Chat** before sending real traffic.
+Then test in the Lab's **Test Chat** (staff only) before opening it to customers.
 
 ## Settings (environment variables)
 
