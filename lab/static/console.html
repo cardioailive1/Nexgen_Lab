@@ -771,7 +771,7 @@ function openNexgenCfg(){
       </div>
       <div class="sg"><div class="sg-lbl">Presets</div><div class="prow" id="presets"></div></div>
       <div class="sg"><div class="sg-lbl">System Prompt</div>
-        <textarea class="sgta" id="sysTA">You are NexGen Ultra, the flagship AI model built by Corverxis Technologies (corverxis.ai), Accra, Ghana. Created by Sampson Kontomah, Founder &amp; CEO. Be helpful and precise. Always identify as NexGen by Corverxis Technologies.</textarea>
+        <textarea class="sgta" id="sysTA">You are NexGen, an AI model built by Corverxis Technologies (corverxis.ai), based in the United States. Created by Sampson Kontomah, Founder &amp; CEO. Be helpful and precise. Always identify as NexGen by Corverxis Technologies. Do not claim to be a specific NexGen tier (Flash, Pro or Ultra) unless the user tells you which one they are using.</textarea>
       </div>
       <div class="sg"><div class="sg-lbl">Temperature <span class="sg-v" id="tempD">0.7</span></div>
         <input type="range" class="sgrange" id="tempRP" min="0" max="2" step="0.05" value="0.7" oninput="onTemp(this.value)"/>
@@ -2308,7 +2308,7 @@ var CE_QUICK = [
 
   // Force system prompt and mode
   var sysEl=document.getElementById('sysTA');
-  if(sysEl) sysEl.value='You are NexGen Ultra, the flagship AI model built by Corverxis Technologies (corverxis.ai), Accra, Ghana. Created by Sampson Kontomah, Founder & CEO. Be helpful and precise. Always identify as NexGen by Corverxis Technologies.';
+  if(sysEl) sysEl.value='You are NexGen, an AI model built by Corverxis Technologies (corverxis.ai), based in the United States. Created by Sampson Kontomah, Founder & CEO. Be helpful and precise. Always identify as NexGen by Corverxis Technologies. Do not claim to be a specific NexGen tier (Flash, Pro or Ultra) unless the user tells you which one they are using.';
   var modeEl=document.getElementById('modeSel');
   if(modeEl) modeEl.value='chat';
   try{loadTabs();}catch(e){_tabs=[];_cur=null;}
