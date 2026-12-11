@@ -623,6 +623,7 @@ var DEFAULT_BACKEND_URL = 'https://nexgen-frontier-lab.onrender.com';
 function getBackendUrl() { return (localStorage.getItem('nexgen_backend_url')||DEFAULT_BACKEND_URL).replace(/[/]+$/,''); }
 function nexgenHdrs()    { var h={'Content-Type':'application/json'}; var k=getNexGenKey(); if(k)h['Authorization']='Bearer '+k; return h; }
 
+setTimeout(function(){ if(typeof loadOrgs==='function') loadOrgs().catch(function(){}); },400);
 function openNexgenCfg(){
   var m=document.getElementById('nexgenCfgModal');
   if(m){ m.style.display='flex'; }
@@ -710,7 +711,7 @@ function openNexgenCfg(){
     <div class="msgs" id="msgs"></div>
     <div class="inp-area">
       <div class="inp-cfg">
-        <select class="csel" id="modelSel" onchange="onModel()">
+        <select class="csel" id="modelSel" onchange="setChatModel(this.value)">
           <option value="nexgen-ultra-v1">🧬 Ultra</option>
           <option value="nexgen-pro-v1" selected>⚡ Pro</option>
           <option value="nexgen-flash-v1">💨 Flash</option>
@@ -763,7 +764,7 @@ function openNexgenCfg(){
     </div>
     <div class="rp-body" id="rp-cfg">
       <div class="sg"><div class="sg-lbl">Model</div>
-        <select class="sgsel" onchange="document.getElementById('modelSel').value=this.value;onModel()">
+        <select class="sgsel" id="modelSel2" onchange="setChatModel(this.value)">
           <option value="nexgen-ultra-v1">NexGen Ultra</option>
           <option value="nexgen-pro-v1" selected>NexGen Pro</option>
           <option value="nexgen-flash-v1">NexGen Flash</option>
@@ -2052,6 +2053,36 @@ function onTemp(v){
   document.getElementById('tempR').value=v;
 }
 function onModel(){}
+// ── Model choice inside one organization: the plan decides which tiers are offered ──
+var NX_TIERS=['flash','pro','ultra'];
+function nxPlanTiers(plan){var top=plan==='enterprise'?'ultra':(NX_TIERS.indexOf(plan)>-1?plan:'flash');return NX_TIERS.slice(0,NX_TIERS.indexOf(top)+1);}
+function nxTierOf(v){var m=String(v||'').toLowerCase();for(var i=0;i<NX_TIERS.length;i++)if(m.indexOf(NX_TIERS[i])>-1)return NX_TIERS[i];return null;}
+function setChatModel(v){
+  var org=(typeof getActiveOrg==='function')?getActiveOrg():null;
+  if(org&&nxPlanTiers(org.plan).indexOf(nxTierOf(v))<0){
+    toast('That model is not in your '+org.plan+' plan. Upgrade to use it.','err');
+    syncModelChoices();return;
+  }
+  ['modelSel','modelSel2'].forEach(function(id){var e=document.getElementById(id);if(e)e.value=v;});
+  try{localStorage.setItem('nexgen_chat_model',v);}catch(e){}
+  onModel();
+}
+function syncModelChoices(){
+  var org=(typeof getActiveOrg==='function')?getActiveOrg():null;
+  if(!org)return;
+  var ok=nxPlanTiers(org.plan),top=ok[ok.length-1];
+  var saved=null;try{saved=localStorage.getItem('nexgen_chat_model');}catch(e){}
+  var want=(saved&&ok.indexOf(nxTierOf(saved))>-1)?saved:'nexgen-'+top+'-v1';
+  ['modelSel','modelSel2'].forEach(function(id){
+    var sel=document.getElementById(id);if(!sel)return;
+    for(var i=0;i<sel.options.length;i++){
+      var o=sel.options[i];if(o.dataset.lbl===undefined)o.dataset.lbl=o.textContent;
+      var allowed=ok.indexOf(nxTierOf(o.value))>-1;
+      o.disabled=!allowed;o.textContent=allowed?o.dataset.lbl:o.dataset.lbl+' (upgrade)';
+    }
+    sel.value=want;
+  });
+}
 function onMode(){
   var mode=document.getElementById('modeSel').value;
   var ta=document.getElementById('chatIn');
@@ -2152,9 +2183,9 @@ var CMDS=[
   {ic:'&#x25C4;',l:'Toggle Sidebar',fn:function(){toggleSB();closeCmd();}},
   {ic:'&#x21BA;',l:'Retry Last',fn:function(){retry();closeCmd();}},
   {ic:'&#x2398;',l:'Copy Last Response',fn:function(){copyLast();closeCmd();}},
-  {ic:'&#x1F9EC;',l:'Switch: NexGen Ultra',fn:function(){document.getElementById('modelSel').value='nexgen-pro-v1';toast('NexGen Ultra','ok');closeCmd();}},
-  {ic:'&#x26A1;',l:'Switch: NexGen Pro',fn:function(){document.getElementById('modelSel').value='nexgen-flash-v1';toast('NexGen Pro','ok');closeCmd();}},
-  {ic:'&#x1F4A8;',l:'Switch: NexGen Flash',fn:function(){document.getElementById('modelSel').value='nexgen-flash-v1';toast('NexGen Flash','ok');closeCmd();}},
+  {ic:'&#x1F9EC;',l:'Switch: NexGen Ultra',fn:function(){setChatModel('nexgen-ultra-v1');closeCmd();}},
+  {ic:'&#x26A1;',l:'Switch: NexGen Pro',fn:function(){setChatModel('nexgen-pro-v1');closeCmd();}},
+  {ic:'&#x1F4A8;',l:'Switch: NexGen Flash',fn:function(){setChatModel('nexgen-flash-v1');closeCmd();}},
 ];
 var _chi=0;
 function openCmd(){
@@ -2696,6 +2727,7 @@ function setActiveOrg(orgId) {
   try { localStorage.setItem('nexgen_active_org', orgId); } catch(e) {}
   loadKeys();   // keys are org-scoped — refresh the moment the active org changes
   render();
+  syncModelChoices();
 }
 
 async function loadOrgs() {
@@ -2714,6 +2746,7 @@ async function loadOrgs() {
     _orgs = await resp.json();
     // Default to the first org when nothing is selected, or when the remembered org is not one of this user's orgs.
     if (_orgs.length > 0 && (!_activeOrgId || !_orgs.some(function(o){ return o.id === _activeOrgId; }))) setActiveOrg(_orgs[0].id);
+    syncModelChoices();
   } catch(e) { _orgs = []; }
 }
 

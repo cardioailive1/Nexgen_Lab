@@ -6642,6 +6642,19 @@ function resolveInferenceUrl(plan) {
   };
 }
 
+// Which model tiers a plan includes. A higher plan includes every tier below it, so one organization
+// can switch between them per request without creating an organization per model.
+const TIER_ORDER = ['flash', 'pro', 'ultra'];
+function allowedTiersForPlan(plan) {
+  const top = plan === 'enterprise' ? 'ultra' : (TIER_ORDER.includes(plan) ? plan : 'flash');
+  return TIER_ORDER.slice(0, TIER_ORDER.indexOf(top) + 1);
+}
+// 'nexgen-pro-v1', 'NexGen Pro', 'pro' -> 'pro'. Anything unrecognised -> null (use the plan's own tier).
+function tierFromModel(model) {
+  const m = String(model || '').toLowerCase();
+  return TIER_ORDER.find(t => new RegExp('(^|[^a-z])' + t + '([^a-z]|$)').test(m)) || null;
+}
+
 const toCustomerKey = k => ({
   id: k.id, name: k.name, key_prefix: k.keyPrefix, status: k.status,
   organization_id: k.organizationId, created_by_user_id: k.createdByUserId,
@@ -7824,8 +7837,23 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (requestBody.temperature === undefined) requestBody.temperature = agent.temperature;
       if (requestBody.max_tokens === undefined) requestBody.max_tokens = agent.maxTokens;
     } else {
-      resolved = resolveInferenceUrl(keyRow.planAtCreation);
+      const plan = keyRow.planAtCreation;
+      const wanted = tierFromModel(req.body.model);
+      if (wanted) {
+        // The caller picked a model: allowed when the plan includes that tier.
+        if (!allowedTiersForPlan(plan).includes(wanted)) {
+          return res.status(403).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not included in your current plan. Upgrade your plan to use it, or choose a different model.` });
+        }
+        resolved = resolveInferenceUrl(wanted);
+        if (!resolved.error && resolved.servedByTier !== wanted) {
+          return res.status(503).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not available right now. Please choose another model or try again shortly.` });
+        }
+      } else {
+        resolved = resolveInferenceUrl(plan);
+      }
       if (resolved.error) return res.status(503).json({ error: resolved.error });
+      costTier = resolved.servedByTier;                     // bill the tier that actually answered
+      requestBody.model = `nexgen-${resolved.servedByTier}-v1`;   // the name each endpoint serves
     }
 
     // ── Balance check — block before spending real inference cost if the
