@@ -2132,7 +2132,7 @@ function nxActiveAgents(){
   if(typeof _deployments==='undefined'||typeof _agents==='undefined')return [];
   return _deployments.filter(function(d){return d.status==='active';}).map(function(d){
     var a=_agents.filter(function(x){return x.id===d.agent_id;})[0];
-    return a?{slug:d.slug,name:a.name,icon:a.icon||'\u{1F916}',tier:a.base_tier}:null;
+    return a?{slug:d.slug,name:a.name,icon:a.icon||'\u{1F916}',tier:a.base_tier,locked:!(a.custom_inference_url||orgPlanTiers((getActiveOrg()||{}).plan).indexOf(a.base_tier)>-1)}:null;
   }).filter(Boolean);
 }
 function nxSelectedAgent(){
@@ -2144,8 +2144,8 @@ function syncAgentChoices(){
   var sel=document.getElementById('agentSel');if(!sel)return;
   var list=nxActiveAgents(),saved=null;
   try{saved=localStorage.getItem(nxAgentKey());}catch(e){}
-  sel.innerHTML='<option value="">\u{1F916} No agent</option>'+list.map(function(a){return '<option value="'+ex(a.slug)+'">'+ex(a.icon)+' '+ex(a.name)+'</option>';}).join('');
-  sel.value=(saved&&list.some(function(a){return a.slug===saved;}))?saved:'';
+  sel.innerHTML='<option value="">\u{1F916} No agent</option>'+list.map(function(a){return '<option value="'+ex(a.slug)+'"'+(a.locked?' disabled':'')+'>'+ex(a.icon)+' '+ex(a.name)+(a.locked?' (upgrade)':'')+'</option>';}).join('');
+  sel.value=(saved&&list.some(function(a){return a.slug===saved&&!a.locked;}))?saved:'';
   sel.style.display=list.length?'':'none';   // hidden until the organization has a deployed agent
   nxApplyAgentState();
 }
@@ -3482,7 +3482,10 @@ function applyQuickStart(idx) {
   setTimeout(function(){
     if (document.getElementById('agentName')) document.getElementById('agentName').value = qs.name;
     if (document.getElementById('agentSystemPrompt')) document.getElementById('agentSystemPrompt').value = qs.system_prompt;
-    if (document.getElementById('agentBaseTier')) document.getElementById('agentBaseTier').value = qs.base_tier;
+    if (document.getElementById('agentBaseTier')) {
+      var _ok = orgPlanTiers((getActiveOrg()||{}).plan);
+      document.getElementById('agentBaseTier').value = _ok.indexOf(qs.base_tier) > -1 ? qs.base_tier : _ok[_ok.length-1];
+    }
     var wrap = document.getElementById('agentCreateFormWrap');
     if (wrap) wrap.style.display = '';
   }, 0);
@@ -3567,7 +3570,7 @@ function renderAgentsView() {
   var formHtml = '<div class="key-card" id="agentCreateFormWrap" style="display:none;margin-bottom:16px;border-color:rgba(0,207,255,.2)">'
     + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">New Agent</div>'
     + '<input id="agentName" type="text" placeholder="Agent name" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"/>'
-    + '<select id="agentBaseTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"><option value="flash">NexGen Flash</option><option value="pro">NexGen Pro</option><option value="ultra">NexGen Ultra</option></select>'
+    + '<select id="agentBaseTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none">'+['flash','pro','ultra'].map(function(t){var ok=orgPlanTiers(org.plan).indexOf(t)>-1;return '<option value="'+t+'"'+(ok?'':' disabled')+'>NexGen '+t[0].toUpperCase()+t.slice(1)+(ok?'':' (upgrade)')+'</option>';}).join('')+'</select>'
     + '<textarea id="agentSystemPrompt" rows="4" placeholder="System prompt" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"></textarea>'
     + '<button class="key-act-btn primary" onclick="createAgent()">Create Agent</button>'
   + '</div>';
@@ -3580,7 +3583,7 @@ function renderAgentsView() {
          return '<div style="padding:12px;background:#0A1628;border-radius:8px;margin-bottom:8px">'
            + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'
              + '<div style="font-family:var(--mono);font-size:12px;color:#D0E8FF;font-weight:700">'+a.icon+' '+ex(a.name)+'</div>'
-             + '<span style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84)">'+a.base_tier+'</span>'
+             + (orgPlanTiers(org.plan).indexOf(a.base_tier)>-1 || a.custom_inference_url ? '<span style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84)">'+a.base_tier+'</span>' : '<span style="font-family:var(--mono);font-size:9px;color:#FBBF24" title="Your plan no longer includes this model">'+a.base_tier+' &middot; not in plan</span>')
            + '</div>'
            + '<div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);margin-bottom:8px">'+ex(a.system_prompt.slice(0,100))+(a.system_prompt.length>100?'…':'')+'</div>'
            + (deps.length===0 ? '<button class="key-act-btn primary" onclick="deployAgent(\''+a.id+'\',\''+ex(a.name).replace(/'/g,"\\'")+'\')">&#8599; Deploy</button>' :
@@ -4417,7 +4420,7 @@ async function loadBatchJobs() {
 
   var formHtml = '<div class="ng-card" style="margin-bottom:14px">'
     + '<input id="batchJobName" type="text" placeholder="Batch name" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"/>'
-    + '<select id="batchJobTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"><option value="flash">NexGen Flash</option><option value="pro">NexGen Pro</option><option value="ultra">NexGen Ultra</option></select>'
+    + '<select id="batchJobTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none">'+['flash','pro','ultra'].map(function(t){var ok=orgPlanTiers(org.plan).indexOf(t)>-1;return '<option value="'+t+'"'+(ok?'':' disabled')+'>NexGen '+t[0].toUpperCase()+t.slice(1)+(ok?'':' (upgrade)')+'</option>';}).join('')+'</select>'
     + '<textarea id="batchJobPrompts" rows="5" placeholder="One prompt per line — up to 500" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"></textarea>'
     + '<button class="key-act-btn primary" onclick="submitBatchJob()">Submit Batch</button>'
   + '</div>';

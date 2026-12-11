@@ -7153,6 +7153,15 @@ function resolveAgentInferenceUrl(agent, environment) {
   return { url, source:`tier:${servedByTier}`, servedByTier };
 }
 
+// An agent may only use a model tier the organization's plan includes (same rule as the chat model menu).
+async function agentTierProblem(orgId, tier) {
+  const org = await prisma.organization.findUnique({ where:{ id: orgId } });
+  if (!org) return 'Organization not found.';
+  if (allowedTiersForPlan(org.plan).includes(tier)) return null;
+  const name = 'NexGen ' + tier[0].toUpperCase() + tier.slice(1);
+  return `${name} is not included in your ${org.plan} plan. Choose a model your plan includes, or upgrade your plan.`;
+}
+
 const toAgent = a => ({
   id:a.id, name:a.name, description:a.description, system_prompt:a.systemPrompt,
   base_tier:a.baseTier, training_job_id:a.trainingJobId, custom_inference_url:a.customInferenceUrl,
@@ -7172,6 +7181,8 @@ app.post('/api/organizations/:orgId/agents', authenticateCustomer, requireOrgMem
   if (!name || !name.trim()) return res.status(400).json({ error:'name is required' });
   if (!system_prompt || !system_prompt.trim()) return res.status(400).json({ error:'system_prompt is required' });
   if (!['flash','pro','ultra'].includes(base_tier)) return res.status(400).json({ error:'base_tier must be flash, pro, or ultra' });
+  const tierProblem = await agentTierProblem(req.params.orgId, base_tier);
+  if (tierProblem) return res.status(403).json({ error: tierProblem });
 
   try {
     const agent = await prisma.agent.create({ data:{
@@ -7199,7 +7210,10 @@ app.patch('/api/organizations/:orgId/agents/:id', authenticateCustomer, requireO
   if (name !== undefined) data.name = name.trim();
   if (description !== undefined) data.description = description;
   if (system_prompt !== undefined) data.systemPrompt = system_prompt.trim();
-  if (base_tier !== undefined) { if (!['flash','pro','ultra'].includes(base_tier)) return res.status(400).json({ error:'base_tier must be flash, pro, or ultra' }); data.baseTier = base_tier; }
+  if (base_tier !== undefined) { if (!['flash','pro','ultra'].includes(base_tier)) return res.status(400).json({ error:'base_tier must be flash, pro, or ultra' }); 
+    const tierProblem = await agentTierProblem(req.params.orgId, base_tier);
+    if (tierProblem) return res.status(403).json({ error: tierProblem });
+    data.baseTier = base_tier; }
   if (custom_inference_url !== undefined) data.customInferenceUrl = custom_inference_url || null;
   if (temperature !== undefined) data.temperature = temperature;
   if (max_tokens !== undefined) data.maxTokens = max_tokens;
@@ -7860,6 +7874,10 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (!agent) return res.status(500).json({ error:'Deployment references a missing agent' });
 
       const environment = deploymentRow.environmentId ? await prisma.environment.findUnique({ where:{ id: deploymentRow.environmentId } }) : null;
+      // A plan change (downgrade) can leave an agent on a tier the plan no longer includes.
+      if (!agent.customInferenceUrl && !allowedTiersForPlan(keyRow.planAtCreation).includes(agent.baseTier)) {
+        return res.status(403).json({ error: `This agent uses NexGen ${agent.baseTier[0].toUpperCase() + agent.baseTier.slice(1)}, which is not included in your current plan. Upgrade the plan, or change the agent's model.` });
+      }
       resolved = resolveAgentInferenceUrl(agent, environment);
       if (resolved.error) return res.status(503).json({ error: resolved.error });
       costTier = resolved.servedByTier || agent.baseTier;
