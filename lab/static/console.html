@@ -1876,6 +1876,9 @@ try{
       else if(d.content)d.content.forEach(function(b){if(b.type==='text')full+=b.text;if(b.type==='thinking')thinking+=b.thinking||'';});
       if(!full&&d.choices&&d.choices[0]&&d.choices[0].message)full=d.choices[0].message.content||'';
       if(!full){hideThink();addErr(tab,'The model returned an empty reply.');return;}
+      // Show the tier that really answered (decided by the organization's plan), not the picker's value.
+      var _tm=({flash:'nexgen-flash-v1',pro:'nexgen-pro-v1',ultra:'nexgen-ultra-v1'})[d&&d.nexgen_tier];
+      if(_tm){model=_tm;var _ml=msgEl&&msgEl.querySelector&&msgEl.querySelector('.mdl');if(_ml)_ml.textContent=_tm;}
     }
 
     var ms=Date.now()-t0,tok=Math.round(full.length/4);

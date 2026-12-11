@@ -7877,6 +7877,8 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // from what actually happened (an upstream inference call failed for
     // reasons unrelated to the customer's credentials, which were already
     // validated earlier in this route).
+    // Tell the caller which tier actually answered (it comes from the plan, not from the model name they sent).
+    if (data && typeof data === 'object' && !Array.isArray(data) && resolved && resolved.servedByTier) data.nexgen_tier = resolved.servedByTier;
     res.status(result.ok || result.passStatus ? result.status : 502).json(data);
   } catch (err) {
     console.error('Console chat routing failed:', err && err.message);
