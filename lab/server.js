@@ -7401,6 +7401,22 @@ function messageText(content, imageMarker = '') {
   }).filter(Boolean).join(' ').trim();
 }
 
+// Tiers whose model cannot read images (vLLM answers "... is not a multimodal model" if one is sent).
+const TIERS_WITHOUT_VISION = new Set(['flash']);
+const isImagePart = p => p && typeof p === 'object' && (p.type === 'image' || p.type === 'image_url');
+// Removes image parts from every message. Returns the cleaned messages and whether the LAST message had an image.
+function stripImages(messages) {
+  let latestHadImage = false;
+  const out = (Array.isArray(messages) ? messages : []).map((m, i, arr) => {
+    if (!m || !Array.isArray(m.content) || !m.content.some(isImagePart)) return m;
+    if (i === arr.length - 1) latestHadImage = true;
+    const rest = m.content.filter(p => !isImagePart(p));
+    const text = messageText(rest);
+    return { ...m, content: text || '[An image was attached earlier and is not shown to this model.]' };
+  });
+  return { messages: out, latestHadImage };
+}
+
 async function getRelevantMemoryEntries(orgId, queryText, topK = 5) {
   queryText = messageText(queryText);
   if (!queryText || !queryText.trim()) return [];
@@ -7871,6 +7887,16 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (resolved.error) return res.status(503).json({ error: resolved.error });
       costTier = resolved.servedByTier;                     // bill the tier that actually answered
       requestBody.model = `nexgen-${resolved.servedByTier}-v1`;   // the name each endpoint serves
+    }
+
+    // ── Text-only tiers: an image in the latest message gets a clear answer; images left in earlier turns of the
+    // conversation are dropped so one old photo does not break every later message.
+    if (TIERS_WITHOUT_VISION.has(resolved.servedByTier) && Array.isArray(requestBody.messages)) {
+      const stripped = stripImages(requestBody.messages);
+      if (stripped.latestHadImage) {
+        return res.status(400).json({ error: `NexGen ${resolved.servedByTier[0].toUpperCase() + resolved.servedByTier.slice(1)} cannot read images. Choose NexGen Pro or Ultra from the model menu to send an image.` });
+      }
+      requestBody.messages = stripped.messages;
     }
 
     // ── Balance check — block before spending real inference cost if the
