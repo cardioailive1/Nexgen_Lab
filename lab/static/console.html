@@ -711,9 +711,9 @@ function openNexgenCfg(){
     <div class="inp-area">
       <div class="inp-cfg">
         <select class="csel" id="modelSel" onchange="onModel()">
-          <option value="claude-opus-4-6">🧬 Ultra</option>
-          <option value="claude-sonnet-4-6" selected>⚡ Pro</option>
-          <option value="claude-haiku-4-5-20251001">💨 Flash</option>
+          <option value="nexgen-ultra-v1">🧬 Ultra</option>
+          <option value="nexgen-pro-v1" selected>⚡ Pro</option>
+          <option value="nexgen-flash-v1">💨 Flash</option>
         </select>
         <select class="csel" id="modeSel" onchange="onMode()">
           <option value="chat" selected>💬 Chat</option>
@@ -764,9 +764,9 @@ function openNexgenCfg(){
     <div class="rp-body" id="rp-cfg">
       <div class="sg"><div class="sg-lbl">Model</div>
         <select class="sgsel" onchange="document.getElementById('modelSel').value=this.value;onModel()">
-          <option value="claude-opus-4-6">NexGen Ultra</option>
-          <option value="claude-sonnet-4-6" selected>NexGen Pro</option>
-          <option value="claude-haiku-4-5-20251001">NexGen Flash</option>
+          <option value="nexgen-ultra-v1">NexGen Ultra</option>
+          <option value="nexgen-pro-v1" selected>NexGen Pro</option>
+          <option value="nexgen-flash-v1">NexGen Flash</option>
         </select>
       </div>
       <div class="sg"><div class="sg-lbl">Presets</div><div class="prow" id="presets"></div></div>
@@ -825,14 +825,10 @@ function openNexgenCfg(){
       <select class="ce-sel" id="ceSnippet" onchange="loadSnippet(this.value)" title="Load a starter snippet">
         <option value="">&#128203; Load Snippet&#8230;</option>
         <option value="chat_basic">Chat Completion (basic)</option>
-        <option value="chat_stream">Chat Completion (streaming)</option>
         <option value="chat_system">Chat with System Prompt</option>
         <option value="vision">Vision / Image Analysis</option>
         <option value="function_calling">Function Calling</option>
-        <option value="embeddings">Embeddings</option>
         <option value="json_mode">JSON Mode</option>
-        <option value="thinking">Extended Thinking</option>
-        <option value="batch">Batch Processing</option>
       </select>
       <div class="ce-sep"></div>
       <button class="ce-btn" onclick="ceFormat()" title="Auto-format code">&#10140; Format</button>
@@ -1241,9 +1237,9 @@ function openNexgenCfg(){
           <div>
             <div style="font-family:var(--mono);font-size:8.5px;color:var(--muted);letter-spacing:1px;margin-bottom:4px;text-transform:uppercase">Model</div>
             <select class="ce-sel" style="width:100%" id="wbModel">
-              <option value="claude-opus-4-6">NexGen Ultra</option>
-              <option value="claude-sonnet-4-6" selected>NexGen Pro</option>
-              <option value="claude-haiku-4-5-20251001">NexGen Flash</option>
+              <option value="nexgen-ultra-v1">NexGen Ultra</option>
+              <option value="nexgen-pro-v1" selected>NexGen Pro</option>
+              <option value="nexgen-flash-v1">NexGen Flash</option>
             </select>
           </div>
           <div>
@@ -1296,12 +1292,9 @@ function openNexgenCfg(){
           <option value="">Load example&hellip;</option>
           <option value="hello">Hello World</option>
           <option value="chat">Chat API</option>
-          <option value="stream">Streaming</option>
           <option value="vision">Vision</option>
           <option value="tools">Function Calling</option>
-          <option value="batch">Batch</option>
           <option value="env">Environment</option>
-          <option value="models">List Models</option>
         </select>
         <button class="ce-btn" onclick="termClear()">&#x2715; Clear</button>
         <button class="ce-btn" onclick="termCopy()">&#x2398; Copy</button>
@@ -1315,7 +1308,7 @@ function openNexgenCfg(){
           <span style="flex:1">Input</span>
         </div>
         <textarea class="term-input" id="termInput" spellcheck="false"
-          placeholder="# Write code here, then click Run&#10;from anthropic import Anthropic&#10;client = Anthropic()&#10;msg = client.messages.create(&#10;    model=&#39;claude-sonnet-4-6&#39;,&#10;    max_tokens=128,&#10;    messages=[{&#39;role&#39;:&#39;user&#39;,&#39;content&#39;:&#39;Hello!&#39;}]&#10;)&#10;print(msg.content[0].text)"
+          placeholder="# Write code here, then click Run&#10;print(&#39;Hello from NexGen&#39;)"
           onkeydown="termKey(event)"></textarea>
       </div>
       <div class="term-output-col">
@@ -1645,7 +1638,7 @@ function openNexgenCfg(){
 'use strict';
 var _tabs=[],_cur=null,_tc=0,_busy=false,_cancel=false;
 var _role='user',_atts=[],_usage={tok:0,msg:0,cost:0,models:{}};
-var COST={'claude-opus-4-6':.015,'claude-sonnet-4-6':.003,'claude-haiku-4-5-20251001':.00025};
+var COST={'nexgen-ultra-v1':.015,'nexgen-pro-v1':.003,'nexgen-flash-v1':.00025};   // indicative per-1K-token display estimates only
 try{_usage=JSON.parse(localStorage.getItem('nc_u')||'{"tok":0,"msg":0,"cost":0,"models":{}}')}catch(e){}
 
 // ── TABS ──────────────────────────────────────────────────
@@ -1783,6 +1776,24 @@ function cleanB64(dataUrl){
 function safeStr(s){
   // Remove lone surrogates and control chars that break JSON
   return String(s||'').replace(/[\uD800-\uDFFF]/g,'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+}
+
+// A chat reply is one complete JSON object. nxText() pulls the answer text out of it, and nxReader() lets code that
+// was written for a streamed reply keep working: it hands back the whole answer as a single chunk.
+function nxText(d){
+  if(!d) return '';
+  if(typeof d.content==='string') return d.content;
+  if(Array.isArray(d.content)) return d.content.filter(function(b){return b&&b.type==='text';}).map(function(b){return b.text||'';}).join('');
+  if(d.choices&&d.choices[0]&&d.choices[0].message&&typeof d.choices[0].message.content==='string') return d.choices[0].message.content;
+  return '';
+}
+async function nxReader(resp){
+  var ct=(resp.headers.get('content-type')||'');
+  if(ct.indexOf('text/event-stream')!==-1) return resp.body.getReader();
+  var d=await resp.json().catch(function(){return null;});
+  var payload=new TextEncoder().encode('data: '+JSON.stringify({type:'content_block_delta',delta:{type:'text_delta',text:nxText(d)}})+'\n');
+  var sent=false;
+  return { read:function(){ if(sent) return Promise.resolve({done:true}); sent=true; return Promise.resolve({done:false,value:payload}); }, cancel:function(){} };
 }
 
 async function callAPI(tab,text,img,key){
@@ -1943,7 +1954,7 @@ function simulate(tab,text){
   _busy=true;document.getElementById('sendBtn').disabled=true;showThink();
   var t=text.toLowerCase();
   var resp=(/hello|hi |hey/.test(t))
-    ?'Hi! I\'m **NexGen Ultra** by Corverxis Technologies.\n\nConnect your Anthropic API key (top bar > **Connect API**) for real AI. Currently in simulation mode.'
+    ?'Hi! I\'m **NexGen** by Corverxis Technologies.\n\nSign in (or connect a NexGen API key from the top bar) for real answers. Currently in simulation mode.'
     :(/python|code|api/.test(t))
     ?'```python\nfrom nexgen import NexGen\nimport os\n\nclient = NexGen(api_key=os.environ[\'NEXGEN_API_KEY\'])\n\nfor chunk in client.chat.stream(\n    model=\'corverxis-1-pro\',\n    messages=[{\'role\':\'user\',\'content\':\''+text.substring(0,40)+'\'}]\n):\n    print(chunk.text, end=\'\', flush=True)\n```\n\n*Connect your API key for real responses.*'
     :'**NexGen Platform** - Simulation Mode\n\nYou asked: *"'+text+'"*\n\nTo get real AI responses:\n1. Click **⚙ Connect NexGen** in the top bar\n2. Enter your backend URL and NexGen API key\n3. Generate an nxr_sk_... key in the API Keys tab of this console';
@@ -2140,7 +2151,7 @@ var CMDS=[
   {ic:'&#x2398;',l:'Copy Last Response',fn:function(){copyLast();closeCmd();}},
   {ic:'&#x1F9EC;',l:'Switch: NexGen Ultra',fn:function(){document.getElementById('modelSel').value='nexgen-pro-v1';toast('NexGen Ultra','ok');closeCmd();}},
   {ic:'&#x26A1;',l:'Switch: NexGen Pro',fn:function(){document.getElementById('modelSel').value='nexgen-flash-v1';toast('NexGen Pro','ok');closeCmd();}},
-  {ic:'&#x1F4A8;',l:'Switch: NexGen Flash',fn:function(){document.getElementById('modelSel').value='claude-haiku-4-5-20251001';toast('NexGen Flash','ok');closeCmd();}},
+  {ic:'&#x1F4A8;',l:'Switch: NexGen Flash',fn:function(){document.getElementById('modelSel').value='nexgen-flash-v1';toast('NexGen Flash','ok');closeCmd();}},
 ];
 var _chi=0;
 function openCmd(){
@@ -2371,39 +2382,32 @@ var _ceHistory = []; // conversation history for follow-up code refinement
 // Starter snippets (loaded into editor, not generated)
 var SNIPS = {
   chat_basic: {
-    python: "import os\nfrom anthropic import Anthropic\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\nmessage = client.messages.create(\n    model='claude-sonnet-4-6',\n    max_tokens=1024,\n    messages=[\n        {'role': 'user', 'content': 'Hello, NexGen!'}\n    ]\n)\n\nprint(message.content[0].text)\nprint(f'Tokens: {message.usage.input_tokens} in / {message.usage.output_tokens} out')",
-    javascript: "import Anthropic from '@anthropic-ai/sdk';\n\nconst client = new Anthropic({ apiKey: process.env.NEXGEN_API_KEY });\n\nconst message = await client.messages.create({\n  model: 'nexgen-flash-v1',\n  max_tokens: 1024,\n  messages: [{ role: 'user', content: 'Hello, NexGen!' }],\n});\n\nconsole.log(message.content[0].text);\nconsole.log(`Tokens: ${message.usage.input_tokens} / ${message.usage.output_tokens}`);",
-    typescript: "import Anthropic from '@anthropic-ai/sdk';\n\nconst client = new Anthropic({ apiKey: process.env.NEXGEN_API_KEY });\n\nconst message = await client.messages.create({\n  model: 'nexgen-flash-v1',\n  max_tokens: 1024,\n  messages: [{ role: 'user', content: 'Hello, NexGen!' }],\n});\n\nconsole.log((message.content[0] as Anthropic.TextBlock).text);",
-    curl: "curl ${NEXGEN_BASE_URL}/v1/chat/completions \\\n  -H 'Authorization: Bearer $NEXGEN_API_KEY' \\\n  -H 'anthropic-version: 2023-06-01' \\\n  -H 'content-type: application/json' \\\n  -d '{\"model\":\"claude-sonnet-4-6\",\"max_tokens\":1024,\"messages\":[{\"role\":\"user\",\"content\":\"Hello NexGen!\"}]}'",
-    go: "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"github.com/anthropics/anthropic-sdk-go\"\n)\n\nfunc main() {\n\tclient := anthropic.NewClient()\n\n\tmessage, err := client.Messages.New(context.TODO(), anthropic.MessageNewParams{\n\t\tModel:     anthropic.F(anthropic.ModelClaudeSonnet4_6),\n\t\tMaxTokens: anthropic.F(int64(1024)),\n\t\tMessages: anthropic.F([]anthropic.MessageParam{\n\t\t\tanthropic.NewUserMessage(anthropic.NewTextBlock(\"Hello NexGen!\")),\n\t\t}),\n\t})\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tfmt.Println(message.Content[0].(anthropic.TextBlock).Text)\n}"
-  },
-  chat_stream: {
-    python: "import os\nfrom anthropic import Anthropic\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\nwith client.messages.stream(\n    model='claude-sonnet-4-6',\n    max_tokens=1024,\n    messages=[{'role': 'user', 'content': 'Count from 1 to 10 slowly.'}],\n) as stream:\n    for text in stream.text_stream:\n        print(text, end='', flush=True)\n\n# Get final message with usage stats\nfinal = stream.get_final_message()\nprint(f'\\n\\nUsage: {final.usage.input_tokens} in / {final.usage.output_tokens} out')",
-    javascript: "import Anthropic from '@anthropic-ai/sdk';\n\nconst client = new Anthropic();\n\nconst stream = await client.messages.create({\n  model: 'nexgen-flash-v1',\n  max_tokens: 1024,\n  stream: true,\n  messages: [{ role: 'user', content: 'Count from 1 to 10 slowly.' }],\n});\n\nfor await (const event of stream) {\n  if (\n    event.type === 'content_block_delta' &&\n    event.delta.type === 'text_delta'\n  ) {\n    process.stdout.write(event.delta.text);\n  }\n}\nconsole.log();"
+    python: "import os, requests\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"messages\": [{\"role\": \"user\", \"content\": \"Hello!\"}],\n    },\n    timeout=120,\n)\nres.raise_for_status()\ndata = res.json()\nprint(data[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"Hello!\" }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);",
+    typescript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"Hello!\" }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data: any = await res.json();\nconsole.log(data.choices[0].message.content);",
+    curl: "curl https://nexgenfrontierlab.com/v1/console/chat/completions \\\n  -H \"Authorization: Bearer $NEXGEN_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"nexgen-pro-v1\",\"max_tokens\":512,\"messages\":[{\"role\":\"user\",\"content\":\"Hello!\"}]}'"
   },
   chat_system: {
-    python: "import os\nfrom anthropic import Anthropic\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\nresponse = client.messages.create(\n    model='claude-sonnet-4-6',\n    max_tokens=2048,\n    system=(\n        'You are NexGen Ultra, built by Corverxis Technologies in Accra, Ghana. '\n        'Be concise, precise, and always identify yourself as NexGen.'\n    ),\n    messages=[\n        {'role': 'user', 'content': 'Who built you and what can you do?'}\n    ]\n)\n\nprint(response.content[0].text)",
-    javascript: "import Anthropic from '@anthropic-ai/sdk';\n\nconst client = new Anthropic();\n\nconst response = await client.messages.create({\n  model: 'nexgen-flash-v1',\n  max_tokens: 2048,\n  system:\n    'You are NexGen Ultra by Corverxis Technologies, Accra, Ghana. ' +\n    'Be concise and always identify yourself as NexGen.',\n  messages: [{ role: 'user', content: 'Who built you and what can you do?' }],\n});\n\nconsole.log(response.content[0].text);"
+    python: "import os, requests\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"system\": \"You are a concise assistant. Answer in two sentences.\",\n        \"messages\": [{\"role\": \"user\", \"content\": \"Why is the sky blue?\"}],\n    },\n    timeout=120,\n)\nres.raise_for_status()\ndata = res.json()\nprint(data[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    system: \"You are a concise assistant. Answer in two sentences.\",\n    messages: [{ role: \"user\", content: \"Why is the sky blue?\" }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);",
+    typescript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    system: \"You are a concise assistant. Answer in two sentences.\",\n    messages: [{ role: \"user\", content: \"Why is the sky blue?\" }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data: any = await res.json();\nconsole.log(data.choices[0].message.content);",
+    curl: "curl https://nexgenfrontierlab.com/v1/console/chat/completions \\\n  -H \"Authorization: Bearer $NEXGEN_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"nexgen-pro-v1\",\"max_tokens\":512,\"system\":\"You are a concise assistant. Answer in two sentences.\",\"messages\":[{\"role\":\"user\",\"content\":\"Why is the sky blue?\"}]}'"
   },
   vision: {
-    python: "import os, base64\nfrom anthropic import Anthropic\nfrom pathlib import Path\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\nimage_path = Path('image.jpg')\nimage_data = base64.standard_b64encode(image_path.read_bytes()).decode('utf-8')\nmedia_type = 'image/jpeg'  # image/png, image/gif, image/webp\n\nresponse = client.messages.create(\n    model='claude-opus-4-6',  # Vision requires Opus or Sonnet\n    max_tokens=2048,\n    messages=[{\n        'role': 'user',\n        'content': [\n            {\n                'type': 'image',\n                'source': {\n                    'type': 'base64',\n                    'media_type': media_type,\n                    'data': image_data,\n                },\n            },\n            {'type': 'text', 'text': 'Describe this image in detail.'}\n        ],\n    }]\n)\n\nprint(response.content[0].text)",
-    javascript: "import Anthropic from '@anthropic-ai/sdk';\nimport fs from 'fs';\n\nconst client = new Anthropic();\n\nconst imageData = fs.readFileSync('image.jpg').toString('base64');\n\nconst response = await client.messages.create({\n  model: 'nexgen-pro-v1',\n  max_tokens: 2048,\n  messages: [{\n    role: 'user',\n    content: [\n      {\n        type: 'image',\n        source: {\n          type: 'base64',\n          media_type: 'image/jpeg',\n          data: imageData,\n        },\n      },\n      { type: 'text', text: 'Describe this image in detail.' },\n    ],\n  }],\n});\n\nconsole.log(response.content[0].text);"
+    python: "import os, base64, requests\n\nwith open(\"photo.jpg\", \"rb\") as f:\n    image_b64 = base64.b64encode(f.read()).decode()\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"messages\": [{\n            \"role\": \"user\",\n            \"content\": [\n                {\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/jpeg\", \"data\": image_b64}},\n                {\"type\": \"text\", \"text\": \"Describe this image.\"},\n            ],\n        }],\n    },\n    timeout=120,\n)\nres.raise_for_status()\nprint(res.json()[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "import fs from \"fs\";\n\nconst imageB64 = fs.readFileSync(\"photo.jpg\").toString(\"base64\");\n\nconst res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{\n      role: \"user\",\n      content: [\n        { type: \"image\", source: { type: \"base64\", media_type: \"image/jpeg\", data: imageB64 } },\n        { type: \"text\", text: \"Describe this image.\" },\n      ],\n    }],\n  }),\n});\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);",
+    typescript: "import fs from \"fs\";\n\nconst imageB64 = fs.readFileSync(\"photo.jpg\").toString(\"base64\");\n\nconst res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{\n      role: \"user\",\n      content: [\n        { type: \"image\", source: { type: \"base64\", media_type: \"image/jpeg\", data: imageB64 } },\n        { type: \"text\", text: \"Describe this image.\" },\n      ],\n    }],\n  }),\n});\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);"
   },
   function_calling: {
-    python: "import os, json\nfrom anthropic import Anthropic\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\n# Define tools\ntools = [\n    {\n        'name': 'get_weather',\n        'description': 'Get current weather for a location',\n        'input_schema': {\n            'type': 'object',\n            'properties': {\n                'location': {'type': 'string', 'description': 'City and country'},\n                'unit': {'type': 'string', 'enum': ['celsius', 'fahrenheit']}\n            },\n            'required': ['location']\n        }\n    }\n]\n\ndef get_weather(location: str, unit: str = 'celsius') -> dict:\n    \"\"\"Simulate a weather API call\"\"\"\n    return {'location': location, 'temperature': 26, 'unit': unit, 'condition': 'sunny'}\n\n# Agentic loop\nmessages = [{'role': 'user', 'content': 'What is the weather in Accra, Ghana?'}]\n\nwhile True:\n    response = client.messages.create(\n        model='claude-sonnet-4-6',\n        max_tokens=1024,\n        tools=tools,\n        messages=messages\n    )\n\n    if response.stop_reason == 'end_turn':\n        print(response.content[0].text)\n        break\n\n    if response.stop_reason == 'tool_use':\n        tool_use = next(b for b in response.content if b.type == 'tool_use')\n        tool_result = get_weather(**tool_use.input)\n\n        messages.append({'role': 'assistant', 'content': response.content})\n        messages.append({\n            'role': 'user',\n            'content': [{\n                'type': 'tool_result',\n                'tool_use_id': tool_use.id,\n                'content': json.dumps(tool_result)\n            }]\n        })",
-    javascript: "import Anthropic from '@anthropic-ai/sdk';\n\nconst client = new Anthropic();\n\nconst tools: Anthropic.Tool[] = [{\n  name: 'get_weather',\n  description: 'Get current weather for a location',\n  input_schema: {\n    type: 'object',\n    properties: {\n      location: { type: 'string', description: 'City and country' },\n      unit: { type: 'string', enum: ['celsius', 'fahrenheit'] },\n    },\n    required: ['location'],\n  },\n}];\n\nfunction getWeather(location: string, unit = 'celsius') {\n  return { location, temperature: 26, unit, condition: 'sunny' };\n}\n\nconst messages: Anthropic.MessageParam[] = [\n  { role: 'user', content: 'What is the weather in Accra, Ghana?' }\n];\n\nwhile (true) {\n  const response = await client.messages.create({\n    model: 'nexgen-flash-v1',\n    max_tokens: 1024,\n    tools,\n    messages,\n  });\n\n  if (response.stop_reason === 'end_turn') {\n    console.log((response.content[0] as Anthropic.TextBlock).text);\n    break;\n  }\n\n  const toolUse = response.content.find(b => b.type === 'tool_use') as Anthropic.ToolUseBlock;\n  const result = getWeather((toolUse.input as any).location, (toolUse.input as any).unit);\n\n  messages.push({ role: 'assistant', content: response.content });\n  messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUse.id, content: JSON.stringify(result) }] });\n}"
-  },
-  embeddings: {
-    python: "# NexGen Embeddings via Voyage AI\n# pip install voyageai\nimport os\nimport voyageai\nimport numpy as np\n\nvo = voyageai.Client(api_key=os.environ['VOYAGE_API_KEY'])\n\n# Embed documents\ndocuments = [\n    'Patient presents with dyspnoea and bilateral ankle oedema',\n    'Slope displacement of 3.2mm/day exceeds trigger threshold',\n    'NexChat Enterprise supports SAML 2.0 single sign-on',\n]\n\ndoc_result = vo.embed(documents, model='voyage-3', input_type='document')\ndoc_embeddings = doc_result.embeddings\n\n# Embed a query and find most similar document\nquery = 'Heart failure symptoms'\nquery_result = vo.embed([query], model='voyage-3', input_type='query')\nquery_embedding = query_result.embeddings[0]\n\n# Cosine similarity\ndef cosine_similarity(a, b):\n    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))\n\nsimilarities = [\n    (documents[i], cosine_similarity(query_embedding, doc_embeddings[i]))\n    for i in range(len(documents))\n]\n\nfor doc, score in sorted(similarities, key=lambda x: -x[1]):\n    print(f'{score:.4f}  {doc}')"
+    python: "import os, requests\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"messages\": [{\"role\": \"user\", \"content\": \"What is the weather in Boston?\"}],\n        \"tools\": [{\n            \"type\": \"function\",\n            \"function\": {\n                \"name\": \"get_weather\",\n                \"description\": \"Get the current weather for a city\",\n                \"parameters\": {\n                    \"type\": \"object\",\n                    \"properties\": {\"city\": {\"type\": \"string\"}},\n                    \"required\": [\"city\"],\n                },\n            },\n        }],\n    },\n    timeout=120,\n)\nres.raise_for_status()\ndata = res.json()\n# NexGen returns the tool call; you run the function and send the result back as a message with role \"tool\".\nprint(data.get(\"tool_calls\") or data[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"What is the weather in Boston?\" }],\n    tools: [{\n      type: \"function\",\n      function: {\n        name: \"get_weather\",\n        description: \"Get the current weather for a city\",\n        parameters: { type: \"object\", properties: { city: { type: \"string\" } }, required: [\"city\"] },\n      },\n    }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data = await res.json();\n// NexGen returns the tool call; you run the function and send the result back as a message with role \"tool\".\nconsole.log(data.tool_calls || data.choices[0].message.content);",
+    typescript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"What is the weather in Boston?\" }],\n    tools: [{\n      type: \"function\",\n      function: {\n        name: \"get_weather\",\n        description: \"Get the current weather for a city\",\n        parameters: { type: \"object\", properties: { city: { type: \"string\" } }, required: [\"city\"] },\n      },\n    }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data: any = await res.json();\n// NexGen returns the tool call; you run the function and send the result back as a message with role \"tool\".\nconsole.log(data.tool_calls || data.choices[0].message.content);"
   },
   json_mode: {
-    python: "import os, json\nfrom anthropic import Anthropic\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\nresponse = client.messages.create(\n    model='claude-sonnet-4-6',\n    max_tokens=1024,\n    system='You are a JSON API. Respond ONLY with valid JSON. No prose, no markdown, no code fences.',\n    messages=[{\n        'role': 'user',\n        'content': '''\nExtract structured data and return JSON matching this schema exactly:\n{\n  \"patient\": {\"age\": int, \"sex\": \"M\"|\"F\", \"chief_complaint\": str},\n  \"vitals\": {\"hr\": int, \"bp_systolic\": int, \"bp_diastolic\": int, \"spo2\": float},\n  \"differential\": [{\"diagnosis\": str, \"probability\": float, \"icd10\": str}]\n}\n\nCase: 58-year-old male, dyspnoea on exertion, HR 98, BP 140/90, SpO2 94%\n'''\n    }]\n)\n\ndata = json.loads(response.content[0].text)\nprint(json.dumps(data, indent=2))"
-  },
-  thinking: {
-    python: "import os\nfrom anthropic import Anthropic\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\nresponse = client.messages.create(\n    model='claude-opus-4-6',\n    max_tokens=16000,\n    thinking={\n        'type': 'enabled',\n        'budget_tokens': 10000  # up to 10k tokens of internal reasoning\n    },\n    # temperature must be 1 when thinking is enabled\n    messages=[{\n        'role': 'user',\n        'content': (\n            'A mine has three pit wall sections with displacement rates: '\n            'Section A: 2.1 mm/day, Section B: 3.4 mm/day, Section C: 1.8 mm/day. '\n            'Trigger threshold: 2.5 mm/day, Alarm threshold: 4.0 mm/day. '\n            'Piezometer P-14 is reading 18 kPa above baseline. '\n            'What is the overall risk level and what immediate actions are required?'\n        )\n    }]\n)\n\nfor block in response.content:\n    if block.type == 'thinking':\n        print('=== Extended Thinking ===')\n        preview = block.thinking[:500] + ('...' if len(block.thinking) > 500 else '')\n        print(preview)\n        print()\n    elif block.type == 'text':\n        print('=== Final Answer ===')\n        print(block.text)"
-  },
-  batch: {
-    python: "import os, time\nfrom anthropic import Anthropic\nfrom anthropic.types.message_create_params import MessageCreateParamsNonStreaming\nfrom anthropic.types.messages.batch_create_params import Request\n\nclient = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n\n# Create batch — up to 10,000 requests, 50% cheaper, 24h processing window\nbatch = client.messages.batches.create(\n    requests=[\n        Request(\n            custom_id=f'summary-{i}',\n            params=MessageCreateParamsNonStreaming(\n                model='claude-haiku-4-5-20251001',  # cheapest model for bulk\n                max_tokens=256,\n                system='Summarise in one sentence.',\n                messages=[{'role': 'user', 'content': f'Document {i}: [content here]'}],\n            ),\n        )\n        for i in range(10)\n    ]\n)\n\nprint(f'Batch ID: {batch.id}')\nprint(f'Status: {batch.processing_status}')\n\n# Poll until complete\nwhile True:\n    batch = client.messages.batches.retrieve(batch.id)\n    print(f'Status: {batch.processing_status}')\n    if batch.processing_status == 'ended':\n        break\n    time.sleep(10)\n\n# Stream results\nfor result in client.messages.batches.results(batch.id):\n    print(f'{result.custom_id}: {result.result.message.content[0].text}')"
+    python: "import os, requests\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"messages\": [{\"role\": \"user\", \"content\": \"List three colors with their hex codes.\"}],\n        \"response_format\": {\"type\": \"json_object\"},\n    },\n    timeout=120,\n)\nres.raise_for_status()\ndata = res.json()\nprint(data.get(\"parsed\") or data[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"List three colors with their hex codes.\" }],\n    response_format: { type: \"json_object\" },\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data = await res.json();\nconsole.log(data.parsed || data.choices[0].message.content);",
+    typescript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"List three colors with their hex codes.\" }],\n    response_format: { type: \"json_object\" },\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data: any = await res.json();\nconsole.log(data.parsed || data.choices[0].message.content);",
+    curl: "curl https://nexgenfrontierlab.com/v1/console/chat/completions \\\n  -H \"Authorization: Bearer $NEXGEN_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"nexgen-pro-v1\",\"max_tokens\":512,\"messages\":[{\"role\":\"user\",\"content\":\"List three colors with their hex codes.\"}],\"response_format\":{\"type\":\"json_object\"}}'"
   }
 };
 
@@ -2430,14 +2434,10 @@ function renderSnippets() {
   var el = document.getElementById('ceSnippets'); if (!el) return;
   var list = [
     {ic:'&#x1F4AC;',t:'Basic Chat',k:'chat_basic'},
-    {ic:'&#x26A1;',t:'Streaming',k:'chat_stream'},
     {ic:'&#x2699;',t:'System Prompt',k:'chat_system'},
     {ic:'&#x1F441;',t:'Vision',k:'vision'},
     {ic:'&#x1F527;',t:'Function Calling',k:'function_calling'},
-    {ic:'&#x1F522;',t:'Embeddings',k:'embeddings'},
     {ic:'{}',t:'JSON Mode',k:'json_mode'},
-    {ic:'&#x1F9E0;',t:'Extended Thinking',k:'thinking'},
-    {ic:'&#x23CE;',t:'Batch Processing',k:'batch'},
   ];
   el.innerHTML = list.map(function(s) {
     return '<div class="ce-snip" onclick="document.getElementById(\'ceSnippet\').value=\''+s.k+'\';loadSnippet(\''+s.k+'\')">'
@@ -2510,12 +2510,12 @@ async function ceGenerate() {
   if (_ceHistory.length > 20) _ceHistory = _ceHistory.slice(-20);
 
   var sysPrompt = 'You are an expert ' + _curLang + ' developer at Corverxis Technologies. ' +
-    'Generate clean, production-ready ' + _curLang + ' code for the NexGen AI platform (built on top of the Anthropic API). ' +
+    'Generate clean, production-ready ' + _curLang + ' code for the NexGen AI platform (a REST API: POST https://nexgenfrontierlab.com/v1/console/chat/completions with a Bearer NEXGEN_API_KEY header). ' +
     '\n\nRules:\n' +
     '1. Output ONLY the code — no markdown code fences, no "here is the code:", no preamble\n' +
     '2. After the code, add a blank line then a brief explanation prefixed with "# ---" (or "// ---" for JS/TS)\n' +
     '3. ' + (opts.length ? opts.join(', ') : 'write clean idiomatic code') + '\n' +
-    '4. Use real Anthropic SDK syntax (model IDs like claude-sonnet-4-6, claude-opus-4-6, claude-haiku-4-5-20251001)\n' +
+    '4. Call the NexGen REST API directly (requests / fetch / curl, no vendor SDK). Model IDs: nexgen-flash-v1, nexgen-pro-v1, nexgen-ultra-v1. The reply text is at choices[0].message.content\n' +
     '5. Never use placeholder comments like "# your code here" — write complete working code\n' +
     '6. For Python use snake_case, for JS/TS use camelCase, follow language conventions';
 
@@ -2524,7 +2524,7 @@ async function ceGenerate() {
     max_tokens: 4096,
     system: sysPrompt,
     messages: _ceHistory,
-    stream: true,
+    stream: false,
   };
 var t0 = Date.now();
   var full = '';
@@ -2540,7 +2540,7 @@ var t0 = Date.now();
     document.getElementById('ceCode').value = '';
     setOutput('', 'info');
 
-    var reader = resp.body.getReader(), dec = new TextDecoder(), buf = '';
+    var reader = await nxReader(resp), dec = new TextDecoder(), buf = '';
     var codeEl = document.getElementById('ceCode');
     var outEl = document.getElementById('ceOutput');
     var inExplanation = false;
@@ -3552,33 +3552,24 @@ var TERM_EXAMPLES = {
     python: "# Hello from NexGen Terminal\nprint('Hello from NexGen!')\nprint('Language: Python')\nprint('Platform: Corverxis Technologies')",
     javascript: "// Hello from NexGen Terminal\nconsole.log('Hello from NexGen!');\nconsole.log('Language: Node.js');\nconsole.log('Platform: Corverxis Technologies');",
     bash: "#!/bin/bash\necho 'Hello from NexGen!'\necho 'Language: Bash'\necho 'Platform: Corverxis Technologies'",
-    curl: "# Test the API endpoint\ncurl -s ${NEXGEN_BASE_URL}/v1/models \\\n  -H 'Authorization: Bearer $NEXGEN_API_KEY' \\\n  -H 'anthropic-version: 2023-06-01' | head -c 200"
+    curl: "# Check that the NexGen service is up\ncurl -s https://nexgenfrontierlab.com/api/health | head -c 200"
   },
   chat: {
-    python: "from anthropic import Anthropic\n\nclient = Anthropic()\n\nresponse = client.messages.create(\n    model='claude-sonnet-4-6',\n    max_tokens=256,\n    system='You are NexGen by Corverxis Technologies.',\n    messages=[{'role': 'user', 'content': 'Say hello in one sentence.'}]\n)\n\nprint(response.content[0].text)\nprint(f'\\nTokens: {response.usage.input_tokens} in / {response.usage.output_tokens} out')",
-    javascript: "import Anthropic from '@anthropic-ai/sdk';\nconst client = new Anthropic();\n\nconst response = await client.messages.create({\n  model: 'nexgen-flash-v1',\n  max_tokens: 256,\n  system: 'You are NexGen by Corverxis Technologies.',\n  messages: [{ role: 'user', content: 'Say hello in one sentence.' }],\n});\n\nconsole.log(response.content[0].text);\nconsole.log(`Tokens: ${response.usage.input_tokens} / ${response.usage.output_tokens}`);",
-    curl: "curl ${NEXGEN_BASE_URL}/v1/chat/completions \\\n  -H 'Authorization: Bearer $NEXGEN_API_KEY' \\\n  -H 'anthropic-version: 2023-06-01' \\\n  -H 'content-type: application/json' \\\n  -d '{\"model\":\"claude-sonnet-4-6\",\"max_tokens\":128,\"messages\":[{\"role\":\"user\",\"content\":\"Say hello!\"}]}'"
-  },
-  stream: {
-    python: "from anthropic import Anthropic\n\nclient = Anthropic()\n\nprint('Streaming response:')\nprint('-' * 40)\n\nwith client.messages.stream(\n    model='claude-sonnet-4-6',\n    max_tokens=256,\n    messages=[{'role': 'user', 'content': 'Count from 1 to 5 with a fun fact for each number.'}],\n) as stream:\n    for text in stream.text_stream:\n        print(text, end='', flush=True)\n\nprint('\\n' + '-' * 40)\nprint(f'Final usage: {stream.get_final_message().usage}')",
-    javascript: "import Anthropic from '@anthropic-ai/sdk';\nconst client = new Anthropic();\n\nconsole.log('Streaming response:');\nconsole.log('-'.repeat(40));\n\nconst stream = await client.messages.create({\n  model: 'nexgen-flash-v1',\n  max_tokens: 256,\n  stream: true,\n  messages: [{ role: 'user', content: 'Count from 1 to 5 with a fun fact for each.' }],\n});\n\nfor await (const event of stream) {\n  if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {\n    process.stdout.write(event.delta.text);\n  }\n}\nconsole.log('\\n' + '-'.repeat(40));"
+    python: "import os, requests\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"messages\": [{\"role\": \"user\", \"content\": \"Hello!\"}],\n    },\n    timeout=120,\n)\nres.raise_for_status()\ndata = res.json()\nprint(data[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"Hello!\" }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);",
+    curl: "curl https://nexgenfrontierlab.com/v1/console/chat/completions \\\n  -H \"Authorization: Bearer $NEXGEN_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"nexgen-pro-v1\",\"max_tokens\":512,\"messages\":[{\"role\":\"user\",\"content\":\"Hello!\"}]}'"
   },
   vision: {
-    python: "# Vision: analyse an image from URL\nimport anthropic, httpx, base64\n\nclient = anthropic.Anthropic()\n\n# Fetch a sample image\nimage_url = 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/47/PNG_transparency_demonstration_1.png/280px-PNG_transparency_demonstration_1.png'\nimage_data = base64.standard_b64encode(httpx.get(image_url).content).decode('utf-8')\n\nresponse = client.messages.create(\n    model='claude-opus-4-6',\n    max_tokens=256,\n    messages=[{\n        'role': 'user',\n        'content': [\n            {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': image_data}},\n            {'type': 'text', 'text': 'Describe this image in one sentence.'}\n        ]\n    }]\n)\nprint(response.content[0].text)"
+    python: "import os, base64, requests\n\nwith open(\"photo.jpg\", \"rb\") as f:\n    image_b64 = base64.b64encode(f.read()).decode()\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"messages\": [{\n            \"role\": \"user\",\n            \"content\": [\n                {\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/jpeg\", \"data\": image_b64}},\n                {\"type\": \"text\", \"text\": \"Describe this image.\"},\n            ],\n        }],\n    },\n    timeout=120,\n)\nres.raise_for_status()\nprint(res.json()[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "import fs from \"fs\";\n\nconst imageB64 = fs.readFileSync(\"photo.jpg\").toString(\"base64\");\n\nconst res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{\n      role: \"user\",\n      content: [\n        { type: \"image\", source: { type: \"base64\", media_type: \"image/jpeg\", data: imageB64 } },\n        { type: \"text\", text: \"Describe this image.\" },\n      ],\n    }],\n  }),\n});\nconst data = await res.json();\nconsole.log(data.choices[0].message.content);"
   },
   tools: {
-    python: "import json\nfrom anthropic import Anthropic\n\nclient = Anthropic()\n\ntools = [{\n    'name': 'calculate',\n    'description': 'Perform mathematical calculations',\n    'input_schema': {\n        'type': 'object',\n        'properties': {\n            'expression': {'type': 'string', 'description': 'Math expression to evaluate'}\n        },\n        'required': ['expression']\n    }\n}]\n\nresponse = client.messages.create(\n    model='claude-sonnet-4-6',\n    max_tokens=512,\n    tools=tools,\n    messages=[{'role': 'user', 'content': 'What is 15% of 2847, rounded to 2 decimal places?'}]\n)\n\nif response.stop_reason == 'tool_use':\n    tool = next(b for b in response.content if b.type == 'tool_use')\n    print(f'Tool called: {tool.name}')\n    print(f'Expression: {tool.input[\"expression\"]}')\n    result = eval(tool.input['expression'])  # demo only\n    print(f'Result: {result}')\nelse:\n    print(response.content[0].text)"
-  },
-  batch: {
-    python: "from anthropic import Anthropic\nfrom anthropic.types.message_create_params import MessageCreateParamsNonStreaming\nfrom anthropic.types.messages.batch_create_params import Request\n\nclient = Anthropic()\n\nbatch = client.messages.batches.create(\n    requests=[\n        Request(\n            custom_id=f'item-{i}',\n            params=MessageCreateParamsNonStreaming(\n                model='claude-haiku-4-5-20251001',\n                max_tokens=64,\n                messages=[{'role': 'user', 'content': f'Give a one-word adjective for the number {i}'}],\n            ),\n        )\n        for i in range(1, 6)\n    ]\n)\n\nprint(f'Batch created: {batch.id}')\nprint(f'Status: {batch.processing_status}')\nprint(f'Request counts: {batch.request_counts}')"
+    python: "import os, requests\n\nres = requests.post(\n    \"https://nexgenfrontierlab.com/v1/console/chat/completions\",\n    headers={\"Authorization\": \"Bearer \" + os.environ[\"NEXGEN_API_KEY\"]},\n    json={\n        \"model\": \"nexgen-pro-v1\",\n        \"max_tokens\": 512,\n        \"messages\": [{\"role\": \"user\", \"content\": \"What is the weather in Boston?\"}],\n        \"tools\": [{\n            \"type\": \"function\",\n            \"function\": {\n                \"name\": \"get_weather\",\n                \"description\": \"Get the current weather for a city\",\n                \"parameters\": {\n                    \"type\": \"object\",\n                    \"properties\": {\"city\": {\"type\": \"string\"}},\n                    \"required\": [\"city\"],\n                },\n            },\n        }],\n    },\n    timeout=120,\n)\nres.raise_for_status()\ndata = res.json()\n# NexGen returns the tool call; you run the function and send the result back as a message with role \"tool\".\nprint(data.get(\"tool_calls\") or data[\"choices\"][0][\"message\"][\"content\"])",
+    javascript: "const res = await fetch(\"https://nexgenfrontierlab.com/v1/console/chat/completions\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer \" + process.env.NEXGEN_API_KEY,\n  },\n  body: JSON.stringify({\n    model: \"nexgen-pro-v1\",\n    max_tokens: 512,\n    messages: [{ role: \"user\", content: \"What is the weather in Boston?\" }],\n    tools: [{\n      type: \"function\",\n      function: {\n        name: \"get_weather\",\n        description: \"Get the current weather for a city\",\n        parameters: { type: \"object\", properties: { city: { type: \"string\" } }, required: [\"city\"] },\n      },\n    }],\n  }),\n});\nif (!res.ok) throw new Error(\"HTTP \" + res.status + \": \" + await res.text());\nconst data = await res.json();\n// NexGen returns the tool call; you run the function and send the result back as a message with role \"tool\".\nconsole.log(data.tool_calls || data.choices[0].message.content);"
   },
   env: {
-    python: "import os, sys, platform\n\nprint('=== NexGen Terminal Environment ===')\nprint(f'Python: {sys.version.split()[0]}')\nprint(f'Platform: {platform.system()} {platform.release()}')\nprint(f'API Key set: {\"Yes (\" + os.environ.get(\"ANTHROPIC_API_KEY\",\"\")[:8] + \"...)\" if os.environ.get(\"ANTHROPIC_API_KEY\") else \"No\"}')\n\ntry:\n    import anthropic\n    print(f'anthropic SDK: {anthropic.__version__}')\nexcept ImportError:\n    print('anthropic SDK: not installed (pip install anthropic)')\n\ntry:\n    import voyageai\n    print('voyageai SDK: installed')\nexcept ImportError:\n    print('voyageai SDK: not installed')",
-    bash: "echo '=== NexGen Terminal Environment ==='\necho \"Shell: $SHELL\"\necho \"Python: $(python3 --version 2>/dev/null || echo 'not found')\"\necho \"Node: $(node --version 2>/dev/null || echo 'not found')\"\necho \"API Key: ${ANTHROPIC_API_KEY:0:8}...\"\npip show anthropic 2>/dev/null | grep -E 'Name|Version' || echo 'anthropic: not installed'"
-  },
-  models: {
-    python: "from anthropic import Anthropic\n\nclient = Anthropic()\n\nprint('Available NexGen / Claude models:')\nprint('=' * 50)\n\n# Core production models\nmodels = [\n    ('claude-opus-4-6',          'NexGen Ultra',  '200K', 'Most capable'),\n    ('claude-sonnet-4-6',        'NexGen Pro',    '200K', 'Balanced'),\n    ('claude-haiku-4-5-20251001','NexGen Flash',  '200K', 'Ultra-fast'),\n]\n\nfor model_id, name, ctx, desc in models:\n    print(f'{name:20} {model_id:35} ctx:{ctx}  {desc}')\n\nprint()\nprint('Use any model_id in your API calls.')",
-    curl: "curl ${NEXGEN_BASE_URL}/v1/models \\\n  -H 'Authorization: Bearer $NEXGEN_API_KEY' \\\n  -H 'anthropic-version: 2023-06-01'"
+    python: "import os, sys, platform\n\nprint('=== NexGen Terminal Environment ===')\nprint(f'Python: {sys.version.split()[0]}')\nprint(f'Platform: {platform.system()} {platform.release()}')\nprint('NEXGEN_API_KEY set:', 'Yes' if os.environ.get('NEXGEN_API_KEY') else 'No')\n\ntry:\n    import requests\n    print(f'requests: {requests.__version__}')\nexcept ImportError:\n    print('requests: not installed (pip install requests)')",
+    bash: "echo '=== NexGen Terminal Environment ==='\necho \"Shell: $SHELL\"\necho \"Python: $(python3 --version 2>/dev/null || echo 'not found')\"\necho \"Node: $(node --version 2>/dev/null || echo 'not found')\"\n[ -n \"$NEXGEN_API_KEY\" ] && echo 'NEXGEN_API_KEY: set' || echo 'NEXGEN_API_KEY: not set'"
   }
 };
 
@@ -3676,14 +3667,14 @@ async function termAICommand(query) {
     var hdrs = {'Content-Type':'application/json','x-api-key':key};
 
     var body = {
-      model: document.getElementById('modelSel').value || 'claude-sonnet-4-6',
+      model: document.getElementById('modelSel').value || 'nexgen-pro-v1',
       max_tokens: 1024,
       system: 'You are a terminal assistant for the NexGen API. The user is writing ' + _termLang + ' code. Respond with a brief explanation (1-2 lines) then a code block. Be concise.',
       messages: [{ role: 'user', content: query + '\n\nLanguage: ' + _termLang }],
-      stream: true,
+      stream: false,
     };
 var resp = await fetch(url, { method:'POST', headers:hdrs, body:JSON.stringify(body) });
-    var full = '', reader = resp.body.getReader(), dec = new TextDecoder(), buf = '';
+    var full = '', reader = await nxReader(resp), dec = new TextDecoder(), buf = '';
 
     while (true) {
       var r = await reader.read(); if (r.done) break;
@@ -3728,7 +3719,7 @@ async function termRun() {
   if (!key) {
     termPrint('', 'dim');
     termPrint('No API key connected.', 'warn');
-    termPrint('Connect your Anthropic key via the top bar to execute code.', 'dim');
+    termPrint('Sign in, or connect a NexGen API key from the top bar, to execute code.', 'dim');
     termPrint('NexGen Terminal uses AI to simulate code execution.', 'dim');
     return;
   }
@@ -3755,24 +3746,24 @@ async function termRun() {
       'The user has written ' + lang + ' code. Your job is to simulate running it and show realistic terminal output.\n\n' +
       'Rules:\n' +
       '1. Show ONLY what would appear in stdout/stderr — no explanation, no markdown, no code fences\n' +
-      '2. If the code calls the Anthropic/NexGen API, generate a realistic API response\n' +
+      '2. If the code calls the NexGen API, generate a realistic API response\n' +
       '3. If there are errors, show the real Python/Node/Bash error format\n' +
       '4. For print() statements, show the printed output\n' +
       '5. Show timing info at the end like: [Done in Xms | X tokens]\n' +
       '6. Be concise — only what the terminal would actually show\n' +
-      'Environment: ANTHROPIC_API_KEY is set. anthropic SDK is installed.';
+      'Environment: NEXGEN_API_KEY is set. The requests library is installed.';
 
     var body = {
-      model: document.getElementById('modelSel').value || 'claude-sonnet-4-6',
+      model: document.getElementById('modelSel').value || 'nexgen-pro-v1',
       max_tokens: 2048,
       system: sysPrompt,
       messages: [{ role: 'user', content: '```' + lang + '\n' + code + '\n```\n\nSimulate running this code. Show terminal output only.' }],
-      stream: true,
+      stream: false,
     };
 var resp = await fetch(url, { method:'POST', headers:hdrs, body:JSON.stringify(body) });
     if (!resp.ok) throw new Error('API error ' + resp.status);
 
-    var full = '', reader = resp.body.getReader(), dec = new TextDecoder(), buf = '';
+    var full = '', reader = await nxReader(resp), dec = new TextDecoder(), buf = '';
     // Stream output line by line
     var lineBuffer = '';
 
@@ -4303,7 +4294,7 @@ function trainValidateData() {
 function trainEstimateCost() {
   var epochs = parseInt((document.getElementById('trainEpochs')||{}).value)||3;
   var model = (document.getElementById('trainBaseModel')||{}).value||'';
-  var rate = model.includes('haiku') ? 0.8 : model.includes('opus') ? 6.0 : 2.5;
+  var rate = model.includes('flash') ? 0.8 : model.includes('ultra') ? 6.0 : 2.5;
   var est = '$' + (epochs * rate).toFixed(2);
   toast('Estimated training cost: ' + est + ' (' + epochs + ' epochs)', 'ok');
 }
@@ -4428,7 +4419,7 @@ function mlopsRunPipeline(id) {
     'Evaluate':['Loading evaluation set (50 examples)...','Running inference...','Accuracy: 94.2% (+3.1% vs baseline)'],
     'Deploy':  ['Building model endpoint...','Health check passed ✓','Endpoint live: /v1/messages?model=ft:'+id],
     'Chunk':   ['Splitting documents into 512-token chunks...','Created 2,840 chunks from 38 documents'],
-    'Embed':   ['Generating embeddings via Voyage AI...','Processed 2,840 chunks (voyage-3)'],
+    'Embed':   ['Generating embeddings...','Processed 2,840 chunks'],
     'Index':   ['Writing to vector store...','Indexed 2,840 vectors in 0.8s'],
     'Test':    ['Running retrieval quality test...','Mean reciprocal rank: 0.94 ✓'],
     'Monitor': ['Monitoring endpoint /v1/messages...','Latency p50: 284ms, p99: 1.2s'],
@@ -4515,7 +4506,7 @@ var _mlopsEndpoints = [
   { name:'ft:clinical-ddx-v1', status:'live', latency:'312ms', rpm:148, uptime:'99.9%', deployed:'Jun 1, 2025' },
   { name:'ft:mine-safety-v2',  status:'live', latency:'284ms', rpm:42,  uptime:'100%',  deployed:'Jun 2, 2025' },
   { name:'ft:nexchat-support', status:'live', latency:'198ms', rpm:820, uptime:'99.8%', deployed:'May 28, 2025' },
-  { name:'claude-sonnet-4-6',  status:'live', latency:'265ms', rpm:2840,uptime:'99.9%', deployed:'Always on' },
+  { name:'nexgen-pro-v1',  status:'live', latency:'265ms', rpm:2840,uptime:'99.9%', deployed:'Always on' },
 ];
 
 function renderMLOpsEndpoints() {
@@ -5048,7 +5039,7 @@ function docDLhtml(id){
     ultra:      { model:'ultra', tokens:5000000, keys:-1, terminal:true,  evals:true,  finetune:true,  mlops:true  },
     enterprise: { model:'ultra', tokens:-1,      keys:-1, terminal:true,  evals:true,  finetune:true,  mlops:true  }
   };
-  var MODEL_MAP = { flash:'claude-haiku-4-5-20251001', pro:'claude-sonnet-4-6', ultra:'claude-opus-4-6' };
+  var MODEL_MAP = { flash:'nexgen-flash-v1', pro:'nexgen-pro-v1', ultra:'nexgen-ultra-v1' };
 
   var _sb = null;
   function getSB(){ if(!_sb) _sb=supabase.createClient(SURL,SKEY); return _sb; }
