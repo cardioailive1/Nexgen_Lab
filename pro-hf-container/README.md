@@ -32,7 +32,7 @@ caller ──HTTPS──> HF endpoint ──> gateway :8000 (auth, format) ─�
 
 NexGen does this once for the shared service (replicas: `--min-replicas 1 --max-replicas N`). A dedicated-hosting customer
 does the same in their own account. You need: a Hugging Face account with billing on, read access to the NexGen Pro
-weights repo (`nexgen2/nexgen-pro-v1-vllm`), and a token that can manage Inference Endpoints.
+weights repo (`nexgen2/nexgen-pro-v1-merged`), and a token that can manage Inference Endpoints.
 
 ```bash
 pip install -U huggingface_hub
@@ -122,3 +122,18 @@ Tests: `pip install fastapi httpx uvicorn pytest && pytest -q tests` (the gatewa
   here has run in a real container yet. The first deploy is the real test: watch the endpoint logs for
   "Application startup complete".
 - The older `../pro-hf-deploy/` (a transformers `handler.py`) is slower and is superseded by this container.
+
+## NexGen Flash (same container)
+
+The image is model-agnostic: it serves whatever repository HF mounts. Flash uses the same image and the same
+deploy script with `--tier flash` (repo `nexgen2/nexgen-flash-v1-merged`, served as `nexgen-flash-v1`,
+1x L40S 48 GB):
+
+```
+python deploy_endpoint.py --tier flash --name nexgen-flash --namespace nexgen2 --dry-run
+python deploy_endpoint.py --tier flash --name nexgen-flash --namespace nexgen2
+```
+
+Then set `NEXGEN_FLASH_INFERENCE_URL` on Render to the endpoint URL. A 24 GB GPU (`--instance-type nvidia-l4`)
+is cheaper but tight for a 9B model at 8192 context; if you try it, add `--max-model-len 4096`. Not verified:
+Flash serving on vLLM v0.34.0, image input on Flash, and the L4 memory fit.

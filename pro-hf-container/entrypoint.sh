@@ -33,9 +33,10 @@ ARGS=(
   --api-key "$VLLM_INTERNAL_KEY"
   --max-model-len "$MAX_MODEL_LEN"
   --gpu-memory-utilization "$GPU_MEM_UTIL"
-  --limit-mm-per-prompt "{\"image\": ${IMAGES_PER_PROMPT}}"
   --default-chat-template-kwargs '{"enable_thinking": false}'
 )
+# IMAGES_PER_PROMPT=0 turns image input off (for a text-only model).
+ARGS+=(--limit-mm-per-prompt "{\"image\": ${IMAGES_PER_PROMPT}}")
 [ -n "${QUANTIZATION:-}" ] && ARGS+=(--quantization "$QUANTIZATION")
 [ -n "${TENSOR_PARALLEL_SIZE:-}" ] && ARGS+=(--tensor-parallel-size "$TENSOR_PARALLEL_SIZE")
 # shellcheck disable=SC2086
