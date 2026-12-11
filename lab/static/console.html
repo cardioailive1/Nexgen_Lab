@@ -776,12 +776,12 @@ function openNexgenCfg(){
       </div>
       <div class="inp-row">
         <div class="inp-box">
-          <textarea class="chat-ta" id="chatIn" placeholder="Type your message… (⌘↵ to send)" rows="3" onkeydown="onKey(event)" oninput="autoR(this);updInfo()"></textarea>
+          <textarea class="chat-ta" id="chatIn" placeholder="Type your message… (Enter to send · Shift+Enter for new line)" rows="3" onkeydown="onKey(event)" oninput="autoR(this);updInfo()"></textarea>
         </div>
         <button class="send-btn" id="sendBtn" onclick="doSend()">
           <div class="si">↑</div>
           <div class="sl">SEND</div>
-          <div class="sh">⌘↵</div>
+          <div class="sh">↵</div>
         </button>
       </div>
       <div class="inp-foot">
@@ -2073,7 +2073,11 @@ function exportJSON(){
 function dlBlob(c,type,name){var b=new Blob([c],{type:type}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},3000);}
 
 // ── INPUT ────────────────────────────────────────────────
-function onKey(e){if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();doSend();}if(e.key==='Escape')_cancel=true;}
+function onKey(e){
+  // Enter sends; Shift+Enter inserts a new line; Ctrl/Cmd+Enter also sends. Ignore Enter while an IME is composing.
+  if(e.key==='Enter'&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();doSend();}
+  if(e.key==='Escape')_cancel=true;
+}
 function autoR(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,200)+'px';}
 function updInfo(){
   var t=getT(_cur);var m=t?t.msgs.length:0;
@@ -2128,11 +2132,11 @@ function onMode(){
   var ta=document.getElementById('chatIn');
   if(mode==='thinking'){onTemp(1);}
   if(ta){
-    var ph={'webdev':'🌐 Describe a website to build… (⌘↵ to send)',
-            'docs':'📄 Describe a document to create… (⌘↵ to send)',
-            'json':'{ } Describe the JSON structure… (⌘↵ to send)',
-            'thinking':'🧠 Ask a complex reasoning question… (⌘↵ to send)'};
-    ta.placeholder = ph[mode] || 'Type your message… (⌘↵ to send)';
+    var ph={'webdev':'🌐 Describe a website to build… (Enter to send · Shift+Enter for new line)',
+            'docs':'📄 Describe a document to create… (Enter to send · Shift+Enter for new line)',
+            'json':'{ } Describe the JSON structure… (Enter to send · Shift+Enter for new line)',
+            'thinking':'🧠 Ask a complex reasoning question… (Enter to send · Shift+Enter for new line)'};
+    ta.placeholder = ph[mode] || 'Type your message… (Enter to send · Shift+Enter for new line)';
   }
 }
 
@@ -2689,7 +2693,7 @@ function setOutput(text, type) {
 }
 
 function onPromptKey(e) {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); ceGenerate(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ceGenerate(); }
 }
 
 function onCeKey(e) {
