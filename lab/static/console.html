@@ -2818,7 +2818,76 @@ function renderOrgView() {
     + (canManage ? '<div style="display:flex;gap:8px;margin-top:12px"><input id="inviteEmail" type="email" placeholder="colleague@company.com" style="flex:1;padding:9px 12px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"/><button class="key-act-btn primary" onclick="inviteOrgMember()">+ Invite</button></div><div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);margin-top:6px">They need an existing account with this email before they can be added.</div>' : '')
   + '</div>';
 
-  el.innerHTML = switcherHtml + membersHtml + environmentsHtml() + sessionsHtml() + memoryHtml();
+  el.innerHTML = switcherHtml + orgInfoHtml(org, canManage) + membersHtml + environmentsHtml() + sessionsHtml() + memoryHtml();
+}
+
+// ── Organization information card: name, plan, credit, owner role, company profile ──
+var ORG_PLAN_LABEL = { free:'Free', flash:'NexGen Flash', pro:'NexGen Pro', ultra:'NexGen Ultra', enterprise:'Enterprise' };
+function orgInfoHtml(org, canManage) {
+  var lbl = 'font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px';
+  var val = 'font-family:var(--mono);font-size:12px;color:#D0E8FF';
+  var inp = 'width:100%;box-sizing:border-box;padding:9px 12px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px';
+  var bal = typeof org.credit_balance === 'number' ? org.credit_balance : 0;
+  var balColor = bal <= 0 ? '#F87171' : (bal < 5 ? '#FBBF24' : '#22D3A5');
+  var created = org.created_at ? new Date(org.created_at).toLocaleDateString(undefined, { year:'numeric', month:'short', day:'numeric' }) : '';
+  function stat(label, html) { return '<div style="min-width:130px"><div style="'+lbl+'">'+label+'</div><div style="'+val+'">'+html+'</div></div>'; }
+  function field(id, label, value, ph, max, full) {
+    var dis = canManage ? '' : ' disabled';
+    return '<div style="'+(full?'grid-column:1/-1':'')+'"><div style="'+lbl+'">'+label+'</div>'
+      + '<input id="'+id+'" type="text" maxlength="'+max+'" value="'+ex(value)+'" placeholder="'+ph+'"'+dis+' style="'+inp+'"/></div>';
+  }
+  var plan = ORG_PLAN_LABEL[org.plan] || org.plan;
+  return '<div class="key-card" style="margin-bottom:16px">'
+    + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:12px">Organization information</div>'
+    + '<div style="display:flex;flex-wrap:wrap;gap:20px;margin-bottom:16px">'
+      + stat('Plan', ex(plan))
+      + stat('Credit balance', '<span style="color:'+balColor+';font-weight:700">$'+bal.toFixed(2)+'</span>'
+          + (bal <= 0 ? ' <span style="font-size:9px;color:#F87171">out of credit</span>' : ''))
+      + stat('Your role', ex(org.my_role || 'member'))
+      + stat('Created', ex(created))
+      + stat('ID', '<span style="font-size:10px">'+ex(org.slug)+'</span>')
+    + '</div>'
+    + (org.plan === 'free' || bal <= 0
+        ? '<div style="font-family:var(--mono);font-size:10px;color:#FBBF24;margin-bottom:14px">'
+          + (org.plan === 'free' ? 'This organization is on the Free plan. ' : '')
+          + (bal <= 0 ? 'Add credit to keep chatting. ' : '')
+          + '<a href="#" onclick="var b=document.querySelector(\'.main-tab[onclick*=&quot;usage&quot;]\');if(b)mainTab(\'usage\',b);return false" style="color:#00CFFF">Open Usage &amp; billing &rarr;</a></div>'
+        : '')
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'
+      + field('orgInfoName', 'Organization name', org.name, 'Organization name', 80, true)
+      + field('orgInfoWebsite', 'Website', org.website, 'https://example.com', 200)
+      + field('orgInfoIndustry', 'Industry', org.industry, 'e.g. Healthcare', 80)
+      + field('orgInfoCountry', 'Country', org.country, 'e.g. United States', 80)
+      + field('orgInfoBilling', 'Billing email', org.billing_email, 'billing@company.com', 200)
+      + field('orgInfoDesc', 'About', org.description, 'What does your organization do?', 500, true)
+    + '</div>'
+    + (canManage
+        ? '<div style="display:flex;gap:8px;margin-top:14px;align-items:center"><button class="key-act-btn primary" onclick="saveOrgInfo()">Save changes</button>'
+          + '<span id="orgInfoMsg" style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84)"></span></div>'
+        : '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);margin-top:12px">Only admins and owners can edit this information.</div>')
+  + '</div>';
+}
+
+async function saveOrgInfo() {
+  var org = getActiveOrg(); if (!org) return;
+  var g = function(id){ var e = document.getElementById(id); return e ? e.value : ''; };
+  var name = g('orgInfoName').trim();
+  if (!name) { toast('Organization name cannot be empty', 'err'); return; }
+  var token = await getSupabaseAccessToken();
+  if (!token) { toast('Sign in first', 'err'); return; }
+  var msg = document.getElementById('orgInfoMsg'); if (msg) msg.textContent = 'Saving...';
+  try {
+    var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id, {
+      method:'PATCH', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token },
+      body: JSON.stringify({ name:name, website:g('orgInfoWebsite'), industry:g('orgInfoIndustry'), country:g('orgInfoCountry'),
+                             billing_email:g('orgInfoBilling'), description:g('orgInfoDesc') }),
+    });
+    var data = await resp.json().catch(function(){ return {}; });
+    if (!resp.ok) { if (msg) msg.textContent = ''; toast(data.error || 'Could not save', 'err'); return; }
+    for (var i = 0; i < _orgs.length; i++) if (_orgs[i].id === data.id) _orgs[i] = data;
+    toast('Organization information saved', 'ok');
+    renderOrgView();
+  } catch (e) { if (msg) msg.textContent = ''; toast('Network error saving organization', 'err'); }
 }
 
 var _sessions = [];

@@ -900,6 +900,13 @@ model Organization {
   createdByUserId String @map("created_by_user_id")   // Supabase user ID of the creator
   createdAt   DateTime @default(now()) @map("created_at")
 
+  // Optional company profile, edited by admins/owners in the Console's Organization tab. All nullable.
+  website      String?  @map("website")
+  industry     String?  @map("industry")
+  country      String?  @map("country")
+  billingEmail String?  @map("billing_email")
+  description  String?  @map("description")
+
   members     OrganizationMember[]
   apiKeys     CustomerApiKey[]
   datasets    CustomerDataset[]
