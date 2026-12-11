@@ -15,7 +15,7 @@
   --green:#22D3A5;--amber:#FBBF24;--red:#F87171;--purple:#8B5CF6;
   --mono:'JetBrains Mono',monospace;--sans:'Inter',sans-serif;
 }
-body{background:var(--bg);color:var(--text);font-family:var(--sans);height:100vh;overflow:hidden;display:flex}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);height:100vh;height:100dvh;overflow:hidden;display:flex}
 button{cursor:pointer;border:none;background:none;color:inherit}
 input,select,textarea{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:7px 11px;font-family:var(--mono);font-size:11px;outline:none;width:100%}
 input::placeholder,textarea::placeholder{color:var(--text3)}
@@ -38,13 +38,17 @@ select option{background:var(--panel)}
 .live-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);animation:blink 2s infinite;margin-right:5px;vertical-align:middle}
 
 /* ── Sidebar ── */
-#sidebar{width:208px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
+#sidebar{width:208px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;min-height:0;overflow:hidden}
 .sidebar-brand{padding:18px 16px 14px;border-bottom:1px solid var(--border)}
 .brand-name{font-family:var(--mono);font-size:14px;font-weight:700;color:var(--cyan);letter-spacing:2px}
 .brand-sub{font-family:var(--mono);font-size:8px;color:var(--text3);letter-spacing:3px;margin-top:2px}
 .brand-co{font-family:var(--mono);font-size:8px;color:var(--text3);letter-spacing:1px;margin-top:6px;padding-top:6px;border-top:1px solid var(--border)}
 
-nav{flex:1;padding:6px 0}
+/* The menu list scrolls on its own, so the brand, the signed-in user and the footer buttons always stay visible on short screens. */
+nav{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:6px 0;scrollbar-width:thin;scrollbar-color:var(--border2) transparent}
+nav::-webkit-scrollbar{width:6px}
+nav::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
+.sidebar-brand,.sidebar-footer,.user-chip{flex-shrink:0}
 .nav-item{display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;color:var(--text2);font-family:var(--mono);font-size:11px;letter-spacing:.4px;text-align:left;border-left:2px solid transparent;transition:all .12s}
 .nav-item:hover{color:var(--text);background:rgba(0,207,255,.05)}
 .nav-item.active{color:var(--cyan);background:rgba(0,207,255,.08);border-left-color:var(--cyan)}
@@ -231,6 +235,18 @@ main{flex:1;overflow-y:auto;padding:28px}
 /* ── Auth: User chip in sidebar ── */
 .user-chip{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--border)}
 .user-avatar{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;font-weight:700;flex-shrink:0}
+/* Compact the sidebar on shorter windows so more of the menu fits without scrolling. */
+@media (max-height:860px){
+  .sidebar-brand{padding:12px 14px 10px}
+  .brand-co{display:none}
+  .nav-item{padding:7px 14px}
+  .user-chip{padding:7px 14px}
+  .sidebar-footer{padding:7px 16px}
+}
+@media (max-height:640px){
+  .nav-item{padding:5px 14px;font-size:10px}
+  .sidebar-footer div+div{display:none}
+}
 .user-info{flex:1;min-width:0}
 .user-name{font-family:var(--mono);font-size:10px;color:var(--text);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .user-role{font-family:var(--mono);font-size:8px;letter-spacing:1px}
