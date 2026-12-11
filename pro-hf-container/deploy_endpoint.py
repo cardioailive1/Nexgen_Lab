@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Create a NexGen Pro endpoint on Hugging Face Inference Endpoints, in YOUR Hugging Face account.
+"""Create a NexGen endpoint (Pro or Flash) on Hugging Face Inference Endpoints, in YOUR Hugging Face account.
+
+The same container image serves every tier; only the model repo, served name and GPU differ, so
+--tier picks sensible defaults:
+    --tier pro    nexgen2/nexgen-pro-v1-merged    served as nexgen-pro-v1    1x A100 80 GB
+    --tier flash  nexgen2/nexgen-flash-v1-merged  served as nexgen-flash-v1  1x L40S 48 GB
 
     pip install -U huggingface_hub
     export HF_TOKEN=hf_...            # fine-grained token: manage Inference Endpoints + read the model repo
@@ -19,7 +24,12 @@ import secrets
 import sys
 
 DEFAULT_IMAGE = "ghcr.io/cardioailive1/nexgen-pro:latest"
-DEFAULT_REPO = "nexgen2/nexgen-pro-v1-vllm"
+
+# Per-tier defaults. Any of these can still be overridden with the matching flag.
+TIERS = {
+    "pro":   {"repository": "nexgen2/nexgen-pro-v1-merged",   "served_name": "nexgen-pro-v1",   "instance_type": "nvidia-a100", "instance_size": "x1", "max_model_len": 8192, "lab_var": "NEXGEN_PRO_INFERENCE_URL"},
+    "flash": {"repository": "nexgen2/nexgen-flash-v1-merged", "served_name": "nexgen-flash-v1", "instance_type": "nvidia-l40s", "instance_size": "x1", "max_model_len": 8192, "lab_var": "NEXGEN_FLASH_INFERENCE_URL"},
+}
 
 
 def build_request(a):
@@ -36,7 +46,7 @@ def build_request(a):
         instance_type=a.instance_type, instance_size=a.instance_size, region=a.region,
         type=a.access, min_replica=a.min_replicas, max_replica=a.max_replicas,
         custom_image={"url": a.image, "port": 8000, "healthRoute": "/health"},
-        env=env, secrets=secrets_ or None, tags=["nexgen", "nexgen-pro"],
+        env=env, secrets=secrets_ or None, tags=["nexgen", "nexgen-" + a.tier],
     )
     if a.namespace:
         kwargs["namespace"] = a.namespace
@@ -54,23 +64,28 @@ def build_request(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True, help="Endpoint name (lowercase letters, numbers, dashes)")
-    p.add_argument("--repository", default=DEFAULT_REPO, help="Model repo with the merged NexGen Pro weights (default: %(default)s)")
+    p.add_argument("--tier", choices=sorted(TIERS), default="pro", help="Which NexGen tier this endpoint serves (default: %(default)s)")
+    p.add_argument("--repository", help="Model repo with the merged weights (default depends on --tier)")
     p.add_argument("--image", default=DEFAULT_IMAGE, help="Container image (default: %(default)s). Pin a version tag in production.")
     p.add_argument("--access", choices=["authenticated", "public"], default="authenticated")
     p.add_argument("--api-key", help="NexGen API key for --access public (generated if omitted)")
-    p.add_argument("--instance-type", default="nvidia-a100", help="GPU type (default: %(default)s, 80 GB)")
-    p.add_argument("--instance-size", default="x1", help="Number of GPUs as x1, x2, ... (default: %(default)s)")
+    p.add_argument("--instance-type", help="GPU type (default depends on --tier: pro nvidia-a100, flash nvidia-l40s)")
+    p.add_argument("--instance-size", help="Number of GPUs as x1, x2, ... (default: x1)")
     p.add_argument("--namespace", help="HF organization to create it in (default: your own account)")
     p.add_argument("--region", default="us", help="us or eu (default: %(default)s)")
     p.add_argument("--min-replicas", type=int, default=1)
     p.add_argument("--max-replicas", type=int, default=1)
     p.add_argument("--scale-to-zero-minutes", type=int, default=0, help="Stop the GPU after this many idle minutes (0 = always on). Cold start takes minutes.")
     p.add_argument("--quantization", default="", help="e.g. fp8 to fit a 48 GB GPU. Unverified for NexGen Pro: run the eval first.")
-    p.add_argument("--max-model-len", type=int, default=8192)
-    p.add_argument("--served-name", default="nexgen-pro-v1")
+    p.add_argument("--max-model-len", type=int, help="Context length (default: 8192)")
+    p.add_argument("--served-name", help="Model name the endpoint reports (default depends on --tier)")
     p.add_argument("--registry-user", help="Registry username if the image is private (password in REGISTRY_PASSWORD)")
     p.add_argument("--dry-run", action="store_true", help="Print the request and exit")
     a = p.parse_args()
+    t = TIERS[a.tier]
+    for k in ("repository", "served_name", "instance_type", "instance_size", "max_model_len"):
+        if getattr(a, k) is None:
+            setattr(a, k, t[k])
 
     kwargs, api_key = build_request(a)
     shown = {**kwargs, "secrets": {k: "***" for k in (kwargs.get("secrets") or {})} or None}
@@ -88,7 +103,7 @@ def main():
         sys.exit(f"Cannot read {a.repository} with your token ({type(e).__name__}). Ask NexGen to grant your Hugging Face account access, "
                  f"and make sure your token can read it.")
     ep = api.create_inference_endpoint(**kwargs)
-    print(f"\nCreated endpoint '{ep.name}' (status: {ep.status}). The first start downloads ~55 GB and can take 10-20 minutes.")
+    print(f"\nCreated endpoint '{ep.name}' (status: {ep.status}). The first start downloads the weights and can take 10-20 minutes.")
     print("Waiting for it to be ready (Ctrl+C is safe; the endpoint keeps starting)...")
     ep.wait(timeout=3600)
     print(f"\nReady: {ep.url}")
@@ -96,7 +111,7 @@ def main():
     token = api_key or "<your HF token>"
     print(f"  curl -s {ep.url}/v1/chat/completions -H 'Authorization: Bearer {token}' -H 'Content-Type: application/json' \\\n"
           f"    -d '{{\"messages\":[{{\"role\":\"user\",\"content\":\"Say hello\"}}],\"max_tokens\":50}}'")
-    print("\nLab settings:\n  NEXGEN_PRO_INFERENCE_URL=" + ep.url.rstrip("/"))
+    print("\nLab settings:\n  " + t["lab_var"] + "=" + ep.url.rstrip("/"))
     print("  NEXGEN_INFERENCE_API_KEY=" + (api_key if api_key else "<an HF token that can call this endpoint>"))
     if api_key and not a.api_key:
         print("\nThis key is shown once. Store it now.")
