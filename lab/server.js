@@ -7386,7 +7386,23 @@ app.delete('/api/organizations/:orgId/sessions/:id', authenticateCustomer, requi
 // query, not a blind dump of everything. Same dual-path pattern as the
 // internal RAG search: pgvector cosine similarity when embeddings are
 // configured, full-text search as a graceful fallback when they aren't.
+// A chat message's content is a plain string, or a list of parts (text + image) when an image is attached.
+// Returns just the readable text; images become a short marker when asked, so text-only features
+// (memory search, saved session history) never receive an array.
+function messageText(content, imageMarker = '') {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map(p => {
+    if (typeof p === 'string') return p;
+    if (!p || typeof p !== 'object') return '';
+    if (p.type === 'text' && typeof p.text === 'string') return p.text;
+    if (p.type === 'image' || p.type === 'image_url') return imageMarker;
+    return '';
+  }).filter(Boolean).join(' ').trim();
+}
+
 async function getRelevantMemoryEntries(orgId, queryText, topK = 5) {
+  queryText = messageText(queryText);
   if (!queryText || !queryText.trim()) return [];
   try {
     const nexgenEmb = await getNexGenEmbedding(queryText);
@@ -7869,7 +7885,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // ── Memory — semantic retrieval of the most relevant stored facts for
     // THIS specific query, not a blind dump of every entry the org has.
     const latestUserMsg = Array.isArray(requestBody.messages) ? requestBody.messages[requestBody.messages.length-1] : null;
-    const memoryEntries = await getRelevantMemoryEntries(keyRow.organizationId, latestUserMsg?.content || '', 5);
+    const memoryEntries = await getRelevantMemoryEntries(keyRow.organizationId, messageText(latestUserMsg?.content), 5);
     if (memoryEntries.length > 0) requestBody.system = injectMemoryIntoSystemPrompt(requestBody.system || '', memoryEntries);
 
     // ── Tool calling / JSON output (same on every tier): tools, tool_choice and response_format are
@@ -7934,7 +7950,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       const lastUserMsg = newUserMessages[newUserMessages.length - 1];
       const assistantText = data?.content?.[0]?.text || data?.choices?.[0]?.message?.content || '';
       await prisma.$transaction([
-        ...(lastUserMsg ? [prisma.customerSessionMessage.create({ data:{ sessionId:sessionRow.id, role:'user', content: lastUserMsg.content||'' } })] : []),
+        ...(lastUserMsg ? [prisma.customerSessionMessage.create({ data:{ sessionId:sessionRow.id, role:'user', content: messageText(lastUserMsg.content, '[image]') || '' } })] : []),
         ...(assistantText ? [prisma.customerSessionMessage.create({ data:{ sessionId:sessionRow.id, role:'assistant', content: assistantText } })] : []),
         prisma.customerSession.update({ where:{ id:sessionRow.id }, data:{ lastActiveAt: new Date() } }),
       ]).catch(err => console.error('Failed to persist session turn:', err.message));
