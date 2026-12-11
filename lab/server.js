@@ -6693,10 +6693,11 @@ function slugify(name) {
 const toOrg = (o, role) => ({
   id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
   website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
+  address_line1:o.addressLine1||'', address_line2:o.addressLine2||'', city:o.city||'', state:o.state||'', postal_code:o.postalCode||'',
 });
 
 // Optional company profile fields an admin/owner may set. Returns { data } to write, or { error }.
-const ORG_PROFILE_LIMITS = { website:200, industry:80, country:80, billing_email:200, description:500 };
+const ORG_PROFILE_LIMITS = { website:200, industry:80, country:80, billing_email:200, description:500, address_line1:120, address_line2:120, city:80, state:80, postal_code:20 };
 function cleanOrgProfile(body) {
   const data = {};
   for (const [key, max] of Object.entries(ORG_PROFILE_LIMITS)) {
@@ -6708,7 +6709,7 @@ function cleanOrgProfile(body) {
       if (!/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(v)) return { error: 'website must look like https://example.com' };
     }
     if (key === 'billing_email' && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return { error: 'billing email is not a valid email address.' };
-    data[key === 'billing_email' ? 'billingEmail' : key] = v || null;
+    data[key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase())] = v || null;   // snake_case -> camelCase column
   }
   return { data };
 }
