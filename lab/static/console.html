@@ -353,11 +353,16 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14
 .fbtns{display:flex;gap:5px}
 .fbtn{padding:4px 9px;border-radius:4px;font-family:var(--mono);font-size:9px;background:transparent;border:1px solid var(--b);color:var(--muted);cursor:pointer;transition:all .12s}
 .fbtn:hover{border-color:var(--b2);color:var(--dim)}
-#atts{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+#atts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#atts:not(:empty){padding:8px 10px 0}
 .att{display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:4px;background:var(--panel);border:1px solid var(--b);font-size:11px;color:var(--dim)}
-.att img{width:16px;height:16px;object-fit:cover;border-radius:2px}
+.att img{width:44px;height:44px;object-fit:cover;border-radius:5px}
 .att-rm{background:none;border:none;color:var(--muted);cursor:pointer;font-size:10px;line-height:1}
 .att-rm:hover{color:var(--red)}
+.img-btn{width:72px;height:72px;border-radius:8px;border:1px solid var(--b2);background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;flex-shrink:0;color:var(--dim);transition:all .15s}
+.img-btn:hover{border-color:var(--accent);color:var(--accent)}
+.img-btn .si{font-size:20px;line-height:1;color:inherit;font-weight:400}.img-btn .sl{font-family:var(--mono);font-size:8px;letter-spacing:.6px}
+.inp-box.drop{border-color:var(--accent);box-shadow:0 0 0 2px rgba(0,207,255,.25)}
 /* RIGHT PANEL */
 .rpanel{width:276px;background:var(--surface);border-left:1px solid var(--b);display:flex;flex-direction:column;flex-shrink:0;overflow:hidden;transition:width .2s}
 .rpanel.off{width:0}
@@ -769,14 +774,18 @@ function openNexgenCfg(){
           <button class="rbtn on" id="rU" onclick="setRole('user',this)">User</button>
           <button class="rbtn" id="rA" onclick="setRole('assistant',this)">Asst</button>
         </div>
-        <button class="cbtn" onclick="document.getElementById('fileInput').click()">📎 Attach</button>
+        <button class="cbtn" onclick="document.getElementById('fileInput').click()">&#x1F5BC; Image</button>
         <button class="cbtn" onclick="showPL()">📚 Prompts</button>
-        <div id="atts"></div>
       </div>
       <div class="inp-row">
         <div class="inp-box">
+          <div id="atts"></div>
           <textarea class="chat-ta" id="chatIn" placeholder="Type your message… (⌘↵ to send)" rows="3" onkeydown="onKey(event)" oninput="autoR(this);updInfo()"></textarea>
         </div>
+        <button class="img-btn" id="imgBtn" type="button" title="Upload an image (or paste / drag one in)" onclick="document.getElementById('fileInput').click()">
+          <div class="si">&#x1F5BC;</div>
+          <div class="sl">IMAGE</div>
+        </button>
         <button class="send-btn" id="sendBtn" onclick="doSend()">
           <div class="si">↑</div>
           <div class="sl">SEND</div>
@@ -2136,39 +2145,64 @@ function onMode(){
 }
 
 // ── FILES ────────────────────────────────────────────────
+// ── Image upload: pick, paste or drop. Resized in the browser so phone photos stay under the 4 MB request limit. ──
+function nxPrepImage(file){
+  return new Promise(function(resolve,reject){
+    if(!file||!/^image\//.test(file.type)){reject(new Error('Choose an image file (PNG, JPG, WebP).'));return;}
+    var url=URL.createObjectURL(file),img=new Image();
+    img.onload=function(){
+      var steps=[[1600,0.85],[1280,0.75],[1024,0.65],[800,0.6]],out='';
+      for(var i=0;i<steps.length;i++){
+        var sc=Math.min(1,steps[i][0]/Math.max(img.width,img.height));
+        var c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*sc));c.height=Math.max(1,Math.round(img.height*sc));
+        var cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);cx.drawImage(img,0,0,c.width,c.height);
+        out=c.toDataURL('image/jpeg',steps[i][1]);
+        if(out.length<2.5*1024*1024)break;
+      }
+      URL.revokeObjectURL(url);
+      if(out.length>=3.2*1024*1024){reject(new Error('That image is too large even after resizing. Try a smaller one.'));return;}
+      resolve(out);
+    };
+    img.onerror=function(){URL.revokeObjectURL(url);reject(new Error('Could not read that image.'));};
+    img.src=url;
+  });
+}
+function nxAddImage(file){
+  nxPrepImage(file).then(function(dataUrl){
+    // One image per message: a new one replaces the previous.
+    _atts=[];var p=document.getElementById('atts');p.innerHTML='';
+    var id='a'+Date.now();_atts.push({id:id,url:dataUrl,name:file.name||'image'});
+    var span=document.createElement('span');span.className='att';span.id=id;
+    var im=document.createElement('img');im.src=dataUrl;
+    var lbl=document.createElement('span');lbl.textContent=(file.name||'image').substring(0,18);
+    var rm=document.createElement('button');rm.className='att-rm';rm.textContent='✕';rm.title='Remove image';
+    rm.onclick=function(){_atts=[];span.remove();};
+    span.appendChild(im);span.appendChild(lbl);span.appendChild(rm);p.appendChild(span);
+    toast('Image attached','ok');
+    var ci=document.getElementById('chatIn');if(ci)ci.focus();
+  }).catch(function(e){toast(e.message||'Could not attach image','err');});
+}
 function onFile(input){
-  Array.from(input.files).forEach(function(file){
-    var r=new FileReader();
-    r.onload=function(e){
-      var id='a'+Date.now();_atts.push({id:id,url:e.target.result,name:file.name});
-      var p=document.getElementById('atts');
-      var span=document.createElement('span');span.className='att';span.id=id;
-      var img=document.createElement('img');img.src=e.target.result;
-      var lbl=document.createElement('span');lbl.textContent=file.name.substring(0,12);
-      var rm=document.createElement('button');rm.className='att-rm';rm.textContent='x';
-      (function(aid,s){rm.onclick=function(){_atts=_atts.filter(function(a){return a.id!==aid});s.remove();};})(id,span);
-      span.appendChild(img);span.appendChild(lbl);span.appendChild(rm);p.appendChild(span);
-    };r.readAsDataURL(file);
-  });input.value='';
+  var f=input.files&&input.files[0];
+  if(f)nxAddImage(f);
+  input.value='';
 }
 document.addEventListener('paste',function(e){
-  var items=(e.clipboardData||e.originalEvent.clipboardData||{}).items||[];
+  var items=(e.clipboardData||(e.originalEvent&&e.originalEvent.clipboardData)||{}).items||[];
   for(var i=0;i<items.length;i++){
-    if(items[i].kind==='file'&&items[i].type.startsWith('image/')){
-      var file=items[i].getAsFile();var r=new FileReader();
-      r.onload=function(ev){
-        var id='p'+Date.now();_atts.push({id:id,url:ev.target.result,name:'pasted.png'});
-        var p=document.getElementById('atts');var span=document.createElement('span');span.className='att';span.id=id;
-        var img=document.createElement('img');img.src=ev.target.result;
-        var lbl=document.createElement('span');lbl.textContent='Pasted';
-        var rm=document.createElement('button');rm.className='att-rm';rm.textContent='x';
-        (function(aid,s){rm.onclick=function(){_atts=_atts.filter(function(a){return a.id!==aid});s.remove();};})(id,span);
-        span.appendChild(img);span.appendChild(lbl);span.appendChild(rm);p.appendChild(span);
-        toast('Image pasted','ok');
-      };r.readAsDataURL(file);
-    }
+    if(items[i].kind==='file'&&items[i].type.indexOf('image/')===0){nxAddImage(items[i].getAsFile());break;}
   }
 });
+(function(){
+  function hasFiles(e){var t=e.dataTransfer&&e.dataTransfer.types;return t&&Array.prototype.indexOf.call(t,'Files')>-1;}
+  ['dragenter','dragover'].forEach(function(ev){document.addEventListener(ev,function(e){
+    if(!hasFiles(e)||!e.target.closest||!e.target.closest('.centre'))return;
+    e.preventDefault();var b=document.querySelector('.inp-box');if(b)b.classList.add('drop');});});
+  ['dragleave','drop'].forEach(function(ev){document.addEventListener(ev,function(e){
+    var b=document.querySelector('.inp-box');if(b)b.classList.remove('drop');
+    if(ev==='drop'&&hasFiles(e)&&e.target.closest&&e.target.closest('.centre')){
+      e.preventDefault();var f=e.dataTransfer.files[0];if(f)nxAddImage(f);}});});
+})();
 
 // ── API KEY ──────────────────────────────────────────────
 function saveKey(){
