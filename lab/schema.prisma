@@ -905,6 +905,11 @@ model Organization {
   industry     String?  @map("industry")
   country      String?  @map("country")
   billingEmail String?  @map("billing_email")
+  addressLine1 String?  @map("address_line1")
+  addressLine2 String?  @map("address_line2")
+  city         String?
+  state        String?
+  postalCode   String?  @map("postal_code")
   description  String?  @map("description")
 
   members     OrganizationMember[]
