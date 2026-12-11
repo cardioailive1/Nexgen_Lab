@@ -761,6 +761,9 @@ function openNexgenCfg(){
           <option value="nexgen-pro-v1" selected>⚡ Pro</option>
           <option value="nexgen-flash-v1">💨 Flash</option>
         </select>
+        <select class="csel" id="agentSel" title="Chat with one of your deployed agents" onchange="setChatAgent(this.value)">
+          <option value="">&#x1F916; No agent</option>
+        </select>
         <select class="csel" id="modeSel" onchange="onMode()">
           <option value="chat" selected>💬 Chat</option>
           <option value="json">{ } JSON</option>
@@ -1876,6 +1879,8 @@ async function callAPI(tab,text,img,key){
 
   // No mode-based sys injection — sys comes from sysTA textarea only
   var body={model:model,max_tokens:maxT,temperature:temp,system:sys,messages:msgs,stream:stream};
+  var _agent=nxSelectedAgent();
+  if(_agent)body.deployment=_agent.slug;   // the agent's own prompt, settings and model are used by the server
   if(mode==='json')body.system=(sys?sys+'\n\n':'')+'Respond ONLY with valid JSON, no markdown.';
   if(mode==='thinking'){body.thinking={type:'enabled',budget_tokens:8000};body.temperature=1;delete body.top_p;}
   if(stop.length)body.stop_sequences=stop;
@@ -1939,7 +1944,8 @@ try{
       if(!full){hideThink();addErr(tab,'The model returned an empty reply.');return;}
       // Show the tier that really answered (decided by the organization's plan), not the picker's value.
       var _tm=({flash:'nexgen-flash-v1',pro:'nexgen-pro-v1',ultra:'nexgen-ultra-v1'})[d&&d.nexgen_tier];
-      if(_tm){model=_tm;var _ml=msgEl&&msgEl.querySelector&&msgEl.querySelector('.mdl');if(_ml)_ml.textContent=_tm;}
+      if(_agent&&_agent.name){model=_agent.name+(_tm?' · '+_tm:'');var _ml2=msgEl&&msgEl.querySelector&&msgEl.querySelector('.mdl');if(_ml2)_ml2.textContent=model;}
+      else if(_tm){model=_tm;var _ml=msgEl&&msgEl.querySelector&&msgEl.querySelector('.mdl');if(_ml)_ml.textContent=_tm;}
     }
 
     var ms=Date.now()-t0,tok=Math.round(full.length/4);
@@ -2119,6 +2125,39 @@ function setChatModel(v){
   ['modelSel','modelSel2'].forEach(function(id){var e=document.getElementById(id);if(e)e.value=v;});
   try{localStorage.setItem('nexgen_chat_model',v);}catch(e){}
   onModel();
+}
+// ── Chat with a deployed agent (no API key needed): the picker lists this organization's ACTIVE deployments ──
+function nxAgentKey(){var o=getActiveOrg();return 'nexgen_chat_agent_'+(o?o.id:'');}
+function nxActiveAgents(){
+  if(typeof _deployments==='undefined'||typeof _agents==='undefined')return [];
+  return _deployments.filter(function(d){return d.status==='active';}).map(function(d){
+    var a=_agents.filter(function(x){return x.id===d.agent_id;})[0];
+    return a?{slug:d.slug,name:a.name,icon:a.icon||'\u{1F916}',tier:a.base_tier}:null;
+  }).filter(Boolean);
+}
+function nxSelectedAgent(){
+  var sel=document.getElementById('agentSel');var slug=sel?sel.value:'';
+  if(!slug)return null;
+  return nxActiveAgents().filter(function(a){return a.slug===slug;})[0]||null;
+}
+function syncAgentChoices(){
+  var sel=document.getElementById('agentSel');if(!sel)return;
+  var list=nxActiveAgents(),saved=null;
+  try{saved=localStorage.getItem(nxAgentKey());}catch(e){}
+  sel.innerHTML='<option value="">\u{1F916} No agent</option>'+list.map(function(a){return '<option value="'+ex(a.slug)+'">'+ex(a.icon)+' '+ex(a.name)+'</option>';}).join('');
+  sel.value=(saved&&list.some(function(a){return a.slug===saved;}))?saved:'';
+  sel.style.display=list.length?'':'none';   // hidden until the organization has a deployed agent
+  nxApplyAgentState();
+}
+function nxApplyAgentState(){
+  var ag=nxSelectedAgent(),m=document.getElementById('modelSel'),m2=document.getElementById('modelSel2');
+  [m,m2].forEach(function(e){if(!e)return;e.disabled=!!ag;e.title=ag?'This agent uses its own model ('+ag.tier+')':'';});
+}
+function setChatAgent(slug){
+  try{localStorage.setItem(nxAgentKey(),slug||'');}catch(e){}
+  nxApplyAgentState();
+  var ag=nxSelectedAgent();
+  toast(ag?('Chatting with '+ag.name):'Agent off: using the model menu','ok');
 }
 function syncModelChoices(){
   var org=(typeof getActiveOrg==='function')?getActiveOrg():null;
@@ -2825,6 +2864,7 @@ async function loadOrgs() {
     // Default to the first org when nothing is selected, or when the remembered org is not one of this user's orgs.
     if (_orgs.length > 0 && (!_activeOrgId || !_orgs.some(function(o){ return o.id === _activeOrgId; }))) setActiveOrg(_orgs[0].id);
     syncModelChoices();
+    loadAgentsAndDeployments().catch(function(){});
   } catch(e) { _orgs = []; }
 }
 
@@ -3432,6 +3472,7 @@ async function loadAgentsAndDeployments() {
     _deployments = r2.ok ? await r2.json() : [];
   } catch(e) { _agents=[]; _deployments=[]; }
   renderAgentsView();
+  syncAgentChoices();
 }
 
 function applyQuickStart(idx) {
@@ -3484,7 +3525,7 @@ async function deployAgent(agentId, agentName) {
     var data = await resp.json();
     if (!resp.ok) { toast(data.error||'Could not deploy agent', 'err'); return; }
     await loadAgentsAndDeployments();
-    alert('Deployed. Call it by adding "deployment":"'+data.slug+'" to your chat request body.');
+    alert('Deployed. Use it in Chat: pick it from the Agent menu. Or call it from your own app by adding "deployment":"'+data.slug+'" to the request body.');
   } catch(e) { toast('Network error deploying agent', 'err'); }
 }
 

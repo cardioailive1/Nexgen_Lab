@@ -7138,18 +7138,19 @@ app.post('/api/organizations/:orgId/training-jobs/:id/report', async (req, res) 
 // ═════════════════════════════════════════════════════════════════════════════
 
 function resolveAgentInferenceUrl(agent, environment) {
-  if (agent.customInferenceUrl) return { url: agent.customInferenceUrl, source:'custom' };
+  if (agent.customInferenceUrl) return { url: agent.customInferenceUrl, source:'custom', servedByTier: null };
   if (environment && environment.tierUrlOverrides && environment.tierUrlOverrides[agent.baseTier]) {
-    return { url: environment.tierUrlOverrides[agent.baseTier], source:`environment:${environment.slug}` };
+    return { url: environment.tierUrlOverrides[agent.baseTier], source:`environment:${environment.slug}`, servedByTier: agent.baseTier };
   }
   const urlByTier = {
     flash: process.env.NEXGEN_FLASH_INFERENCE_URL || null,
     pro: process.env.NEXGEN_PRO_INFERENCE_URL || null,
     ultra: process.env.NEXGEN_ULTRA_INFERENCE_URL || null,
   };
-  const url = urlByTier[agent.baseTier] || urlByTier.flash;
+  const servedByTier = urlByTier[agent.baseTier] ? agent.baseTier : 'flash';
+  const url = urlByTier[servedByTier];
   if (!url) return { url:null, source:null, error:'No inference endpoint is configured for this agent yet.' };
-  return { url, source:`tier:${agent.baseTier}` };
+  return { url, source:`tier:${servedByTier}`, servedByTier };
 }
 
 const toAgent = a => ({
@@ -7861,7 +7862,9 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       const environment = deploymentRow.environmentId ? await prisma.environment.findUnique({ where:{ id: deploymentRow.environmentId } }) : null;
       resolved = resolveAgentInferenceUrl(agent, environment);
       if (resolved.error) return res.status(503).json({ error: resolved.error });
-      costTier = agent.baseTier;
+      costTier = resolved.servedByTier || agent.baseTier;
+      // Name the model the way each endpoint serves it (a custom fine-tuned URL keeps whatever name the caller sent).
+      if (resolved.servedByTier) requestBody.model = `nexgen-${resolved.servedByTier}-v1`;
       agentForGithub = agent;
 
       // The agent's own system prompt and parameters are authoritative for
