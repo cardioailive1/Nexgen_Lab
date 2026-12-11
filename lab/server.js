@@ -6677,13 +6677,41 @@ function slugify(name) {
   return name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'org';
 }
 
-const toOrg = (o, role) => ({ id:o.id, name:o.name, slug:o.slug, plan:o.plan, created_at:o.createdAt, my_role: role||null });
+const toOrg = (o, role) => ({
+  id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
+  website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
+});
+
+// Optional company profile fields an admin/owner may set. Returns { data } to write, or { error }.
+const ORG_PROFILE_LIMITS = { website:200, industry:80, country:80, billing_email:200, description:500 };
+function cleanOrgProfile(body) {
+  const data = {};
+  for (const [key, max] of Object.entries(ORG_PROFILE_LIMITS)) {
+    if (body[key] === undefined || body[key] === null) continue;
+    let v = String(body[key]).trim();
+    if (v.length > max) return { error: `${key.replace('_', ' ')} must be at most ${max} characters.` };
+    if (key === 'website' && v) {
+      if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+      if (!/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(v)) return { error: 'website must look like https://example.com' };
+    }
+    if (key === 'billing_email' && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return { error: 'billing email is not a valid email address.' };
+    data[key === 'billing_email' ? 'billingEmail' : key] = v || null;
+  }
+  return { data };
+}
 const toMember = m => ({ id:m.id, supabase_user_id:m.supabaseUserId, email:m.supabaseEmail, role:m.role, joined_at:m.joinedAt });
 
 // ── POST /api/organizations — create an org; creator becomes owner
 app.post('/api/organizations', authenticateCustomer, async (req, res) => {
   const { name } = req.body;
   if (!name || !name.trim()) return res.status(400).json({ error:'name is required' });
+
+  // One person should not end up with several organizations of the same name (it makes the switcher and billing confusing).
+  const sameName = await prisma.organizationMember.findFirst({
+    where:{ supabaseUserId: req.customerUser.id, organization:{ name:{ equals: name.trim(), mode:'insensitive' } } },
+  });
+  if (sameName) return res.status(409).json({ error:`You already have an organization named "${name.trim()}". Choose it from the list, or use a different name.` });
+  if (name.trim().length > 80) return res.status(400).json({ error:'name must be at most 80 characters.' });
 
   let slug = slugify(name);
   const existing = await prisma.organization.count({ where:{ slug } });
@@ -6714,13 +6742,26 @@ app.get('/api/organizations/:orgId', authenticateCustomer, requireOrgMembership,
   res.json(toOrg(org, req.orgMembership.role));
 });
 
-// ── PATCH /api/organizations/:orgId — update org name; admin+ only
+// ── PATCH /api/organizations/:orgId — update the name and company profile; admin+ only
 app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembership, async (req, res) => {
   if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can update organization settings.' });
-  const { name } = req.body;
-  if (!name || !name.trim()) return res.status(400).json({ error:'name is required' });
+  const data = {};
+  if (req.body.name !== undefined) {
+    const name = String(req.body.name || '').trim();
+    if (!name) return res.status(400).json({ error:'name is required' });
+    if (name.length > 80) return res.status(400).json({ error:'name must be at most 80 characters.' });
+    const sameName = await prisma.organizationMember.findFirst({
+      where:{ supabaseUserId: req.customerUser.id, organizationId:{ not: req.params.orgId }, organization:{ name:{ equals: name, mode:'insensitive' } } },
+    });
+    if (sameName) return res.status(409).json({ error:`You already have another organization named "${name}".` });
+    data.name = name;
+  }
+  const profile = cleanOrgProfile(req.body);
+  if (profile.error) return res.status(400).json({ error: profile.error });
+  Object.assign(data, profile.data);
+  if (Object.keys(data).length === 0) return res.status(400).json({ error:'Nothing to update.' });
   try {
-    const org = await prisma.organization.update({ where:{ id:req.params.orgId }, data:{ name:name.trim() } });
+    const org = await prisma.organization.update({ where:{ id:req.params.orgId }, data });
     res.json(toOrg(org, req.orgMembership.role));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
