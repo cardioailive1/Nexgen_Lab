@@ -15,6 +15,7 @@ const express       = require('express');
 const cors          = require('cors');
 const path          = require('path');
 const crypto        = require('crypto');
+const limits        = require('./limits');       // plan limits: rate, concurrency, usage windows
 const structured    = require('./structured');   // tool calling + JSON output
 const marketdata = require('./marketdata');
 const githubIntegration = require('./github-integration');   // GitHub tools for agents + nexgen.yaml sync
@@ -6669,10 +6670,7 @@ function resolveInferenceUrl(plan) {
 // Which model tiers a plan includes. A higher plan includes every tier below it, so one organization
 // can switch between them per request without creating an organization per model.
 const TIER_ORDER = ['flash', 'pro', 'ultra'];
-function allowedTiersForPlan(plan) {
-  const top = plan === 'enterprise' ? 'ultra' : (TIER_ORDER.includes(plan) ? plan : 'flash');
-  return TIER_ORDER.slice(0, TIER_ORDER.indexOf(top) + 1);
-}
+function allowedTiersForPlan(plan) { return limits.limitsFor(plan).tiers; }
 // 'nexgen-pro-v1', 'NexGen Pro', 'pro' -> 'pro'. Anything unrecognised -> null (use the plan's own tier).
 function tierFromModel(model) {
   const m = String(model || '').toLowerCase();
@@ -6811,6 +6809,17 @@ app.delete('/api/organizations/:orgId', authenticateCustomer, requireOrgMembersh
     await prisma.organization.delete({ where:{ id:req.params.orgId } });
     res.json({ deleted: req.params.orgId });
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ── GET /api/organizations/:orgId/usage-limits — the plan's limits and the Console usage windows
+app.get('/api/organizations/:orgId/usage-limits', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const org = await prisma.organization.findUnique({ where:{ id: req.params.orgId } });
+    if (!org) return res.status(404).json({ error:'Organization not found' });
+    const L = limits.limitsFor(org.plan);
+    res.json({ plan: org.plan, requests_per_minute: L.rpm, concurrent: L.concurrent, max_tokens: L.maxTokens, tiers: L.tiers,
+      windows: await limits.usageWindows(prisma, org.id, org.plan) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ── GET /api/organizations/:orgId/members — list members, any member can view
@@ -7982,7 +7991,8 @@ app.post('/v1/console/chat/completions', async (req, res) => {
           return res.status(503).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not available right now. Please choose another model or try again shortly.` });
         }
       } else {
-        resolved = resolveInferenceUrl(plan);
+        const tiers = allowedTiersForPlan(plan);
+        resolved = resolveInferenceUrl(TIER_ORDER.includes(plan) ? plan : tiers[tiers.length > 1 ? 1 : 0]);
       }
       if (resolved.error) return res.status(503).json({ error: resolved.error });
       costTier = resolved.servedByTier;                     // bill the tier that actually answered
@@ -8004,9 +8014,23 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // 'free' never reaches here in practice (resolveInferenceUrl only
     // succeeds for paid tiers today), but this guards every paid call too.
     const orgForBalance = await prisma.organization.findUnique({ where:{ id: keyRow.organizationId } });
-    if (orgForBalance.creditBalance <= 0) {
+    const planLimits = limits.limitsFor(orgForBalance.plan);
+    // API calls spend credits; signed-in Console chat runs on the plan's 5-hour and weekly usage windows instead.
+    if (!keyRow.virtual && orgForBalance.creditBalance <= 0) {
       return res.status(402).json({ error:'This organization has no remaining credit balance. Add credits to continue making calls.' });
     }
+    const rate = limits.checkRate(keyRow.organizationId, orgForBalance.plan);
+    if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return res.status(429).json({ error: rate.why + ` Try again in ${rate.retryAfter}s.` }); }
+    if (keyRow.virtual) {
+      const wins = await limits.usageWindows(prisma, keyRow.organizationId, orgForBalance.plan);
+      const full = wins.find(w => w.used >= w.limit);
+      if (full) {
+        const secs = Math.max(1, Math.ceil((new Date(full.resetsAt) - Date.now()) / 1000));
+        res.setHeader('Retry-After', String(secs));
+        return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. Upgrade your plan for more.`, usage: wins });
+      }
+    }
+    if (requestBody.max_tokens === undefined || requestBody.max_tokens > planLimits.maxTokens) requestBody.max_tokens = planLimits.maxTokens;
 
     // ── Memory — semantic retrieval of the most relevant stored facts for
     // THIS specific query, not a blind dump of every entry the org has.
@@ -8030,6 +8054,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     }
 
     let result;
+    limits.acquire(keyRow.organizationId);
     try {
       if (ghConn) {
         if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with GitHub access yet.' });
@@ -8042,7 +8067,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     } catch (e) {
       if (e instanceof githubIntegration.GithubError) return res.status(e.status).json({ error: e.message });
       throw e;
-    }
+    } finally { limits.release(keyRow.organizationId); }
     const data = result.data;
 
     // ── Real per-token cost, deducted from the org's actual balance — not
@@ -8059,7 +8084,8 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     }});
     if (deploymentRow) await prisma.deployment.update({ where:{ id:deploymentRow.id }, data:{ callCount:{ increment:1 } } }).catch(()=>{});
 
-    if (callCost > 0) {
+    if (result.ok) await prisma.usageEvent.create({ data:{ organizationId:keyRow.organizationId, source: keyRow.virtual ? 'console' : 'api', tier: costTier, points: limits.pointsFor(costTier, inputTokens, outputTokens) } }).catch(e => console.error('usage event:', e.message));
+    if (callCost > 0 && !keyRow.virtual) {
       await prisma.$transaction([
         prisma.organization.update({ where:{ id:keyRow.organizationId }, data:{ creditBalance:{ decrement:callCost } } }),
         prisma.creditTransaction.create({ data:{
