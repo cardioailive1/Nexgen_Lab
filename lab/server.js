@@ -15,6 +15,7 @@ const express       = require('express');
 const cors          = require('cors');
 const path          = require('path');
 const crypto        = require('crypto');
+const safety        = require('./safety');       // PII redaction, untrusted-content wrapping, image checks, safety suite, judge screening
 const limits        = require('./limits');       // plan limits: rate, concurrency, usage windows
 const structured    = require('./structured');   // tool calling + JSON output
 const marketdata = require('./marketdata');
