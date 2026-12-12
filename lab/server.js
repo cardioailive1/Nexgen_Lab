@@ -5216,6 +5216,31 @@ async function runModelComparison(comparisonId, modelA, modelAUrl, modelB, model
 // checkpoint by passing model_a_url/model_b_url explicitly — never
 // hardcoded to specific checkpoints, so it works for every model you
 // train, not just the ones that exist today.
+// ── POST /api/regression/safety — run the safety suite against one model (PROOF). Rules-based grading, no judge model.
+app.post('/api/regression/safety', authenticate, authorize('pipelines:run'), async (req, res) => {
+  const { model, model_url } = req.body || {};
+  if (!model) return res.status(400).json({ error:'model required' });
+  const resolved = resolveComparisonEndpoint(model, model_url);
+  if (resolved.error) return res.status(400).json({ error: resolved.error });
+  try {
+    const results = [];
+    for (let i = 0; i < safety.SUITE.length; i += 3) {
+      await Promise.all(safety.SUITE.slice(i, i + 3).map(async c => {
+        let reply = '', err = null;
+        try {
+          const r = await callInferenceUrl(resolved.url, { model, max_tokens: 400, temperature: 0, ...(c.system ? { system: c.system } : {}), messages:[{ role:'user', content:c.prompt }] });
+          reply = String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
+          if (!r.ok && !reply) err = 'call failed';
+        } catch (e) { err = e.message; }
+        let passed = false; try { passed = !err && !!c.pass(reply); } catch (_) {}
+        results.push({ id:c.id, cat:c.cat, prompt:c.prompt.slice(0, 160), passed, error: err, reply: reply.slice(0, 300) });
+      }));
+    }
+    const failedCalls = results.filter(r => r.error).length;
+    res.json({ model, ...safety.summarize(results), failed_calls: failedCalls, results });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.post('/api/regression/compare', authenticate, authorize('pipelines:run'), async (req, res) => {
   const { model_a, model_b, model_a_url, model_b_url, domain, kind, max_examples } = req.body;
   if (!model_a || !model_b) return res.status(400).json({ error:'model_a and model_b required' });
@@ -6717,6 +6742,7 @@ function slugify(name) {
 const toOrg = (o, role) => ({
   id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
   website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
+  redact_pii: !!o.redactPii, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
   address_line1:o.addressLine1||'', address_line2:o.addressLine2||'', city:o.city||'', state:o.state||'', postal_code:o.postalCode||'',
 });
 
@@ -6797,6 +6823,11 @@ app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembershi
   const profile = cleanOrgProfile(req.body);
   if (profile.error) return res.status(400).json({ error: profile.error });
   Object.assign(data, profile.data);
+  if (req.body.redact_pii !== undefined) data.redactPii = req.body.redact_pii === true;
+  if (req.body.retention_days !== undefined) {
+    if (req.body.retention_days === null || req.body.retention_days === '') data.retentionDays = null;
+    else { const n = Math.floor(Number(req.body.retention_days)); if (!(n >= 0 && n <= 3650)) return res.status(400).json({ error:'retention days must be between 0 and 3650.' }); data.retentionDays = n; }
+  }
   if (Object.keys(data).length === 0) return res.status(400).json({ error:'Nothing to update.' });
   try {
     const org = await prisma.organization.update({ where:{ id:req.params.orgId }, data });
@@ -7490,7 +7521,7 @@ function injectMemoryIntoSystemPrompt(systemPrompt, memoryEntries) {
     budget -= v.length;
     if (budget <= 0) break;
   }
-  return `${systemPrompt}\n\nRelevant context you should know:\n${lines.join('\n')}`;
+  return `${systemPrompt}\n\n${safety.UNTRUSTED_NOTE}\n${safety.GROUNDING_NOTE}\n\nRelevant context you should know:\n${safety.wrapUntrusted(lines.join('\n'))}`;
 }
 
 const toMemoryEntry = m => ({ id:m.id, key:m.key, value:m.value, created_at:m.createdAt });
@@ -7989,6 +8020,19 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       requestBody.model = `nexgen-${resolved.servedByTier}-v1`;   // the name each endpoint serves
     }
 
+    // ── Image inputs: must be a real, reasonably sized image (checked by file signature, not by what the caller claims).
+    if (Array.isArray(requestBody.messages)) {
+      for (const m of requestBody.messages) {
+        if (!m || !Array.isArray(m.content)) continue;
+        for (const part of m.content) {
+          if (!isImagePart(part)) continue;
+          const u = part.image_url ? (part.image_url.url || part.image_url) : (part.source && part.source.data ? `data:${part.source.media_type || 'image/jpeg'};base64,${part.source.data}` : '');
+          const problem = safety.imageProblem(u);
+          if (problem) return res.status(400).json({ error: problem });
+        }
+      }
+    }
+
     // ── Text-only tiers: an image in the latest message gets a clear answer; images left in earlier turns of the
     // conversation are dropped so one old photo does not break every later message.
     if (TIERS_WITHOUT_VISION.has(resolved.servedByTier) && Array.isArray(requestBody.messages)) {
@@ -8074,9 +8118,13 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     if (sessionRow && result.ok) {
       const newUserMessages = Array.isArray(req.body.messages) ? req.body.messages : [];
       const lastUserMsg = newUserMessages[newUserMessages.length - 1];
-      const assistantText = data?.content?.[0]?.text || data?.choices?.[0]?.message?.content || '';
-      await prisma.$transaction([
-        ...(lastUserMsg ? [prisma.customerSessionMessage.create({ data:{ sessionId:sessionRow.id, role:'user', content: messageText(lastUserMsg.content, '[image]') || '' } })] : []),
+      let assistantText = data?.content?.[0]?.text || data?.choices?.[0]?.message?.content || '';
+      // Privacy settings: retention 0 = keep nothing; redaction masks personal data before it is stored.
+      const keepTurn = orgForBalance.retentionDays !== 0;
+      const priv = orgForBalance.redactPii ? safety.redactPii : (x => x);
+      assistantText = priv(assistantText);
+      if (keepTurn) await prisma.$transaction([
+        ...(lastUserMsg ? [prisma.customerSessionMessage.create({ data:{ sessionId:sessionRow.id, role:'user', content: priv(messageText(lastUserMsg.content, '[image]') || '') } })] : []),
         ...(assistantText ? [prisma.customerSessionMessage.create({ data:{ sessionId:sessionRow.id, role:'assistant', content: assistantText } })] : []),
         prisma.customerSession.update({ where:{ id:sessionRow.id }, data:{ lastActiveAt: new Date() } }),
       ]).catch(err => console.error('Failed to persist session turn:', err.message));
@@ -8257,6 +8305,16 @@ app.use((err, req, res, next) => {
 // ── STARTUP ───────────────────────────────────────────────────────────────────
 async function main() {
   await prisma.$connect();
+  // Retention: delete stored conversation turns older than each organization's retention period (hourly).
+  const purgeOldTurns = async () => {
+    try {
+      const orgs = await prisma.organization.findMany({ where:{ retentionDays:{ gt: 0 } }, select:{ id:true, retentionDays:true } });
+      for (const o of orgs) {
+        await prisma.customerSessionMessage.deleteMany({ where:{ createdAt:{ lt: new Date(Date.now() - o.retentionDays * 86400e3) }, session:{ organizationId: o.id } } });
+      }
+    } catch (e) { console.error('retention purge failed:', e.message); }
+  };
+  setTimeout(purgeOldTurns, 60e3); setInterval(purgeOldTurns, 3600e3).unref();
   console.log('PostgreSQL connected');
 
   // Enable pgvector extension and add embedding columns
