@@ -5103,6 +5103,13 @@ app.delete('/api/regression/golden/:id', authenticate, authorize('records:delete
 // everywhere else in the Lab. Anything else — any trained checkpoint,
 // present or future — requires an explicit URL, so this generalizes to
 // every model without hardcoding any specific checkpoint.
+// A tier model that cannot read images (Flash). A custom URL is assumed to be able to.
+function isTextOnlyComparisonModel(label, explicitUrl) {
+  if (explicitUrl) return false;
+  const m = /^(?:nexgen-)?(flash|pro|ultra)(?:-v1)?$/.exec(String(label || '').toLowerCase());
+  return !!m && TIERS_WITHOUT_VISION.has(m[1]);
+}
+
 function resolveComparisonEndpoint(label, explicitUrl) {
   if (explicitUrl) return { url: explicitUrl, source: 'explicit' };
   const tierUrls = {
@@ -5110,7 +5117,10 @@ function resolveComparisonEndpoint(label, explicitUrl) {
     pro: process.env.NEXGEN_PRO_INFERENCE_URL,
     ultra: process.env.NEXGEN_ULTRA_INFERENCE_URL,
   };
-  if (tierUrls[label]) return { url: tierUrls[label], source: `tier:${label}` };
+  // The Lab sends model ids such as "nexgen-flash-v1"; accept those as well as the bare tier name.
+  const m = /^(?:nexgen-)?(flash|pro|ultra)(?:-v1)?$/.exec(String(label || '').toLowerCase());
+  const tier = m ? m[1] : label;
+  if (tierUrls[tier]) return { url: tierUrls[tier], source: `tier:${tier}` };
   return { url: null, error: `No URL provided and '${label}' is not a known tier (flash/pro/ultra). Pass model_a_url/model_b_url explicitly for custom checkpoints.` };
 }
 
@@ -5236,6 +5246,19 @@ app.post('/api/regression/compare', authenticate, authorize('pipelines:run'), as
       examples = usable;
     }
 
+    // Flash cannot read images: sending it image examples just produces failed answers scored 0 (looks like "only one
+    // model gave results"). Say so up front, or, for "Both", compare on the text examples only.
+    let skippedImageExamples = 0;
+    const textOnlyNames = [isTextOnlyComparisonModel(model_a, model_a_url) ? model_a : null, isTextOnlyComparisonModel(model_b, model_b_url) ? model_b : null].filter(Boolean);
+    if (examKind !== 'text' && textOnlyNames.length) {
+      if (examKind === 'image') {
+        return res.status(400).json({ error: `${textOnlyNames.join(' and ')} cannot read images, so an image comparison needs a vision model on both sides (Pro, Ultra, or a custom vision checkpoint). Change the model, or choose the text golden set.` });
+      }
+      const before = examples.length;
+      examples = examples.filter(e => !parseImageGolden(e));
+      skippedImageExamples = before - examples.length;
+    }
+
     // Optional cap, spread evenly across domains (round-robin) so a small run still covers every domain.
     const cap = Math.floor(Number(max_examples));
     if (cap > 0 && examples.length > cap) {
@@ -5256,7 +5279,7 @@ app.post('/api/regression/compare', authenticate, authorize('pipelines:run'), as
 
     runModelComparison(cmp.id, model_a, model_a_url, model_b, model_b_url, examples).catch(err => console.error('Comparison run failed:', err));
 
-    res.status(202).json({ comparison_id: cmp.id, total_examples: examples.length, kind: examKind, dropped_unreadable_images: droppedImages, status:'running' });
+    res.status(202).json({ comparison_id: cmp.id, total_examples: examples.length, kind: examKind, dropped_unreadable_images: droppedImages, skipped_image_examples: skippedImageExamples, status:'running' });
   } catch (err) { res.status(500).json({ error:err.message }); }
 });
 

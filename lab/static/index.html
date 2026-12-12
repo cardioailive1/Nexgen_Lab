@@ -3706,6 +3706,7 @@ function renderRegression() {
         kind, max_examples: maxExamples,
       });
       state._cmpPolling = true; render();
+      if (r.skipped_image_examples) alert(`Note: ${r.skipped_image_examples} image example(s) were left out because one of the models cannot read images. The comparison runs on the ${r.total_examples} text example(s).`);
       pollComparison(r.comparison_id);
     } catch(e) { alert('Failed to start comparison: '+e.message); }
   }
@@ -3966,45 +3967,48 @@ function renderRegression() {
     const cd = state._regComparisonDetail;
     const modelOpts = [['nexgen-flash-v1','NexGen Flash'],['nexgen-pro-v1','NexGen Pro'],['nexgen-ultra-v1','NexGen Ultra'],['custom','Custom checkpoint…']];
 
+    // Remember what was chosen: the page re-renders (every 30 s and after each load), which used to reset every
+    // dropdown here to its default, e.g. "Image golden set" snapped back to "Text golden set".
+    const cmp = state._cmpForm = state._cmpForm || { a:'nexgen-flash-v1', b:'nexgen-pro-v1', domain:'all', kind:'text', max:'', aLabel:'', bLabel:'', aUrl:'', bUrl:'' };
     const setupCard = card(
       dc('div', {className:'card-label'}, 'RUN A/B COMPARISON'),
       dc('div', {style:'font-family:var(--mono);font-size:9px;color:var(--text3);margin-bottom:14px;line-height:1.7'},
         'Runs the same golden set against two models side by side — same PROOF scoring, hallucination rate, and bias score for each — with an overall promote/keep recommendation.'),
       dc('div', {style:'display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end;margin-bottom:8px'},
         field('MODEL A (current)', (() => {
-          const el = dc('select', {id:'fld-cmp-a', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
-          modelOpts.forEach(([v,l]) => el.append(dc('option', {value:v}, l)));
+          const el = dc('select', {id:'fld-cmp-a', onChange:e=>{cmp.a=e.target.value}, style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
+          modelOpts.forEach(([v,l]) => { const o=dc('option',{value:v},l); if(v===cmp.a)o.selected=true; el.append(o); });
           return el;
         })()),
         dc('div', {style:'font-family:var(--mono);font-size:14px;color:var(--text3);padding-bottom:8px'}, 'vs'),
         field('MODEL B (candidate)', (() => {
-          const el = dc('select', {id:'fld-cmp-b', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
-          modelOpts.forEach(([v,l]) => { const o=dc('option',{value:v},l); if(v==='nexgen-pro-v1')o.selected=true; el.append(o); });
+          const el = dc('select', {id:'fld-cmp-b', onChange:e=>{cmp.b=e.target.value}, style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
+          modelOpts.forEach(([v,l]) => { const o=dc('option',{value:v},l); if(v===cmp.b)o.selected=true; el.append(o); });
           return el;
         })())
       ),
       dc('div', {style:'display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end;margin-bottom:12px'},
-        field('CUSTOM LABEL + URL (only if "Custom" selected above)', dc('input', {id:'fld-cmp-a-label', placeholder:'e.g. nexgen-flash-v1-checkpoint400', style:'width:100%;padding:6px 10px;margin-bottom:4px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'})),
+        field('CUSTOM LABEL + URL (only if "Custom" selected above)', dc('input', {id:'fld-cmp-a-label', value:cmp.aLabel, onInput:e=>{cmp.aLabel=e.target.value}, placeholder:'e.g. nexgen-flash-v1-checkpoint400', style:'width:100%;padding:6px 10px;margin-bottom:4px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'})),
         dc('div'),
-        field('\u00A0', dc('input', {id:'fld-cmp-b-label', placeholder:'e.g. nexgen-flash-v1-checkpoint-averaged', style:'width:100%;padding:6px 10px;margin-bottom:4px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'}))
+        field('\u00A0', dc('input', {id:'fld-cmp-b-label', value:cmp.bLabel, onInput:e=>{cmp.bLabel=e.target.value}, placeholder:'e.g. nexgen-flash-v1-checkpoint-averaged', style:'width:100%;padding:6px 10px;margin-bottom:4px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'}))
       ),
       dc('div', {style:'display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end;margin-bottom:12px'},
-        dc('input', {id:'fld-cmp-a-url', placeholder:'https://...inference URL for Model A', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'}),
+        dc('input', {id:'fld-cmp-a-url', value:cmp.aUrl, onInput:e=>{cmp.aUrl=e.target.value}, placeholder:'https://...inference URL for Model A', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'}),
         dc('div'),
-        dc('input', {id:'fld-cmp-b-url', placeholder:'https://...inference URL for Model B', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'})
+        dc('input', {id:'fld-cmp-b-url', value:cmp.bUrl, onInput:e=>{cmp.bUrl=e.target.value}, placeholder:'https://...inference URL for Model B', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:10px;outline:none'})
       ),
       field('DOMAIN (blank = all)', (() => {
-        const el = dc('select', {id:'fld-cmp-domain', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
-        [['all','All domains']].concat(DOMAINS.map(d=>[d.id,d.label])).forEach(([v,l]) => el.append(dc('option', {value:v}, l)));
+        const el = dc('select', {id:'fld-cmp-domain', onChange:e=>{cmp.domain=e.target.value}, style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
+        [['all','All domains']].concat(DOMAINS.map(d=>[d.id,d.label])).forEach(([v,l]) => { const o=dc('option', {value:v}, l); if(v===cmp.domain)o.selected=true; el.append(o); });
         return el;
       })()),
       dc('div', {style:'display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-top:10px'},
         field('EXAMPLES', (() => {
-          const el = dc('select', {id:'fld-cmp-kind', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
-          [['text','Text golden set (default)'],['image','Image golden set (vision models, e.g. NexGen Pro)'],['all','Both']].forEach(([v,l]) => el.append(dc('option', {value:v}, l)));
+          const el = dc('select', {id:'fld-cmp-kind', onChange:e=>{cmp.kind=e.target.value}, style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'});
+          [['text','Text golden set (default)'],['image','Image golden set (vision models, e.g. NexGen Pro)'],['all','Both']].forEach(([v,l]) => { const o=dc('option', {value:v}, l); if(v===cmp.kind)o.selected=true; el.append(o); });
           return el;
         })()),
-        field('MAX EXAMPLES', dc('input', {id:'fld-cmp-max', type:'number', min:'1', placeholder:'all', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'}))
+        field('MAX EXAMPLES', dc('input', {id:'fld-cmp-max', value:cmp.max, onInput:e=>{cmp.max=e.target.value}, type:'number', min:'1', placeholder:'all', style:'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;font-family:var(--mono);font-size:11px;outline:none'}))
       ),
       dc('div', {style:'margin-top:10px'},
         btn(state._cmpPolling ? '⟳ Running comparison…' : '▶ Run Comparison', 'btn btn-cyan btn-full', triggerComparison, state._cmpPolling)
@@ -4059,7 +4063,10 @@ function renderRegression() {
                 dc('span', {style:`font-family:var(--mono);font-size:9px;font-weight:700;color:${wColor}`},
                   r.winner==='tie' ? 'TIE' : `${r.winner.toUpperCase()} WINS`),
                 dc('span', {style:'font-family:var(--mono);font-size:8px;color:var(--text3)'}, `${r.scoreA.toFixed(0)} vs ${r.scoreB.toFixed(0)}`)
-              )
+              ),
+              // A model that could not answer (for example Flash given an image) scores 0 — say why instead of just showing 0.
+              (/^\[Generation failed/.test(r.outputA||'') || /^\[Generation failed/.test(r.outputB||'')) && dc('div', {style:'font-family:var(--mono);font-size:8px;color:var(--amber,#FBBF24);margin-top:4px;line-height:1.5'},
+                (/^\[Generation failed/.test(r.outputA||'') ? 'A: '+r.outputA.slice(0,160)+' ' : '') + (/^\[Generation failed/.test(r.outputB||'') ? 'B: '+r.outputB.slice(0,160) : ''))
             );
           })
         )
