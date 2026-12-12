@@ -757,7 +757,7 @@ function openNexgenCfg(){
     <div class="inp-area">
       <div class="inp-cfg">
         <select class="csel" id="modelSel" onchange="setChatModel(this.value)">
-          <option value="nexgen-ultra-v1">🧬 Ultra</option>
+          <option value="nexgen-ultra-v1" disabled>🧬 Ultra (coming soon)</option>
           <option value="nexgen-pro-v1" selected>⚡ Pro</option>
           <option value="nexgen-flash-v1">💨 Flash</option>
         </select>
@@ -818,7 +818,7 @@ function openNexgenCfg(){
     <div class="rp-body" id="rp-cfg">
       <div class="sg"><div class="sg-lbl">Model</div>
         <select class="sgsel" id="modelSel2" onchange="setChatModel(this.value)">
-          <option value="nexgen-ultra-v1">NexGen Ultra</option>
+          <option value="nexgen-ultra-v1" disabled>NexGen Ultra (coming soon)</option>
           <option value="nexgen-pro-v1" selected>NexGen Pro</option>
           <option value="nexgen-flash-v1">NexGen Flash</option>
         </select>
@@ -1128,7 +1128,7 @@ function openNexgenCfg(){
                   <select class="ng-sel" id="trainBaseModel">
                     <option value="flash">NexGen Flash — fastest, cheapest</option>
                     <option value="pro" selected>NexGen Pro — recommended</option>
-                    <option value="ultra">NexGen Ultra — max quality</option>
+                    <option value="ultra" disabled>NexGen Ultra — coming soon</option>
                   </select>
                 </div>
                 <div class="ng-field"><div class="ng-lbl">Training Dataset</div>
@@ -1291,7 +1291,7 @@ function openNexgenCfg(){
           <div>
             <div style="font-family:var(--mono);font-size:8.5px;color:var(--muted);letter-spacing:1px;margin-bottom:4px;text-transform:uppercase">Model</div>
             <select class="ce-sel" style="width:100%" id="wbModel">
-              <option value="nexgen-ultra-v1">NexGen Ultra</option>
+              <option value="nexgen-ultra-v1" disabled>NexGen Ultra (coming soon)</option>
               <option value="nexgen-pro-v1" selected>NexGen Pro</option>
               <option value="nexgen-flash-v1">NexGen Flash</option>
             </select>
@@ -2116,9 +2116,12 @@ function onTemp(v){
 function onModel(){}
 // ── Model choice inside one organization: the plan decides which tiers are offered ──
 var NX_TIERS=['flash','pro','ultra'];
-function nxPlanTiers(plan){var top=(plan==='enterprise'||plan==='max'||plan==='team')?'ultra':(NX_TIERS.indexOf(plan)>-1?plan:'flash');return NX_TIERS.slice(0,NX_TIERS.indexOf(top)+1);}
+// Set to true when the NexGen Ultra endpoint is deployed. Until then Ultra is shown as coming soon and cannot be chosen.
+var NX_ULTRA_LIVE=false;
+function nxPlanTiers(plan){var top=(plan==='enterprise'||plan==='max'||plan==='team')?'ultra':(NX_TIERS.indexOf(plan)>-1?plan:'flash');return NX_TIERS.slice(0,NX_TIERS.indexOf(top)+1).filter(function(t){return NX_ULTRA_LIVE||t!=='ultra';});}
 function nxTierOf(v){var m=String(v||'').toLowerCase();for(var i=0;i<NX_TIERS.length;i++)if(m.indexOf(NX_TIERS[i])>-1)return NX_TIERS[i];return null;}
 function setChatModel(v){
+  if(!NX_ULTRA_LIVE&&nxTierOf(v)==='ultra'){toast('NexGen Ultra is coming soon. Use NexGen Pro or Flash for now.','ok');syncModelChoices();return;}
   var org=(typeof getActiveOrg==='function')?getActiveOrg():null;
   if(org&&nxPlanTiers(org.plan).indexOf(nxTierOf(v))<0){
     toast('That model is not in your '+org.plan+' plan. Upgrade to use it.','err');
@@ -2172,6 +2175,7 @@ function syncModelChoices(){
     for(var i=0;i<sel.options.length;i++){
       var o=sel.options[i];if(o.dataset.lbl===undefined)o.dataset.lbl=o.textContent;
       var allowed=ok.indexOf(nxTierOf(o.value))>-1;
+      if(!NX_ULTRA_LIVE&&nxTierOf(o.value)==='ultra'){o.disabled=true;o.textContent=o.dataset.lbl;continue;}
       o.disabled=!allowed;o.textContent=allowed?o.dataset.lbl:o.dataset.lbl+' (upgrade)';
     }
     sel.value=want;
@@ -3043,7 +3047,7 @@ function renderOrgView() {
   var bal = typeof org.credit_balance === 'number' ? org.credit_balance : 0;
   var balColor = bal <= 0 ? '#F87171' : (bal < 5 ? '#FBBF24' : '#22D3A5');
   var created = org.created_at ? new Date(org.created_at).toLocaleDateString(undefined, { year:'numeric', month:'short', day:'numeric' }) : '';
-  var tiers = orgPlanTiers(org.plan);
+  var tiers = orgPlanTiers(org.plan).filter(function(t){return NX_ULTRA_LIVE||t!=='ultra';});
   var TIER_NAMES = { flash:'NexGen Flash', pro:'NexGen Pro', ultra:'NexGen Ultra' };
 
   var general = '<div class="os-f"><label for="orgInfoName">Organization name</label>'
@@ -3075,10 +3079,11 @@ function renderOrgView() {
 
   var modelsHtml = '<div class="os-chips">' + ['flash','pro','ultra'].map(function(t){
       var on = tiers.indexOf(t) > -1;
+      if(t==='ultra'&&!NX_ULTRA_LIVE)return '<span class="os-chip">&#x23F3; NexGen Ultra &middot; coming soon</span>';
       return '<span class="os-chip'+(on?' on':'')+'">'+(on?'&#x2713; ':'&#x1F512; ')+TIER_NAMES[t]+'</span>';
     }).join('') + '</div>'
     + '<div class="os-p">Everyone in this organization can switch between the models included in the plan from the chat. '
-    + (tiers.length < 3 ? 'Upgrade the plan to unlock more models. ' : '')
+    + (tiers.length < (NX_ULTRA_LIVE?3:2) ? 'Upgrade the plan to unlock more models. ' : '')
     + (bal <= 0 ? '<span style="color:#F87171">The organization is out of credit. </span>' : '')
     + '<a href="#" onclick="var b=document.querySelector(\'.main-tab[onclick*=&quot;usage&quot;]\');if(b)mainTab(\'usage\',b);return false" style="color:#00CFFF">Manage plan &amp; credit &rarr;</a></div>';
 
@@ -3649,8 +3654,8 @@ async function purchaseCredits() {
 var NX_PLANS = [
   { id:'free', name:'Free', price:'$0', per:'', color:'#7A9CC4', tag:'Try NexGen Flash', items:['NexGen Flash','Console chat with a small usage allowance','Community support'] },
   { id:'pro',  name:'Pro',  price:'$20', per:'/mo', sub:'$18/mo billed annually', color:'#8B5CF6', tag:'Everyday work with Flash and Pro', items:['NexGen Flash + Pro','Console usage 1× (5-hour and weekly allowance)','API access, pay with credits','Agents, memory and documents','Email support'] },
-  { id:'max',  name:'Max',  price:'$100', per:'/mo', color:'#00CFFF', tag:'5× the usage of Pro', items:['All models including Ultra','Console usage 5× Pro','$100 API credit included each month','Higher rate limits','Priority support'] },
-  { id:'ultra',name:'Ultra',price:'$200', per:'/mo', color:'#FBBF24', tag:'10× the usage of Pro', items:['All models including Ultra','Console usage 10× Pro, weekly limit only','$200 API credit included each month','Highest rate limits','Priority queue and support'] }
+  { id:'max',  name:'Max',  price:'$100', per:'/mo', color:'#00CFFF', tag:'5× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 5× Pro','$100 API credit included each month','Higher rate limits','Priority support'] },
+  { id:'ultra',name:'Ultra',price:'$200', per:'/mo', color:'#FBBF24', tag:'10× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 10× Pro, weekly limit only','$200 API credit included each month','Highest rate limits','Priority queue and support'] }
 ];
 function nxPlanId(p){return p==='flash'?'free':p;}
 function nxUpgradeClick(id){
@@ -3848,7 +3853,7 @@ function renderAgentsView() {
   var formHtml = '<div class="key-card" id="agentCreateFormWrap" style="display:none;margin-bottom:16px;border-color:rgba(0,207,255,.2)">'
     + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">New Agent</div>'
     + '<input id="agentName" type="text" placeholder="Agent name" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"/>'
-    + '<select id="agentBaseTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"><option value="flash">NexGen Flash</option><option value="pro">NexGen Pro</option><option value="ultra">NexGen Ultra</option></select>'
+    + '<select id="agentBaseTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"><option value="flash">NexGen Flash</option><option value="pro">NexGen Pro</option><option value="ultra" disabled>NexGen Ultra (coming soon)</option></select>'
     + '<textarea id="agentSystemPrompt" rows="4" placeholder="System prompt" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"></textarea>'
     + '<button class="key-act-btn primary" onclick="createAgent()">Create Agent</button>'
   + '</div>';
@@ -4698,7 +4703,7 @@ async function loadBatchJobs() {
 
   var formHtml = '<div class="ng-card" style="margin-bottom:14px">'
     + '<input id="batchJobName" type="text" placeholder="Batch name" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"/>'
-    + '<select id="batchJobTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"><option value="flash">NexGen Flash</option><option value="pro">NexGen Pro</option><option value="ultra">NexGen Ultra</option></select>'
+    + '<select id="batchJobTier" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"><option value="flash">NexGen Flash</option><option value="pro">NexGen Pro</option><option value="ultra" disabled>NexGen Ultra (coming soon)</option></select>'
     + '<textarea id="batchJobPrompts" rows="5" placeholder="One prompt per line — up to 500" style="width:100%;padding:9px 12px;margin-bottom:8px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none;box-sizing:border-box"></textarea>'
     + '<button class="key-act-btn primary" onclick="submitBatchJob()">Submit Batch</button>'
   + '</div>';
@@ -6116,7 +6121,7 @@ function docDLhtml(id){
         <select id="nexgenModelSel" style="width:100%;padding:9px 12px;background:#0A1628;color:#00CFFF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none">
           <option value="nexgen-flash-v1">NexGen Flash — Qwen 3.5 · 9B · Fast</option>
           <option value="nexgen-pro-v1">NexGen Pro — Qwen 3.8 · 27B</option>
-          <option value="nexgen-ultra-v1">NexGen Ultra — Qwen 3.5 · 397B MoE</option>
+          <option value="nexgen-ultra-v1" disabled>NexGen Ultra — coming soon</option>
         </select>
       </div>
       <div style="display:flex;gap:8px">
