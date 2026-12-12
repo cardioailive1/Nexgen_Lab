@@ -798,6 +798,7 @@ function openNexgenCfg(){
       </div>
       <div class="inp-foot">
         <span class="inp-info" id="infoEl">0 tokens · 0 messages</span>
+        <span class="inp-info" id="usageChip" title="Your plan's usage allowance" style="margin-left:10px"></span>
         <div class="fbtns">
           <button class="fbtn" onclick="clearChat()">🗑 Clear</button>
           <button class="fbtn" onclick="copyLast()">⎘ Copy Last</button>
@@ -1909,10 +1910,10 @@ try{
       var em=(typeof e.error==='string'?e.error:(e.error&&e.error.message))||('HTTP '+resp.status);
       if(resp.status===401)em=usingSession?'Your sign-in expired. Please sign in again.':'Invalid API key. Click Connect API to update it.';
       if(resp.status===402)em='You are out of credit. Open the Usage tab to add credit or upgrade your plan.';
-      if(resp.status===429)em='Rate limit hit. Wait a moment and retry.';
+      if(resp.status===429){if(!em||/^HTTP /.test(em))em='Rate limit hit. Wait a moment and retry.';setTimeout(nxRefreshUsage,300);}
       hideThink();addErr(tab,em);return;
     }
-    hideThink();
+    hideThink();setTimeout(nxRefreshUsage,800);
     var full='',thinking='',_props=null;
     var msgEl=appendStream(model);
 
@@ -2115,7 +2116,7 @@ function onTemp(v){
 function onModel(){}
 // ── Model choice inside one organization: the plan decides which tiers are offered ──
 var NX_TIERS=['flash','pro','ultra'];
-function nxPlanTiers(plan){var top=plan==='enterprise'?'ultra':(NX_TIERS.indexOf(plan)>-1?plan:'flash');return NX_TIERS.slice(0,NX_TIERS.indexOf(top)+1);}
+function nxPlanTiers(plan){var top=(plan==='enterprise'||plan==='max'||plan==='team')?'ultra':(NX_TIERS.indexOf(plan)>-1?plan:'flash');return NX_TIERS.slice(0,NX_TIERS.indexOf(top)+1);}
 function nxTierOf(v){var m=String(v||'').toLowerCase();for(var i=0;i<NX_TIERS.length;i++)if(m.indexOf(NX_TIERS[i])>-1)return NX_TIERS[i];return null;}
 function setChatModel(v){
   var org=(typeof getActiveOrg==='function')?getActiveOrg():null;
@@ -2435,15 +2436,45 @@ function toast(msg,type){var el=document.getElementById('toast');if(!el)return;e
 // ── MARKDOWN ─────────────────────────────────────────────
 function mdR(text){
   if(!text)return'';
-  text=text.replace(/```(\w*)\n?([\s\S]*?)```/g,function(m,lang,code){return'<pre><code class="lang-'+(lang||'')+'">'+ex(code.trim())+'</code></pre>';});
-  text=text.replace(/`([^`\n]+)`/g,'<code>$1</code>');
-  text=text.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>');
-  text=text.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>');
-  text=text.replace(/^> (.+)$/gm,'<blockquote>$1</blockquote>');
-  text=text.replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2" target="_blank" style="color:var(--accent)">$1</a>');
-  text=text.replace(/^- (.+)$/gm,'<li>$1</li>').replace(/(<li>[\s\S]*?<\/li>)+/g,'<ul>$&</ul>');
-  text=text.replace(/\n\n/g,'</p><p>').replace(/\n/g,'<br>');
-  return'<p>'+text+'</p>';
+  var keep=[];
+  function hold(html){keep.push(html);return'\u0000'+(keep.length-1)+'\u0000';}
+  // Code first (so nothing inside it is formatted), then escape everything else (model output is never trusted as HTML).
+  text=String(text).replace(/```(\w*)\n?([\s\S]*?)```/g,function(m,lang,code){return hold('<pre><code class="lang-'+ex(lang||'')+'">'+ex(code.trim())+'</code></pre>');});
+  text=text.replace(/`([^`\n]+)`/g,function(m,code){return hold('<code>'+ex(code)+'</code>');});
+  text=ex(text).replace(/&amp;(#\d+;)/g,'&$1');
+  function inline(s){
+    s=s.replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>');
+    return s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener" style="color:var(--accent)">$1</a>');
+  }
+  function cells(line){return line.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(function(x){return x.trim();});}
+  var isSep=function(l){return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l)&&l.indexOf('-')>-1;};
+  var lines=text.split('\n'),out=[],i=0,list=null;
+  function closeList(){if(list){out.push('</'+list+'>');list=null;}}
+  while(i<lines.length){
+    var ln=lines[i];
+    if(ln.indexOf('|')>-1&&i+1<lines.length&&isSep(lines[i+1])){
+      closeList();
+      var head=cells(ln),al=cells(lines[i+1]).map(function(x){return /^:-+:$/.test(x)?'center':/-+:$/.test(x)?'right':'left';});
+      var t='<table><thead><tr>'+head.map(function(x,k){return'<th style="text-align:'+(al[k]||'left')+'">'+inline(x)+'</th>';}).join('')+'</tr></thead><tbody>';
+      i+=2;
+      while(i<lines.length&&lines[i].indexOf('|')>-1&&lines[i].trim()){
+        var r=cells(lines[i]);
+        t+='<tr>'+head.map(function(_,k){return'<td style="text-align:'+(al[k]||'left')+'">'+inline(r[k]||'')+'</td>';}).join('')+'</tr>';i++;
+      }
+      out.push(hold(t+'</tbody></table>'));continue;
+    }
+    var m;
+    if((m=/^(#{1,3}) (.+)$/.exec(ln))){closeList();out.push('<h'+m[1].length+'>'+inline(m[2])+'</h'+m[1].length+'>');}
+    else if((m=/^&gt; ?(.+)$/.exec(ln))){closeList();out.push('<blockquote>'+inline(m[1])+'</blockquote>');}
+    else if((m=/^\s*[-*] (.+)$/.exec(ln))){if(list!=='ul'){closeList();out.push('<ul>');list='ul';}out.push('<li>'+inline(m[1])+'</li>');}
+    else if((m=/^\s*\d+[.)] (.+)$/.exec(ln))){if(list!=='ol'){closeList();out.push('<ol>');list='ol';}out.push('<li>'+inline(m[1])+'</li>');}
+    else if(/^\s*$/.test(ln)){closeList();out.push('<br>');}
+    else{closeList();out.push(inline(ln)+'<br>');}
+    i++;
+  }
+  closeList();
+  var html=out.join('\n').replace(/(<br>\s*){2,}/g,'<br>');
+  return html.replace(/\u0000(\d+)\u0000/g,function(_,n){return keep[+n];});
 }
 
 // ── UTILS ────────────────────────────────────────────────
@@ -2912,6 +2943,22 @@ function nxShowProposals(msgEl,props){
   });
 }
 
+// ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
+async function nxRefreshUsage(){
+  var el=document.getElementById('usageChip');if(!el)return;
+  try{
+    var org=getActiveOrg();if(!org){el.textContent='';return;}
+    var t=await getSupabaseAccessToken();if(!t)return;
+    var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/usage-limits',{headers:{Authorization:'Bearer '+t}});
+    if(!r.ok){el.textContent='';return;}
+    var d=await r.json(),parts=[];
+    (d.windows||[]).forEach(function(w){var left=Math.max(0,Math.round((1-w.used/w.limit)*100));parts.push((w.name==='5h'?'5h':'week')+': '+left+'% left');});
+    el.textContent=parts.length?'Usage — '+parts.join(' · '):'Usage — unlimited';
+    el.title='Requests/min '+d.requests_per_minute+' · concurrent '+d.concurrent+' · max reply '+d.max_tokens+' tokens';
+  }catch(_e){}
+}
+setTimeout(nxRefreshUsage,2500);
+
 async function loadOrgMembers() {
   var org = getActiveOrg();
   if (!org) { _orgMembers = []; return; }
@@ -3079,8 +3126,8 @@ function renderOrgView() {
   };
 }
 
-function orgPlanTiers(plan){var all=['flash','pro','ultra'];var top=plan==='enterprise'?'ultra':(all.indexOf(plan)>-1?plan:'flash');return all.slice(0,all.indexOf(top)+1);}
-var ORG_PLAN_LABEL = { free:'Free', flash:'NexGen Flash', pro:'NexGen Pro', ultra:'NexGen Ultra', enterprise:'Enterprise' };
+function orgPlanTiers(plan){var all=['flash','pro','ultra'];var top=(plan==='enterprise'||plan==='max'||plan==='team')?'ultra':(all.indexOf(plan)>-1?plan:'flash');return all.slice(0,all.indexOf(top)+1);}
+var ORG_PLAN_LABEL = { free:'Free', flash:'NexGen Flash', pro:'Pro', max:'Max', team:'Team', ultra:'NexGen Ultra', enterprise:'Enterprise' };
 function copyOrgId() {
   var org = getActiveOrg(); if (!org) return;
   var done = function(){ toast('Organization ID copied', 'ok'); };

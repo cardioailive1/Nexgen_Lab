@@ -1326,3 +1326,16 @@ model ActivityLog {
   @@index([createdAt])
   @@map("activity_logs")
 }
+
+// One row per Console chat/API call; powers the 5-hour and weekly usage windows.
+model UsageEvent {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  source         String   // "console" (signed-in chat) | "api" (nxr_sk key)
+  tier           String
+  points         Float
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, source, createdAt])
+  @@map("usage_events")
+}
