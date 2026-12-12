@@ -3100,6 +3100,23 @@ function renderOrgView() {
     +'<div class="os-f"><label>Keep conversations</label><select id="orgRetention" class="os-inp"'+(canManage?'':' disabled')+'>'
     +[['','Until I delete them'],['0','Do not store (no history)'],['30','30 days'],['90','90 days'],['365','1 year']].map(function(o){return'<option value="'+o[0]+'"'+((rd==null?'':String(rd))===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
     +'</select></div><div class="os-msg">Masking finds patterns only (it cannot find names). Customer conversations and images are never used to train models.</div>';
+  var planObj = (NX_PLANS.filter(function(p){return p.id===nxPlanId(org.plan);})[0]) || NX_PLANS[0];
+  var addrLine = [org.address_line1, org.address_line2, org.city, org.state, org.postal_code, org.country].filter(Boolean).join(', ');
+  var billBal = (window._billLoaded === org.id) ? _creditBalance : bal;
+  var billingHtml = '<div class="os-f"><label>Plan</label><div class="os-v"><b>'+ex(planObj.name)+'</b> &middot; '+ex(planObj.price)+ex(planObj.per)
+      + ' <a href="#" onclick="var b=document.querySelector(\'.main-tab[onclick*=&quot;usage&quot;]\');if(b)mainTab(\'usage\',b);return false" style="color:#00CFFF">Change plan &rarr;</a></div></div>'
+    + '<div class="os-f"><label>Credit balance</label><div class="os-v"><b style="color:'+(billBal<5?'#F59E0B':'#00CFFF')+'">$'+billBal.toFixed(2)+'</b>'
+      + (billBal<5?' <span style="color:#F59E0B">low</span>':'')+' &middot; <a href="#" onclick="var b=document.querySelector(\'.main-tab[onclick*=&quot;usage&quot;]\');if(b)mainTab(\'usage\',b);return false" style="color:#00CFFF">Add credits &rarr;</a></div></div>'
+    + '<div class="os-f"><label>API spend, last 30 days</label><div class="os-v">'+((window._billLoaded === org.id) ? '$'+_spend30.toFixed(2) : 'Loading&hellip;')+'</div></div>'
+    + '<div class="os-f"><label>Billing email</label><div class="os-v">'+(org.billing_email?ex(org.billing_email):'<span style="color:#7A9CC4">Not set &mdash; add it under Company profile above.</span>')+'</div></div>'
+    + '<div class="os-f"><label>Billing address</label><div class="os-v">'+(addrLine?ex(addrLine):'<span style="color:#7A9CC4">Not set &mdash; add it under Primary business address above.</span>')+'</div></div>'
+    + '<div class="os-f"><label>Recent receipts</label><div class="os-v">'
+      + ((window._billLoaded === org.id && _receipts.length) ? _receipts.map(function(r){return '<div style="display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid #1B3050"><span>'+new Date(r.created_at).toLocaleDateString()+' &middot; '+ex(r.description)+'</span><span style="color:#22D3A5">+$'+r.amount_usd.toFixed(2)+'</span></div>';}).join('')
+          : '<span style="color:#7A9CC4">'+((window._billLoaded === org.id) ? 'No purchases yet.' : 'Loading&hellip;')+'</span>')
+    + '</div></div>'
+    + '<div class="os-msg">Subscription checkout, invoices and card management are coming soon. For plan changes or an invoice now, email <a href="mailto:sales@corverxis.com" style="color:#00CFFF">sales@corverxis.com</a>.</div>';
+  if (window._billLoaded !== org.id) { window._billLoaded = org.id; loadCredits().then(function(){ renderOrgView(); }); }
+
   var danger = isOwner
     ? '<div class="os-danger"><div><div class="os-on">Delete organization</div><div class="os-oh">Permanently deletes this organization, its API keys, sessions and memory. This cannot be undone.</div></div>'
       + '<button class="key-act-btn danger" onclick="deleteOrg()">Delete</button></div>'
@@ -3111,6 +3128,7 @@ function renderOrgView() {
     + sec('Primary business address', 'Used for invoices and tax.', address)
     + sec('Company profile', 'Shown to your team and used for billing contact.', profile)
     + sec('Data &amp; privacy', 'How conversations are stored.', privacyHtml)
+    + sec('Billing', 'Plan, credit and receipts.', billingHtml)
     + sec('Models &amp; plan', 'What this organization can use.', modelsHtml)
     + sec('Team members ('+_orgMembers.length+')', canManage ? 'You can manage members.' : 'View only.', membersHtml)
     + '<div class="os-sec os-full"><div class="os-lbl"><div class="os-t">Workspace</div><div class="os-h">Environments, sessions and memory.</div></div><div class="os-body">'
@@ -3578,7 +3596,7 @@ function renderDocsView() {
   + '</div>'
   + '<div class="key-card">'
     + '<div style="font-family:var(--mono);font-size:13px;color:#00CFFF;font-weight:700;margin-bottom:8px">Pricing</div>'
-    + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84)">Billed per token, deducted from your credit balance in the Usage tab. Flash: $0.003 / $0.015 per 1M input/output tokens. Pro: $0.015 / $0.075. Ultra: $0.060 / $0.300. Calls are blocked once your balance reaches $0.</div>'
+    + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84)">Billed per token, deducted from your credit balance in the Usage tab. Flash: $0.30 / $1.50 per 1M input/output tokens. Pro: $1.50 / $7.50. Ultra: $6.00 / $30.00. Calls are blocked once your balance reaches $0.</div>'
   + '</div>';
 }
 
@@ -3586,6 +3604,8 @@ var CREDIT_PRESETS = [5, 10, 25, 50, 100, 200];
 function creditBonusRate(amt) { if (amt >= 200) return 0.15; if (amt >= 50) return 0.10; return 0; }
 
 var _creditBalance = 0;
+var _spend30 = 0;
+var _receipts = [];
 var _creditTransactions = [];
 var _selectedCreditAmount = 50;
 
@@ -3596,7 +3616,7 @@ async function loadCredits() {
   if (!token) return;
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/credits', { headers:{ 'Authorization':'Bearer '+token } });
-    if (resp.ok) { var data = await resp.json(); _creditBalance = data.balance; _creditTransactions = data.transactions; }
+    if (resp.ok) { var data = await resp.json(); _creditBalance = data.balance; _creditTransactions = data.transactions; _spend30 = data.spend_30d || 0; _receipts = data.receipts || []; }
   } catch(e) {}
   renderUsageView();
 }
