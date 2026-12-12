@@ -16,6 +16,7 @@ const cors          = require('cors');
 const path          = require('path');
 const crypto        = require('crypto');
 const structured    = require('./structured');   // tool calling + JSON output
+const marketdata = require('./marketdata');
 const githubIntegration = require('./github-integration');   // GitHub tools for agents + nexgen.yaml sync
 const cookieParser  = require('cookie-parser');
 const bcrypt        = require('bcryptjs');
@@ -7418,6 +7419,12 @@ function stripImages(messages) {
   return { messages: out, latestHadImage };
 }
 
+// 'What was Apple's FY24 revenue?' -> 'apple | fy24 | revenue' (letters/digits only, so nothing can break the query syntax).
+function buildOrTsQuery(text) {
+  const words = [...new Set(String(text || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [])].slice(0, 16);
+  return words.join(' | ');
+}
+
 async function getRelevantMemoryEntries(orgId, queryText, topK = 5) {
   queryText = messageText(queryText);
   if (!queryText || !queryText.trim()) return [];
@@ -7430,11 +7437,15 @@ async function getRelevantMemoryEntries(orgId, queryText, topK = 5) {
         WHERE organization_id = ${orgId} AND embedding IS NOT NULL
         ORDER BY embedding <=> ${vec}::vector LIMIT ${topK}`;
     }
+    // Match ANY meaningful word and rank by how many match. (plainto_tsquery requires every word, so an
+    // ordinary question such as "what was the revenue growth last year?" matched nothing.)
+    const orQuery = buildOrTsQuery(queryText);
+    if (!orQuery) return [];
     return await prisma.$queryRaw`
       SELECT id, key, value FROM memory_entries
       WHERE organization_id = ${orgId}
-        AND to_tsvector('english', key || ' ' || value) @@ plainto_tsquery('english', ${queryText})
-      ORDER BY ts_rank(to_tsvector('english', key || ' ' || value), plainto_tsquery('english', ${queryText})) DESC
+        AND to_tsvector('english', key || ' ' || value) @@ to_tsquery('english', ${orQuery})
+      ORDER BY ts_rank(to_tsvector('english', key || ' ' || value), to_tsquery('english', ${orQuery})) DESC
       LIMIT ${topK}`;
   } catch (err) {
     // If pgvector isn't available or the query fails for any reason, fall
@@ -7446,11 +7457,39 @@ async function getRelevantMemoryEntries(orgId, queryText, topK = 5) {
 
 function injectMemoryIntoSystemPrompt(systemPrompt, memoryEntries) {
   if (!memoryEntries || memoryEntries.length === 0) return systemPrompt;
-  const memoryBlock = memoryEntries.map(m => `- ${m.key}: ${m.value}`).join('\n');
-  return `${systemPrompt}\n\nRelevant context you should know:\n${memoryBlock}`;
+  // Keep the injected context small enough for the model's window (each entry and the total are capped).
+  let budget = 7000;
+  const lines = [];
+  for (const m of memoryEntries) {
+    const v = String(m.value || '').slice(0, Math.min(2500, budget));
+    if (!v) break;
+    lines.push(`- ${m.key}: ${v}`);
+    budget -= v.length;
+    if (budget <= 0) break;
+  }
+  return `${systemPrompt}\n\nRelevant context you should know:\n${lines.join('\n')}`;
 }
 
 const toMemoryEntry = m => ({ id:m.id, key:m.key, value:m.value, created_at:m.createdAt });
+
+const MEMORY_MAX_ENTRIES = 3000;
+async function upsertMemoryEntry(orgId, userId, key, value) {
+  const entry = await prisma.memoryEntry.upsert({
+    where:{ organizationId_key: { organizationId:orgId, key } },
+    update:{ value },
+    create:{ organizationId:orgId, key, value, createdByUserId:userId },
+  });
+  // Embed for semantic retrieval — same NexGen Pro embedding used by the internal RAG system, with the same
+  // graceful skip-if-unconfigured behavior (full-text search in getRelevantMemoryEntries covers it).
+  const nexgenEmb = await getNexGenEmbedding(`${key}: ${value}`);
+  if (nexgenEmb) {
+    try {
+      const vec = `[${nexgenEmb.data[0].embedding.join(',')}]`;
+      await prisma.$executeRaw`UPDATE memory_entries SET embedding = ${vec}::vector WHERE id = ${entry.id}`;
+    } catch (_) {}
+  }
+  return entry;
+}
 
 app.post('/api/organizations/:orgId/memory', authenticateCustomer, requireOrgMembership, async (req, res) => {
   if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can add memory entries.' });
@@ -7458,30 +7497,65 @@ app.post('/api/organizations/:orgId/memory', authenticateCustomer, requireOrgMem
   if (!key || !key.trim()) return res.status(400).json({ error:'key is required' });
   if (!value || !value.trim()) return res.status(400).json({ error:'value is required' });
   try {
-    const entry = await prisma.memoryEntry.upsert({
-      where:{ organizationId_key: { organizationId:req.params.orgId, key:key.trim() } },
-      update:{ value:value.trim() },
-      create:{ organizationId:req.params.orgId, key:key.trim(), value:value.trim(), createdByUserId:req.customerUser.id },
-    });
-
-    // Embed for semantic retrieval — same NexGen Pro embedding used by the
-    // internal RAG system, with the same graceful skip-if-unconfigured
-    // behavior (full-text fallback in getRelevantMemoryEntries covers it).
-    const nexgenEmb = await getNexGenEmbedding(`${key.trim()}: ${value.trim()}`);
-    if (nexgenEmb) {
-      try {
-        const vec = `[${nexgenEmb.data[0].embedding.join(',')}]`;
-        await prisma.$executeRaw`UPDATE memory_entries SET embedding = ${vec}::vector WHERE id = ${entry.id}`;
-      } catch (_) {}
-    }
-
+    const entry = await upsertMemoryEntry(req.params.orgId, req.customerUser.id, key.trim(), value.trim());
     res.status(201).json(toMemoryEntry(entry));
   } catch (err) { res.status(500).json({ error:err.message }); }
 });
 
+// Many entries at once (document chunks). Up to 100 per call, 3000 per organization.
+app.post('/api/organizations/:orgId/memory/bulk', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can add memory entries.' });
+  const list = Array.isArray(req.body && req.body.entries) ? req.body.entries : [];
+  if (!list.length) return res.status(400).json({ error:'entries is required' });
+  if (list.length > 100) return res.status(400).json({ error:'At most 100 entries per request.' });
+  const clean = [];
+  for (const e of list) {
+    const key = String((e && e.key) || '').trim().slice(0, 200);
+    const value = String((e && e.value) || '').trim().slice(0, 4000);
+    if (!key || !value) return res.status(400).json({ error:'Every entry needs a key and a value.' });
+    clean.push({ key, value });
+  }
+  try {
+    const have = await prisma.memoryEntry.count({ where:{ organizationId:req.params.orgId } });
+    if (have + clean.length > MEMORY_MAX_ENTRIES) return res.status(413).json({ error:`Memory is limited to ${MEMORY_MAX_ENTRIES} entries per organization. Delete some documents first.` });
+    for (let i = 0; i < clean.length; i += 4) {   // a few at a time: each may call the embedding service
+      await Promise.all(clean.slice(i, i + 4).map(e => upsertMemoryEntry(req.params.orgId, req.customerUser.id, e.key, e.value)));
+    }
+    res.status(201).json({ added: clean.length });
+  } catch (err) { res.status(500).json({ error:err.message }); }
+});
+
+// Remove everything whose key starts with a prefix (all chunks of one uploaded document).
+app.post('/api/organizations/:orgId/memory/delete-prefix', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can delete memory entries.' });
+  const prefix = String((req.body && req.body.prefix) || '');
+  if (!/^(doc|data):/.test(prefix) || prefix.length < 6) return res.status(400).json({ error:'Invalid prefix.' });
+  try {
+    const r = await prisma.memoryEntry.deleteMany({ where:{ organizationId:req.params.orgId, key:{ startsWith:prefix } } });
+    res.json({ deleted: r.count });
+  } catch (err) { res.status(500).json({ error:err.message }); }
+});
+
+// Company financials from SEC EDGAR, saved to memory so agents (e.g. the Financial Analyst) can use them.
+app.post('/api/organizations/:orgId/data/sec', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can add company data.' });
+  const ticker = String((req.body && req.body.ticker) || '').trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(ticker)) return res.status(400).json({ error:'Enter a stock ticker, for example AAPL.' });
+  try {
+    const out = await marketdata.buildSecSummary(ticker);
+    if (out.error) return res.status(404).json({ error: out.error });
+    const entry = await upsertMemoryEntry(req.params.orgId, req.customerUser.id, `data:sec:${ticker}`, out.text);
+    res.status(201).json({ ...toMemoryEntry(entry), company: out.company });
+  } catch (err) {
+    console.error('SEC data fetch failed:', err.message);
+    res.status(502).json({ error:'Could not reach SEC EDGAR right now. Try again in a moment.' });
+  }
+});
+
 app.get('/api/organizations/:orgId/memory', authenticateCustomer, requireOrgMembership, async (req, res) => {
   const entries = await prisma.memoryEntry.findMany({ where:{ organizationId:req.params.orgId }, orderBy:{ createdAt:'desc' } });
-  res.json(entries.map(toMemoryEntry));
+  // Documents are stored as many chunks; send only a short preview of each so the list stays small.
+  res.json(entries.map(e => { const o = toMemoryEntry(e); if (o.value.length > 300) { o.value = o.value.slice(0, 300) + '…'; o.truncated = true; } return o; }));
 });
 
 app.delete('/api/organizations/:orgId/memory/:id', authenticateCustomer, requireOrgMembership, async (req, res) => {

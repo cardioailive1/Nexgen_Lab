@@ -58,7 +58,7 @@ and prints it once. Without a key a public endpoint is open to the internet and 
 
 | GPU | Works? |
 |---|---|
-| 1x A100 80 GB or H100 80 GB | **Yes.** The setting Pro was verified on (bf16, 8192 context). |
+| 1x A100 80 GB or H100 80 GB | **Yes.** The setting Pro was verified on (bf16; verified at 8192 context, presets now use 16384 - see "Context length" below). |
 | 1x L40S 48 GB | Only with `--quantization fp8`. **Not verified**: run the eval before trusting it. |
 | 24 GB cards (A10G, L4) | No. The model is about 54 GB in bf16. |
 
@@ -76,7 +76,7 @@ Works with the OpenAI SDK (`base_url=$ENDPOINT/v1`). Images go in as OpenAI `ima
 or as the Lab's base64 `image` blocks; up to 4 per request. `stream: true` is supported. Replies are OpenAI-shaped
 and also carry the Lab's `content` and `usage.input_tokens/output_tokens`.
 
-Limits: `max_tokens` is capped at 4096 (default 1024), request bodies at 25 MB, context at 8192 tokens.
+Limits: `max_tokens` is capped at 4096 (default 1024), request bodies at 25 MB, context at `MAX_MODEL_LEN` tokens (presets: 16384).
 `tools` and `response_format` are rejected with a 400 here: tool calling and JSON output run in the NexGen Lab
 gateway, which works with any tier.
 
@@ -95,7 +95,7 @@ Then test in the Lab's **Test Chat** (staff only) before opening it to customers
 |---|---|---|
 | `NEXGEN_API_KEY` (secret) | unset | If set, every `/v1/*` call must send it. Leave unset on `authenticated` endpoints. |
 | `MODEL_NAME` | `nexgen-pro-v1` | Name vLLM serves the model under |
-| `MAX_MODEL_LEN` | `8192` | Context length. Longer needs more GPU memory. |
+| `MAX_MODEL_LEN` | `8192` (container default; the deploy presets set `16384`) | Context length. Longer needs more GPU memory. |
 | `GPU_MEM_UTIL` | `0.90` | Share of GPU memory vLLM may use |
 | `IMAGES_PER_PROMPT` | `4` | Images per request |
 | `QUANTIZATION` | unset | e.g. `fp8` |
@@ -137,3 +137,19 @@ python deploy_endpoint.py --tier flash --name nexgen-flash --namespace nexgen2
 Then set `NEXGEN_FLASH_INFERENCE_URL` on Render to the endpoint URL. A 24 GB GPU (`--instance-type nvidia-l4`)
 is cheaper but tight for a 9B model at 8192 context; if you try it, add `--max-model-len 4096`. Not verified:
 Flash serving on vLLM v0.34.0, image input on Flash, and the L4 memory fit.
+
+
+## Context length
+
+The deploy presets use `MAX_MODEL_LEN=16384` for both tiers (the container itself defaults to 8192 when the variable is not set).
+8192 is what was verified on the A100; 16384 doubles the KV cache that fits per request and should fit on both presets, but it
+has not been run on these endpoints yet.
+
+To change an endpoint that already exists: Hugging Face -> the endpoint -> **Settings** -> **Environment variables** ->
+set `MAX_MODEL_LEN` -> save (the endpoint restarts). Then watch **Logs** for `Application startup complete`.
+
+* Try `32768` the same way. If it does not fit, vLLM stops at startup and prints the largest length that does - use that number
+  (or go back to `16384`).
+* If an endpoint stays at 8192, that is the value it was created with; nothing changes until you edit the variable.
+* Longer context costs GPU memory, not money, but fewer requests fit at once. Large documents are better handled by the
+  Console's document upload (it sends only the relevant sections), so a very large window is rarely needed.
