@@ -6704,7 +6704,9 @@ function resolveInferenceUrl(plan) {
     ultra: process.env.NEXGEN_ULTRA_INFERENCE_URL || null,
   };
   const requestedTier = plan === 'enterprise' ? 'ultra' : (urlByTier[plan] ? plan : null) || plan;
-  const servedByTier = urlByTier[requestedTier] ? requestedTier : (urlByTier.flash ? 'flash' : null);
+  // A tier with no endpoint (Ultra is not deployed yet) falls back to the next one down, so Ultra -> Pro -> Flash.
+  const chain = ['ultra', 'pro', 'flash'];
+  const servedByTier = urlByTier[requestedTier] ? requestedTier : (chain.slice(Math.max(0, chain.indexOf(requestedTier))).find(t => urlByTier[t]) || chain.find(t => urlByTier[t]) || null);
   if (!servedByTier) return { url: null, servedByTier: null, wasFallback: false, error: 'No inference endpoint is configured for any tier yet.' };
   return {
     url: urlByTier[servedByTier], servedByTier,
@@ -8048,7 +8050,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
         }
         resolved = resolveInferenceUrl(wanted);
         if (!resolved.error && resolved.servedByTier !== wanted) {
-          return res.status(503).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not available right now. Please choose another model or try again shortly.` });
+          return res.status(503).json({ error: wanted === 'ultra' ? 'NexGen Ultra is coming soon. Please choose NexGen Pro or NexGen Flash.' : `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not available right now. Please choose another model or try again shortly.` });
         }
       } else {
         const tiers = allowedTiersForPlan(plan);
