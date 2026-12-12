@@ -3254,18 +3254,161 @@ function memoryHtml() {
   var org = getActiveOrg();
   var myRole = org ? (org.my_role || 'member') : null;
   var canManage = myRole === 'owner' || myRole === 'admin';
+  var inp = 'padding:9px 12px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none';
+  var lbl = 'font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin:14px 0 8px';
+  var hint = 'font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);margin-bottom:8px;line-height:1.6';
+  var row = 'display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;margin-bottom:6px;background:#0A1628;border-radius:6px';
+
+  // Uploaded documents are stored as many chunks "doc:<name>#0001"; show one row per document.
+  var docs = {}, data = [], facts = [];
+  _memoryEntries.forEach(function(m){
+    var d = /^doc:(.*)#\d+$/.exec(m.key);
+    if (d) { docs[d[1]] = (docs[d[1]]||0) + 1; }
+    else if (/^data:/.test(m.key)) data.push(m);
+    else facts.push(m);
+  });
+  var docNames = Object.keys(docs);
+
+  var docsHtml = docNames.length ? docNames.map(function(n){
+    return '<div style="'+row+'"><div><div style="font-family:var(--mono);font-size:11px;color:#D0E8FF">&#x1F4C4; '+ex(n)+'</div>'
+      + '<div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84)">'+docs[n]+' sections searchable by your agents</div></div>'
+      + (canManage ? '<button class="key-act-btn danger" onclick="deleteDocument(decodeURIComponent(\''+encodeURIComponent(n)+'\'))">Remove</button>' : '') + '</div>';
+  }).join('') : '<div style="'+hint+'">No documents yet.</div>';
+
+  var dataHtml = data.length ? data.map(function(m){
+    var t = (m.key.split(':')[2]||m.key).toUpperCase();
+    var first = (m.value.split('\n')[0]||'').replace(/^SEC EDGAR annual \(10-K\) data for /,'').replace(/\. Amounts in.*$/,'');
+    return '<div style="'+row+'"><div><div style="font-family:var(--mono);font-size:11px;color:#D0E8FF">&#x1F4C8; '+ex(t)+' &middot; SEC filings data</div>'
+      + '<div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84)">'+ex(first)+'</div></div>'
+      + (canManage ? '<button class="key-act-btn danger" onclick="deleteMemoryEntry(\''+m.id+'\')">Remove</button>' : '') + '</div>';
+  }).join('') : '<div style="'+hint+'">No company data yet.</div>';
+
+  var factsHtml = facts.length ? facts.map(function(m){
+    return '<div style="'+row+'"><div><div style="font-family:var(--mono);font-size:11px;color:#D0E8FF">'+ex(m.key)+'</div><div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84)">'+ex(m.value)+'</div></div>'
+      + (canManage ? '<button class="key-act-btn danger" onclick="deleteMemoryEntry(\''+m.id+'\')">&#x2715;</button>' : '') + '</div>';
+  }).join('') : '<div style="'+hint+'">No facts yet.</div>';
+
   return '<div class="key-card" style="margin-top:16px">'
-    + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Memory Store ('+_memoryEntries.length+')</div>'
-    + '<div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);margin-bottom:10px">Facts injected into every agent\'s context automatically — e.g. store your return policy once, every agent knows it.</div>'
-    + (_memoryEntries.length===0 ? '<div style="font-family:var(--mono);font-size:11px;color:var(--muted,#4A6C84);margin-bottom:10px">No memory entries yet.</div>' :
-       _memoryEntries.map(function(m){
-         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 12px;margin-bottom:6px;background:#0A1628;border-radius:6px">'
-           + '<div><div style="font-family:var(--mono);font-size:11px;color:#D0E8FF">'+ex(m.key)+'</div><div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84)">'+ex(m.value)+'</div></div>'
-           + (canManage ? '<button class="key-act-btn danger" onclick="deleteMemoryEntry(\''+m.id+'\')">&#x2715;</button>' : '')
-         + '</div>';
-       }).join(''))
-    + (canManage ? '<div style="display:flex;gap:8px;margin-top:10px"><input id="memKey" type="text" placeholder="key (e.g. return_policy)" style="width:35%;padding:9px 12px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"/><input id="memValue" type="text" placeholder="value" style="flex:1;padding:9px 12px;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;font-family:monospace;font-size:11px;outline:none"/><button class="key-act-btn primary" onclick="addMemoryEntry()">+ Add</button></div>' : '')
+    + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Knowledge &amp; Memory ('+_memoryEntries.length+')</div>'
+    + '<div style="'+hint+'">Your agents and chat automatically look up the most relevant parts of this for each question, so they can use large documents and company data that would not fit in one message.</div>'
+
+    + '<div style="'+lbl+'">Documents</div>'
+    + docsHtml
+    + (canManage ? '<div style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="docFile" type="file" accept=".txt,.md,.csv,.tsv,.json,.log,.pdf" style="display:none" onchange="uploadDocument(this)"/>'
+        + '<button class="key-act-btn primary" onclick="document.getElementById(\'docFile\').click()">&#x2B06; Upload document</button>'
+        + '<span id="docStatus" style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84)">Text, Markdown, CSV, JSON or PDF &middot; up to 2 MB of text</span></div>' : '')
+
+    + '<div style="'+lbl+'">Company financial data (SEC EDGAR)</div>'
+    + dataHtml
+    + (canManage ? '<div style="display:flex;gap:8px;margin-top:8px"><input id="secTicker" type="text" maxlength="10" placeholder="Ticker, e.g. AAPL" style="width:180px;text-transform:uppercase;'+inp+'" onkeydown="if(event.key===\'Enter\'){addSecData();}"/>'
+        + '<button class="key-act-btn primary" onclick="addSecData()">+ Add company data</button></div>'
+        + '<div style="'+hint+';margin-top:6px">Pulls up to four years of reported revenue, profit, cash flow, assets and debt for US-listed companies.</div>' : '')
+
+    + '<div style="'+lbl+'">Facts</div>'
+    + factsHtml
+    + (canManage ? '<div style="display:flex;gap:8px;margin-top:10px"><input id="memKey" type="text" placeholder="key (e.g. return_policy)" style="width:35%;'+inp+'"/><input id="memValue" type="text" placeholder="value" style="flex:1;'+inp+'"/><button class="key-act-btn primary" onclick="addMemoryEntry()">+ Add</button></div>' : '')
   + '</div>';
+}
+
+// ── Documents: read in the browser, cut into sections, store as memory ──
+function nxChunkText(text, header) {
+  var MAX = 1400, chunks = [], cur = '', last = '';
+  var lines = String(text).replace(/\r/g,'').split('\n');
+  function flush() { if (cur.trim()) chunks.push((header ? header+'\n' : '') + cur.trim()); last = cur.split('\n').pop(); cur = last && last.length < 400 ? last+'\n' : ''; }
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    while (ln.length > MAX) { if (cur.length) flush(); cur = ln.slice(0, MAX); ln = ln.slice(MAX); flush(); cur = ''; }
+    if (cur.length + ln.length + 1 > MAX && cur.length) flush();
+    cur += ln + '\n';
+  }
+  if (cur.trim() && cur.trim() !== last.trim()) chunks.push((header ? header+'\n' : '') + cur.trim());
+  return chunks;
+}
+function nxLoadPdfJs() {
+  return new Promise(function(resolve, reject){
+    if (window.pdfjsLib) return resolve(window.pdfjsLib);
+    var s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+    s.onload = function(){ window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; resolve(window.pdfjsLib); };
+    s.onerror = function(){ reject(new Error('The PDF reader could not be loaded.')); };
+    document.head.appendChild(s);
+  });
+}
+async function nxReadPdf(file, setStatus) {
+  var lib = await nxLoadPdfJs();
+  var pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
+  var out = [], pages = Math.min(pdf.numPages, 300);
+  for (var i = 1; i <= pages; i++) {
+    setStatus('Reading PDF page '+i+' of '+pages+'…');
+    var page = await pdf.getPage(i), tc = await page.getTextContent();
+    out.push('[Page '+i+'] ' + tc.items.map(function(it){ return it.str; }).join(' '));
+  }
+  return out.join('\n');
+}
+async function uploadDocument(input) {
+  var org = getActiveOrg(), f = input.files && input.files[0];
+  input.value = '';
+  if (!org || !f) return;
+  var status = document.getElementById('docStatus');
+  function setStatus(t){ var e = document.getElementById('docStatus'); if (e) e.textContent = t; }
+  try {
+    var text = '';
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      if (f.size > 25*1024*1024) throw new Error('That PDF is over 25 MB.');
+      text = await nxReadPdf(f, setStatus);
+    } else {
+      if (f.size > 2*1024*1024) throw new Error('That file is over 2 MB. Split it or upload the part you need.');
+      text = await f.text();
+    }
+    if (text.length > 2*1024*1024) throw new Error('The text in that file is over 2 MB.');
+    if (!text.trim()) throw new Error('No readable text was found in that file (a scanned PDF has no text layer).');
+    var header = /\.(csv|tsv)$/i.test(f.name) ? text.split('\n')[0].slice(0, 300) : '';
+    var chunks = nxChunkText(text, header);
+    if (chunks.length > 400) throw new Error('That document is too large ('+chunks.length+' sections, the limit is 400). Upload a smaller part.');
+    var name = f.name.replace(/[#:]/g,'-').slice(0, 80);
+    var token = await getSupabaseAccessToken();
+    for (var i = 0; i < chunks.length; i += 50) {
+      setStatus('Saving '+Math.min(i+50, chunks.length)+' of '+chunks.length+' sections…');
+      var batch = chunks.slice(i, i+50).map(function(c, j){ return { key:'doc:'+name+'#'+String(i+j+1).padStart(4,'0'), value:c }; });
+      var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/memory/bulk', {
+        method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token }, body: JSON.stringify({ entries: batch }) });
+      var d = await resp.json().catch(function(){ return {}; });
+      if (!resp.ok) throw new Error(d.error || 'Could not save the document.');
+    }
+    await loadMemory();
+    toast('"'+name+'" added ('+chunks.length+' sections)', 'ok');
+  } catch(e) {
+    setStatus('Text, Markdown, CSV, JSON or PDF · up to 2 MB of text');
+    toast(e.message || 'Could not add the document', 'err');
+  }
+}
+async function deleteDocument(name) {
+  var org = getActiveOrg(); if (!org) return;
+  if (!confirm('Remove "'+name+'" from your knowledge?')) return;
+  var token = await getSupabaseAccessToken();
+  try {
+    var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/memory/delete-prefix', {
+      method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token }, body: JSON.stringify({ prefix:'doc:'+name+'#' }) });
+    if (!resp.ok) { toast('Could not remove the document', 'err'); return; }
+    await loadMemory();
+    toast('Document removed', 'ok');
+  } catch(e) { toast('Network error removing the document', 'err'); }
+}
+async function addSecData() {
+  var org = getActiveOrg(); if (!org) return;
+  var inp = document.getElementById('secTicker');
+  var ticker = (inp ? inp.value : '').trim().toUpperCase();
+  if (!ticker) { toast('Enter a ticker, for example AAPL', 'err'); return; }
+  var token = await getSupabaseAccessToken();
+  toast('Fetching '+ticker+' from SEC EDGAR…', 'ok');
+  try {
+    var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/data/sec', {
+      method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token }, body: JSON.stringify({ ticker:ticker }) });
+    var d = await resp.json().catch(function(){ return {}; });
+    if (!resp.ok) { toast(d.error || 'Could not get company data', 'err'); return; }
+    await loadMemory();
+    toast(ticker+' data added', 'ok');
+  } catch(e) { toast('Network error fetching company data', 'err'); }
 }
 
 async function loadAnalytics() {

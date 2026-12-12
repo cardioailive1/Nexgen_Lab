@@ -27,8 +27,8 @@ DEFAULT_IMAGE = "ghcr.io/cardioailive1/nexgen-pro:latest"
 
 # Per-tier defaults. Any of these can still be overridden with the matching flag.
 TIERS = {
-    "pro":   {"repository": "nexgen2/nexgen-pro-v1-merged",   "served_name": "nexgen-pro-v1",   "instance_type": "nvidia-a100", "instance_size": "x1", "max_model_len": 8192, "lab_var": "NEXGEN_PRO_INFERENCE_URL"},
-    "flash": {"repository": "nexgen2/nexgen-flash-v1-merged", "served_name": "nexgen-flash-v1", "instance_type": "nvidia-l40s", "instance_size": "x1", "max_model_len": 8192, "lab_var": "NEXGEN_FLASH_INFERENCE_URL"},
+    "pro":   {"repository": "nexgen2/nexgen-pro-v1-merged",   "served_name": "nexgen-pro-v1",   "instance_type": "nvidia-a100", "instance_size": "x1", "max_model_len": 16384, "lab_var": "NEXGEN_PRO_INFERENCE_URL"},
+    "flash": {"repository": "nexgen2/nexgen-flash-v1-merged", "served_name": "nexgen-flash-v1", "instance_type": "nvidia-l40s", "instance_size": "x1", "max_model_len": 16384, "lab_var": "NEXGEN_FLASH_INFERENCE_URL"},
 }
 
 
@@ -77,7 +77,7 @@ def main():
     p.add_argument("--max-replicas", type=int, default=1)
     p.add_argument("--scale-to-zero-minutes", type=int, default=0, help="Stop the GPU after this many idle minutes (0 = always on). Cold start takes minutes.")
     p.add_argument("--quantization", default="", help="e.g. fp8 to fit a 48 GB GPU. Unverified for NexGen Pro: run the eval first.")
-    p.add_argument("--max-model-len", type=int, help="Context length (default: 8192)")
+    p.add_argument("--max-model-len", type=int, help="Context length in tokens (default: 16384; 32768 may fit but is not verified - if the endpoint fails to start, vLLM logs the largest length that fits)")
     p.add_argument("--served-name", help="Model name the endpoint reports (default depends on --tier)")
     p.add_argument("--registry-user", help="Registry username if the image is private (password in REGISTRY_PASSWORD)")
     p.add_argument("--dry-run", action="store_true", help="Print the request and exit")
