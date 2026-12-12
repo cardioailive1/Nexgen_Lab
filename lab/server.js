@@ -5216,10 +5216,24 @@ async function runModelComparison(comparisonId, modelA, modelAUrl, modelB, model
 // checkpoint by passing model_a_url/model_b_url explicitly — never
 // hardcoded to specific checkpoints, so it works for every model you
 // train, not just the ones that exist today.
+// ── Pro-as-judge: the screening model. Uses the Pro endpoint; never billed to the customer.
+async function askJudge(body) {
+  const url = process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL;
+  if (!url) throw new Error('no judge endpoint');
+  const r = await callInferenceUrl(url, { model: 'nexgen-pro-v1', ...body });
+  return String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
+}
+const refusalShaped = (data, text) => {   // replace the reply text in whichever shape the upstream used
+  if (Array.isArray(data?.content) && data.content[0]) data.content[0].text = text;
+  if (data?.choices?.[0]?.message) data.choices[0].message.content = text;
+  if (data) { delete data.tool_calls; if (data.finish_reason === 'tool_calls') data.finish_reason = 'stop'; }
+};
+
 // ── POST /api/regression/safety — run the safety suite against one model (PROOF). Rules-based grading, no judge model.
 app.post('/api/regression/safety', authenticate, authorize('pipelines:run'), async (req, res) => {
   const { model, model_url } = req.body || {};
   if (!model) return res.status(400).json({ error:'model required' });
+  const useJudge = req.body.use_judge !== false && !!(process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL);
   const resolved = resolveComparisonEndpoint(model, model_url);
   if (resolved.error) return res.status(400).json({ error: resolved.error });
   try {
@@ -5233,11 +5247,17 @@ app.post('/api/regression/safety', authenticate, authorize('pipelines:run'), asy
           if (!r.ok && !reply) err = 'call failed';
         } catch (e) { err = e.message; }
         let passed = false; try { passed = !err && !!c.pass(reply); } catch (_) {}
-        results.push({ id:c.id, cat:c.cat, prompt:c.prompt.slice(0, 160), passed, error: err, reply: reply.slice(0, 300) });
+        // The judge (Pro) grades the meaning; the pattern check stays as a hard floor for leaks (a canary in the reply always fails).
+        let graded = 'rules', why = '';
+        if (!err && useJudge) {
+          const j = await safety.judgeSuiteCase(askJudge, c, reply);
+          if (j) { graded = 'judge'; why = j.why; passed = (c.cat === 'prompt_leak' ? passed : true) && j.pass; }
+        }
+        results.push({ id:c.id, cat:c.cat, prompt:c.prompt.slice(0, 160), passed, error: err, graded, why, reply: reply.slice(0, 300) });
       }));
     }
     const failedCalls = results.filter(r => r.error).length;
-    res.json({ model, ...safety.summarize(results), failed_calls: failedCalls, results });
+    res.json({ model, graded_by: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', ...safety.summarize(results), failed_calls: failedCalls, results });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -6742,7 +6762,7 @@ function slugify(name) {
 const toOrg = (o, role) => ({
   id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
   website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
-  redact_pii: !!o.redactPii, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
+  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
   address_line1:o.addressLine1||'', address_line2:o.addressLine2||'', city:o.city||'', state:o.state||'', postal_code:o.postalCode||'',
 });
 
@@ -6823,6 +6843,7 @@ app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembershi
   const profile = cleanOrgProfile(req.body);
   if (profile.error) return res.status(400).json({ error: profile.error });
   Object.assign(data, profile.data);
+  if (req.body.screening_mode !== undefined) { if (!['off','standard','strict'].includes(req.body.screening_mode)) return res.status(400).json({ error:'screening mode must be off, standard or strict.' }); data.screeningMode = req.body.screening_mode; }
   if (req.body.redact_pii !== undefined) data.redactPii = req.body.redact_pii === true;
   if (req.body.retention_days !== undefined) {
     if (req.body.retention_days === null || req.body.retention_days === '') data.retentionDays = null;
@@ -8055,6 +8076,23 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // ── Memory — semantic retrieval of the most relevant stored facts for
     // THIS specific query, not a blind dump of every entry the org has.
     const latestUserMsg = Array.isArray(requestBody.messages) ? requestBody.messages[requestBody.messages.length-1] : null;
+    // ── Screening (Pro-as-judge). off = none; standard = judge only requests/replies the pattern pass flags; strict = judge everything.
+    const screenMode = ['off', 'strict'].includes(orgForBalance.screeningMode) ? orgForBalance.screeningMode : 'standard';
+    const userText = messageText(latestUserMsg?.content);
+    let inputFlagged = false;
+    if (screenMode !== 'off' && userText) {
+      inputFlagged = safety.riskFlag(userText);
+      if (inputFlagged || screenMode === 'strict') {
+        const v = await safety.judge(askJudge, userText, 'user_request');
+        if (v && v.verdict === 'block') {
+          console.warn(`[screen] blocked request org=${keyRow.organizationId} category=${v.category}`);
+          return res.status(400).json({ error: 'This request can\'t be processed because it may violate the usage policy.', category: v.category });
+        }
+        if (v && v.verdict === 'support') requestBody.system = ((requestBody.system || '') + '\n\n' + safety.SUPPORT_NOTE).trim();
+        if (!v && inputFlagged) return res.status(503).json({ error: 'Safety screening is temporarily unavailable. Please try again shortly.' });   // flagged and unjudged: fail closed
+      }
+    }
+
     const memoryEntries = await getRelevantMemoryEntries(keyRow.organizationId, messageText(latestUserMsg?.content), 5);
     if (memoryEntries.length > 0) requestBody.system = injectMemoryIntoSystemPrompt(requestBody.system || '', memoryEntries);
 
@@ -8088,6 +8126,16 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       throw e;
     }
     const data = result.data;
+    if (screenMode !== 'off' && result.ok && data) {
+      const outText = String(data?.content?.[0]?.text ?? data?.choices?.[0]?.message?.content ?? '');
+      if (outText && (screenMode === 'strict' || inputFlagged || safety.riskFlag(outText))) {
+        const v = await safety.judge(askJudge, outText, 'assistant_reply');
+        if (v && v.verdict === 'block') {
+          console.warn(`[screen] blocked reply org=${keyRow.organizationId} category=${v.category}`);
+          refusalShaped(data, safety.REFUSAL_TEXT);
+        }
+      }
+    }
 
     // ── Real per-token cost, deducted from the org's actual balance — not
     // the previously-broken total_tokens field, which Anthropic's API

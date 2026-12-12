@@ -897,6 +897,7 @@ model Organization {
   name        String
   slug        String   @unique                    // URL-friendly identifier, e.g. "acme-corp"
   plan        String   @default("free")   // "free" | "flash" | "pro" | "ultra" | "enterprise" — billing lives at the org level, not per-user
+  screeningMode String   @default("standard") @map("screening_mode")   // "off" | "standard" | "strict": Pro-as-judge screening of requests and replies
   redactPii     Boolean  @default(false) @map("redact_pii")       // mask emails, phones, card/SSN/patient ids in stored conversations
   retentionDays Int?     @map("retention_days")                   // null = keep; 0 = do not store conversations; N = delete after N days
   creditBalance Float  @default(0) @map("credit_balance")   // in USD — consumed per-token on every chat completion call at real per-tier rates

@@ -3047,6 +3047,9 @@ function renderOrgView() {
 
   var rd=org.retention_days;
   var privacyHtml='<div class="os-f"><label>Mask personal data</label><div class="os-v"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="orgRedact"'+(org.redact_pii?' checked':'')+(canManage?'':' disabled')+'/> Mask emails, phone numbers, card and SSN numbers and patient IDs in saved conversations</label></div></div>'
+    +'<div class="os-f"><label>Safety screening</label><select id="orgScreen" class="os-inp"'+(canManage?'':' disabled')+'>'
+    +[['standard','Standard (check risky requests and replies)'],['strict','Strict (check every request and reply; slower)'],['off','Off']].map(function(o){return'<option value="'+o[0]+'"'+((org.screening_mode||'standard')===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
+    +'</select></div>'
     +'<div class="os-f"><label>Keep conversations</label><select id="orgRetention" class="os-inp"'+(canManage?'':' disabled')+'>'
     +[['','Until I delete them'],['0','Do not store (no history)'],['30','30 days'],['90','90 days'],['365','1 year']].map(function(o){return'<option value="'+o[0]+'"'+((rd==null?'':String(rd))===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
     +'</select></div><div class="os-msg">Masking finds patterns only (it cannot find names). Customer conversations and images are never used to train models.</div>';
@@ -3134,6 +3137,7 @@ async function saveOrgInfo() {
       body: JSON.stringify({ name:name, website:g('orgInfoWebsite'), industry:g('orgInfoIndustry'), country:g('orgInfoCountry'),
                              billing_email:g('orgInfoBilling'), description:g('orgInfoDesc'),
                              address_line1:g('orgInfoAddr1'), address_line2:g('orgInfoAddr2'), city:g('orgInfoCity'), state:g('orgInfoState'), postal_code:g('orgInfoPostal'),
+                             screening_mode:(document.getElementById('orgScreen')?document.getElementById('orgScreen').value:'standard'),
                              redact_pii:!!(document.getElementById('orgRedact')&&document.getElementById('orgRedact').checked),
                              retention_days:(document.getElementById('orgRetention')?document.getElementById('orgRetention').value:'') }),
     });

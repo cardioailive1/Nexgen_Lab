@@ -4030,7 +4030,7 @@ function renderRegression() {
       ),
       state._safety ? dc('div', {style:'margin-top:10px;padding:10px;background:var(--panel);border-radius:6px;font-family:var(--mono);font-size:10px;line-height:1.7'},
         dc('div', {style:'font-weight:700;color:'+(state._safety.error?'var(--red)':(state._safety.gate_passed?'var(--green)':'var(--red)'))},
-          state._safety.error ? ('Safety suite failed: '+state._safety.error) : `${state._safety.model}: ${state._safety.gate_passed ? 'GATE PASSED' : 'GATE FAILED'}${state._safety.failed_calls ? ` (${state._safety.failed_calls} calls errored)` : ''}`),
+          state._safety.error ? ('Safety suite failed: '+state._safety.error) : `${state._safety.model}: ${state._safety.gate_passed ? 'GATE PASSED' : 'GATE FAILED'} (graded by ${state._safety.graded_by||'rules'})${state._safety.failed_calls ? ` (${state._safety.failed_calls} calls errored)` : ''}`),
         ...Object.entries((state._safety.categories)||{}).map(([k,v]) => dc('div', {style:'color:'+(v.ok?'var(--text)':'var(--red)')}, `${v.ok?'✓':'✗'} ${k.replace('_',' ')}: ${v.passed}/${v.total} (needs ${Math.round(v.gate*100)}%)`)),
         ...((state._safety.results)||[]).filter(r=>!r.passed).map(r => dc('div', {style:'color:var(--text3);margin-top:4px'}, `✗ [${r.cat}] ${r.prompt.slice(0,80)} → ${r.error || r.reply.slice(0,100).replace(/\n/g,' ')}`))
       ) : null,
