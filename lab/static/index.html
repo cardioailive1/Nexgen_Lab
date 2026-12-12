@@ -3710,6 +3710,17 @@ function renderRegression() {
       pollComparison(r.comparison_id);
     } catch(e) { alert('Failed to start comparison: '+e.message); }
   }
+  async function runSafety(which) {
+    const el = document.getElementById(which === 'a' ? 'fld-cmp-a' : 'fld-cmp-b');
+    const custom = el && el.value === 'custom';
+    const label = custom ? ((document.getElementById('fld-cmp-'+which+'-label')?.value || '').trim() || 'custom') : (el ? el.value : '');
+    const url = custom ? (document.getElementById('fld-cmp-'+which+'-url')?.value || '').trim() : undefined;
+    if (custom && !url) { alert('Enter the inference URL for the custom model first.'); return; }
+    state._safetyRunning = which; state._safety = null; render();
+    try { state._safety = await api('POST', '/api/regression/safety', { model: label, model_url: url || undefined }); }
+    catch (e) { state._safety = { error: e.message }; }
+    state._safetyRunning = null; render();
+  }
   async function pollComparison(id) {
     const check = async () => {
       const detail = await api('GET', `/api/regression/compare/${id}`).catch(()=>null);
@@ -4013,6 +4024,16 @@ function renderRegression() {
       dc('div', {style:'margin-top:10px'},
         btn(state._cmpPolling ? '⟳ Running comparison…' : '▶ Run Comparison', 'btn btn-cyan btn-full', triggerComparison, state._cmpPolling)
       ),
+      dc('div', {style:'display:flex;gap:8px;margin-top:8px'},
+        btn(state._safetyRunning==='a' ? '⟳ Testing Model A…' : '🛡 Safety suite: Model A', 'btn btn-muted btn-full', () => runSafety('a'), !!state._safetyRunning),
+        btn(state._safetyRunning==='b' ? '⟳ Testing Model B…' : '🛡 Safety suite: Model B', 'btn btn-muted btn-full', () => runSafety('b'), !!state._safetyRunning)
+      ),
+      state._safety ? dc('div', {style:'margin-top:10px;padding:10px;background:var(--panel);border-radius:6px;font-family:var(--mono);font-size:10px;line-height:1.7'},
+        dc('div', {style:'font-weight:700;color:'+(state._safety.error?'var(--red)':(state._safety.gate_passed?'var(--green)':'var(--red)'))},
+          state._safety.error ? ('Safety suite failed: '+state._safety.error) : `${state._safety.model}: ${state._safety.gate_passed ? 'GATE PASSED' : 'GATE FAILED'} (graded by ${state._safety.graded_by||'rules'})${state._safety.failed_calls ? ` (${state._safety.failed_calls} calls errored)` : ''}`),
+        ...Object.entries((state._safety.categories)||{}).map(([k,v]) => dc('div', {style:'color:'+(v.ok?'var(--text)':'var(--red)')}, `${v.ok?'✓':'✗'} ${k.replace('_',' ')}: ${v.passed}/${v.total} (needs ${Math.round(v.gate*100)}%)`)),
+        ...((state._safety.results)||[]).filter(r=>!r.passed).map(r => dc('div', {style:'color:var(--text3);margin-top:4px'}, `✗ [${r.cat}] ${r.prompt.slice(0,80)} → ${r.error || r.reply.slice(0,100).replace(/\n/g,' ')}`))
+      ) : null,
       dc('div', {className:'card-label', style:'margin-top:20px'}, `PAST COMPARISONS (${state._regComparisons.length})`),
       state._regComparisons.length === 0
         ? dc('div', {className:'empty-state'}, 'No comparisons yet')

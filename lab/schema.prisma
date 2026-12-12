@@ -506,6 +506,7 @@ model GithubConnection {
   tokenEnc        String   @map("token_enc") @db.Text      // AES-256-GCM, never returned by the API
   allowedRepos    Json     @map("allowed_repos")           // ["owner/repo", "owner/*"]; nothing outside this list is reachable
   allowWrite      Boolean  @default(false) @map("allow_write")
+  requireApproval Boolean  @default(true) @map("require_approval")   // writes are only proposed until a person approves them
   directPush      Boolean  @default(false) @map("direct_push")  // lets agents commit straight to a branch (incl. default); needs allowWrite
   configRepo      String?  @map("config_repo")             // "owner/repo" holding nexgen.yaml
   configPath      String   @default("nexgen.yaml") @map("config_path")
@@ -896,6 +897,9 @@ model Organization {
   name        String
   slug        String   @unique                    // URL-friendly identifier, e.g. "acme-corp"
   plan        String   @default("free")   // "free" | "flash" | "pro" | "ultra" | "enterprise" — billing lives at the org level, not per-user
+  screeningMode String   @default("standard") @map("screening_mode")   // "off" | "standard" | "strict": Pro-as-judge screening of requests and replies
+  redactPii     Boolean  @default(false) @map("redact_pii")       // mask emails, phones, card/SSN/patient ids in stored conversations
+  retentionDays Int?     @map("retention_days")                   // null = keep; 0 = do not store conversations; N = delete after N days
   creditBalance Float  @default(0) @map("credit_balance")   // in USD — consumed per-token on every chat completion call at real per-tier rates
   createdByUserId String @map("created_by_user_id")   // Supabase user ID of the creator
   createdAt   DateTime @default(now()) @map("created_at")

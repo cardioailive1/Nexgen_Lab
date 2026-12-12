@@ -118,6 +118,13 @@ async function execTool(ctx, name, a) {
   if (WRITE_NAMES.has(name)) {
     if (!(conn.allowWrite && agent.githubWrite)) throw new GithubError('Write actions are not enabled for this agent.', 403);
     if (ctx.writes >= 1) throw new GithubError('Only one write action is allowed per request.', 429);
+    // Confirm before acting: unless an admin has turned approval off for this connection, a write is only PROPOSED here and
+    // runs when a person approves it (see the /execute route).
+    if (!ctx.approved && conn.requireApproval !== false) {
+      if (name === DIRECT_TOOL.name && !conn.directPush) throw new GithubError('Direct commits are not enabled for this connection.', 403);
+      ctx.proposed.push({ tool: name, args: a, repo, agent_id: agent.id, connection_id: conn.id, summary: describeAction(name, a) });
+      return { status: 'awaiting_user_approval', note: 'Not executed. The user will be shown this action and must approve it. Tell the user plainly what you proposed and that it needs their approval.' };
+    }
     if (name === DIRECT_TOOL.name && !conn.directPush) throw new GithubError('Direct commits are not enabled for this connection.', 403);
     ctx.writes++;
   }
@@ -213,6 +220,13 @@ async function execTool(ctx, name, a) {
     default: throw new GithubError('Unknown tool ' + name);
   }
 }
+function describeAction(name, a) {
+  const files = Array.isArray(a.files) ? a.files.map(f => f && f.path).filter(Boolean).slice(0, 10).join(', ') : '';
+  if (name === 'github_commit_files') return `Commit to ${a.branch || 'the default branch'} of ${a.repo}: "${clip(a.message || '', 120)}" (files: ${files})`;
+  if (name === 'github_create_issue') return `Open an issue in ${a.repo}: "${clip(a.title || '', 120)}"`;
+  if (name === 'github_comment') return `Comment on #${a.number} in ${a.repo}`;
+  return `Open a pull request in ${a.repo}: "${clip(a.title || '', 120)}"${files ? ' (files: ' + files + ')' : ''}`;
+}
 const FOOTER_COMMIT = '\n\nCommitted by a NexGen agent.';
 const FOOTER = '\n\n---\n_Opened by a NexGen agent. Review before merging._';
 
@@ -226,7 +240,7 @@ async function runAgentLoop({ structured, conn, agent, orgId, requestBody, call,
   const token = decrypt(conn.tokenEnc);
   const writeOn = !!(conn.allowWrite && agent.githubWrite);
   const directOn = writeOn && !!conn.directPush;
-  const ctx = { conn, agent, token, writes: 0, agentName: agent.name };
+  const ctx = { conn, agent, token, writes: 0, agentName: agent.name, proposed: [] };
   const patterns = (agent.githubRepos && agent.githubRepos.length ? agent.githubRepos : conn.allowedRepos);
   const system = [requestBody.system,
     `You can use GitHub tools on these repositories: ${patterns.join(', ')}. Read the relevant files before answering questions about code. ` +
@@ -276,7 +290,7 @@ async function runAgentLoop({ structured, conn, agent, orgId, requestBody, call,
   } finally {
     if (audit.length) prisma.githubAudit.createMany({ data: audit }).catch(e => console.error('GitHub audit failed:', e.message));
   }
-  if (last && last.data) last.data = { ...last.data, usage: { ...(last.data.usage || {}), input_tokens: inTok, output_tokens: outTok }, github_trace: trace };
+  if (last && last.data) last.data = { ...last.data, usage: { ...(last.data.usage || {}), input_tokens: inTok, output_tokens: outTok }, github_trace: trace, ...(ctx.proposed.length ? { github_proposed_actions: ctx.proposed } : {}) };
   return last;
 }
 
@@ -349,7 +363,7 @@ function register(app, deps) {
   const { prisma, authenticateCustomer, requireOrgMembership, roleAtLeast } = deps;
   const guard = [authenticateCustomer, requireOrgMembership];
   const admin = (req, res) => { if (!roleAtLeast(req.orgMembership.role, 'admin')) { res.status(403).json({ error: 'Only admins and owners can manage GitHub connections.' }); return false; } return true; };
-  const toConn = c => ({ id: c.id, label: c.label, login: c.login, allowed_repos: c.allowedRepos, allow_write: c.allowWrite, direct_push: !!c.directPush, config_repo: c.configRepo, config_path: c.configPath, webhook_enabled: !!c.webhookSecretEnc, last_sync_at: c.lastSyncAt, last_sync_status: c.lastSyncStatus, created_at: c.createdAt });
+  const toConn = c => ({ id: c.id, label: c.label, login: c.login, allowed_repos: c.allowedRepos, allow_write: c.allowWrite, direct_push: !!c.directPush, require_approval: c.requireApproval !== false, config_repo: c.configRepo, config_path: c.configPath, webhook_enabled: !!c.webhookSecretEnc, last_sync_at: c.lastSyncAt, last_sync_status: c.lastSyncStatus, created_at: c.createdAt });
   const fail = (res, e) => res.status(e instanceof GithubError ? e.status : 500).json({ error: e.message });
   const checkPatterns = list => {
     if (!Array.isArray(list) || list.length === 0 || list.length > 100 || list.some(p => typeof p !== 'string' || !PATTERN_RE.test(p))) throw new GithubError('allowed_repos must be a non-empty list of "owner/repo" or "owner/*" (max 100).');
@@ -381,6 +395,26 @@ function register(app, deps) {
   app.get(base + '/connections', ...guard, async (req, res) => {
     res.json((await prisma.githubConnection.findMany({ where: { organizationId: req.params.orgId }, orderBy: { createdAt: 'desc' } })).map(toConn));
   });
+  // Run an action the agent proposed, after a person approved it. Every check runs again here; nothing the browser sends is trusted.
+  app.post(base + '/connections/:id/execute', ...guard, async (req, res) => {
+    if (!admin(req, res)) return;
+    try {
+      const c = await getConn(req, res); if (!c) return;
+      const b = req.body || {};
+      const tool = String(b.tool || '');
+      if (!WRITE_NAMES.has(tool)) throw new GithubError('Only write actions can be approved here.');
+      const agent = await prisma.agent.findUnique({ where: { id: String(b.agent_id || '') } });
+      if (!agent || agent.organizationId !== c.organizationId) throw new GithubError('Agent not found.', 404);
+      const ctx = { conn: c, agent, token: decrypt(c.tokenEnc), writes: 0, agentName: agent.name, proposed: [], approved: true };
+      const args = b.args && typeof b.args === 'object' ? b.args : {};
+      let out, ok = true;
+      try { out = await execTool(ctx, tool, args); } catch (e) { ok = false; out = { error: e.message }; if (!(e instanceof GithubError)) throw e; }
+      await prisma.githubAudit.create({ data: { organizationId: c.organizationId, connectionId: c.id, actor: 'user:' + (req.customerUser && req.customerUser.id || 'unknown') + ' approved agent:' + agent.name, action: tool, repo: args.repo || null, detail: clip(JSON.stringify(args), 500) + (ok ? '' : ' -> ' + out.error) } }).catch(() => {});
+      if (!ok) return res.status(400).json(out);
+      res.json(out);
+    } catch (e) { fail(res, e); }
+  });
+
   app.patch(base + '/connections/:id', ...guard, async (req, res) => {
     if (!admin(req, res)) return;
     try {
@@ -390,6 +424,7 @@ function register(app, deps) {
       if (b.allowed_repos !== undefined) data.allowedRepos = checkPatterns(b.allowed_repos);
       if (b.allow_write !== undefined) data.allowWrite = b.allow_write === true;
       if (b.direct_push !== undefined) data.directPush = b.direct_push === true;
+      if (b.require_approval !== undefined) data.requireApproval = b.require_approval !== false;
       if (data.allowWrite === false) data.directPush = false;
       if (data.directPush && !(data.allowWrite ?? c.allowWrite)) throw new GithubError('direct_push needs allow_write.');
       if (b.config_repo !== undefined) { if (b.config_repo && !REPO_RE.test(b.config_repo)) throw new GithubError('config_repo must be owner/repo.'); data.configRepo = b.config_repo || null; }
