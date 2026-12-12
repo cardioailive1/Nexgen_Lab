@@ -2435,15 +2435,45 @@ function toast(msg,type){var el=document.getElementById('toast');if(!el)return;e
 // ── MARKDOWN ─────────────────────────────────────────────
 function mdR(text){
   if(!text)return'';
-  text=text.replace(/```(\w*)\n?([\s\S]*?)```/g,function(m,lang,code){return'<pre><code class="lang-'+(lang||'')+'">'+ex(code.trim())+'</code></pre>';});
-  text=text.replace(/`([^`\n]+)`/g,'<code>$1</code>');
-  text=text.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>');
-  text=text.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>');
-  text=text.replace(/^> (.+)$/gm,'<blockquote>$1</blockquote>');
-  text=text.replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2" target="_blank" style="color:var(--accent)">$1</a>');
-  text=text.replace(/^- (.+)$/gm,'<li>$1</li>').replace(/(<li>[\s\S]*?<\/li>)+/g,'<ul>$&</ul>');
-  text=text.replace(/\n\n/g,'</p><p>').replace(/\n/g,'<br>');
-  return'<p>'+text+'</p>';
+  var keep=[];
+  function hold(html){keep.push(html);return'\u0000'+(keep.length-1)+'\u0000';}
+  // Code first (so nothing inside it is formatted), then escape everything else (model output is never trusted as HTML).
+  text=String(text).replace(/```(\w*)\n?([\s\S]*?)```/g,function(m,lang,code){return hold('<pre><code class="lang-'+ex(lang||'')+'">'+ex(code.trim())+'</code></pre>');});
+  text=text.replace(/`([^`\n]+)`/g,function(m,code){return hold('<code>'+ex(code)+'</code>');});
+  text=ex(text).replace(/&amp;(#\d+;)/g,'&$1');
+  function inline(s){
+    s=s.replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>');
+    return s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener" style="color:var(--accent)">$1</a>');
+  }
+  function cells(line){return line.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(function(x){return x.trim();});}
+  var isSep=function(l){return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l)&&l.indexOf('-')>-1;};
+  var lines=text.split('\n'),out=[],i=0,list=null;
+  function closeList(){if(list){out.push('</'+list+'>');list=null;}}
+  while(i<lines.length){
+    var ln=lines[i];
+    if(ln.indexOf('|')>-1&&i+1<lines.length&&isSep(lines[i+1])){
+      closeList();
+      var head=cells(ln),al=cells(lines[i+1]).map(function(x){return /^:-+:$/.test(x)?'center':/-+:$/.test(x)?'right':'left';});
+      var t='<table><thead><tr>'+head.map(function(x,k){return'<th style="text-align:'+(al[k]||'left')+'">'+inline(x)+'</th>';}).join('')+'</tr></thead><tbody>';
+      i+=2;
+      while(i<lines.length&&lines[i].indexOf('|')>-1&&lines[i].trim()){
+        var r=cells(lines[i]);
+        t+='<tr>'+head.map(function(_,k){return'<td style="text-align:'+(al[k]||'left')+'">'+inline(r[k]||'')+'</td>';}).join('')+'</tr>';i++;
+      }
+      out.push(hold(t+'</tbody></table>'));continue;
+    }
+    var m;
+    if((m=/^(#{1,3}) (.+)$/.exec(ln))){closeList();out.push('<h'+m[1].length+'>'+inline(m[2])+'</h'+m[1].length+'>');}
+    else if((m=/^&gt; ?(.+)$/.exec(ln))){closeList();out.push('<blockquote>'+inline(m[1])+'</blockquote>');}
+    else if((m=/^\s*[-*] (.+)$/.exec(ln))){if(list!=='ul'){closeList();out.push('<ul>');list='ul';}out.push('<li>'+inline(m[1])+'</li>');}
+    else if((m=/^\s*\d+[.)] (.+)$/.exec(ln))){if(list!=='ol'){closeList();out.push('<ol>');list='ol';}out.push('<li>'+inline(m[1])+'</li>');}
+    else if(/^\s*$/.test(ln)){closeList();out.push('<br>');}
+    else{closeList();out.push(inline(ln)+'<br>');}
+    i++;
+  }
+  closeList();
+  var html=out.join('\n').replace(/(<br>\s*){2,}/g,'<br>');
+  return html.replace(/\u0000(\d+)\u0000/g,function(_,n){return keep[+n];});
 }
 
 // ── UTILS ────────────────────────────────────────────────
