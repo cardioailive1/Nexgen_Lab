@@ -798,6 +798,7 @@ function openNexgenCfg(){
       </div>
       <div class="inp-foot">
         <span class="inp-info" id="infoEl">0 tokens · 0 messages</span>
+        <span class="inp-info" id="usageChip" title="Your plan's usage allowance" style="margin-left:10px"></span>
         <div class="fbtns">
           <button class="fbtn" onclick="clearChat()">🗑 Clear</button>
           <button class="fbtn" onclick="copyLast()">⎘ Copy Last</button>
@@ -1909,10 +1910,10 @@ try{
       var em=(typeof e.error==='string'?e.error:(e.error&&e.error.message))||('HTTP '+resp.status);
       if(resp.status===401)em=usingSession?'Your sign-in expired. Please sign in again.':'Invalid API key. Click Connect API to update it.';
       if(resp.status===402)em='You are out of credit. Open the Usage tab to add credit or upgrade your plan.';
-      if(resp.status===429)em='Rate limit hit. Wait a moment and retry.';
+      if(resp.status===429){if(!em||/^HTTP /.test(em))em='Rate limit hit. Wait a moment and retry.';setTimeout(nxRefreshUsage,300);}
       hideThink();addErr(tab,em);return;
     }
-    hideThink();
+    hideThink();setTimeout(nxRefreshUsage,800);
     var full='',thinking='';
     var msgEl=appendStream(model);
 
@@ -2114,7 +2115,7 @@ function onTemp(v){
 function onModel(){}
 // ── Model choice inside one organization: the plan decides which tiers are offered ──
 var NX_TIERS=['flash','pro','ultra'];
-function nxPlanTiers(plan){var top=plan==='enterprise'?'ultra':(NX_TIERS.indexOf(plan)>-1?plan:'flash');return NX_TIERS.slice(0,NX_TIERS.indexOf(top)+1);}
+function nxPlanTiers(plan){var top=(plan==='enterprise'||plan==='max'||plan==='team')?'ultra':(NX_TIERS.indexOf(plan)>-1?plan:'flash');return NX_TIERS.slice(0,NX_TIERS.indexOf(top)+1);}
 function nxTierOf(v){var m=String(v||'').toLowerCase();for(var i=0;i<NX_TIERS.length;i++)if(m.indexOf(NX_TIERS[i])>-1)return NX_TIERS[i];return null;}
 function setChatModel(v){
   var org=(typeof getActiveOrg==='function')?getActiveOrg():null;
@@ -2888,6 +2889,22 @@ async function createOrg() {
   } catch(e) { toast('Network error creating organization', 'err'); }
 }
 
+// ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
+async function nxRefreshUsage(){
+  var el=document.getElementById('usageChip');if(!el)return;
+  try{
+    var org=getActiveOrg();if(!org){el.textContent='';return;}
+    var t=await getSupabaseAccessToken();if(!t)return;
+    var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/usage-limits',{headers:{Authorization:'Bearer '+t}});
+    if(!r.ok){el.textContent='';return;}
+    var d=await r.json(),parts=[];
+    (d.windows||[]).forEach(function(w){var left=Math.max(0,Math.round((1-w.used/w.limit)*100));parts.push((w.name==='5h'?'5h':'week')+': '+left+'% left');});
+    el.textContent=parts.length?'Usage — '+parts.join(' · '):'Usage — unlimited';
+    el.title='Requests/min '+d.requests_per_minute+' · concurrent '+d.concurrent+' · max reply '+d.max_tokens+' tokens';
+  }catch(_e){}
+}
+setTimeout(nxRefreshUsage,2500);
+
 async function loadOrgMembers() {
   var org = getActiveOrg();
   if (!org) { _orgMembers = []; return; }
@@ -3046,8 +3063,8 @@ function renderOrgView() {
   };
 }
 
-function orgPlanTiers(plan){var all=['flash','pro','ultra'];var top=plan==='enterprise'?'ultra':(all.indexOf(plan)>-1?plan:'flash');return all.slice(0,all.indexOf(top)+1);}
-var ORG_PLAN_LABEL = { free:'Free', flash:'NexGen Flash', pro:'NexGen Pro', ultra:'NexGen Ultra', enterprise:'Enterprise' };
+function orgPlanTiers(plan){var all=['flash','pro','ultra'];var top=(plan==='enterprise'||plan==='max'||plan==='team')?'ultra':(all.indexOf(plan)>-1?plan:'flash');return all.slice(0,all.indexOf(top)+1);}
+var ORG_PLAN_LABEL = { free:'Free', flash:'NexGen Flash', pro:'Pro', max:'Max', team:'Team', ultra:'NexGen Ultra', enterprise:'Enterprise' };
 function copyOrgId() {
   var org = getActiveOrg(); if (!org) return;
   var done = function(){ toast('Organization ID copied', 'ok'); };
