@@ -186,12 +186,12 @@ a{color:inherit;text-decoration:none}
 <section class="hero">
   <div class="hero-eyebrow">CORVERXIS TECHNOLOGIES · NEXGEN LLM</div>
   <h1 class="hero-title">Plans that grow<br>with <span>your ambition</span></h1>
-  <p class="hero-sub">Start free. Scale with subscriptions. Buy extra credits when you need them — with better value the more you invest.</p>
+  <p class="hero-sub">Start free. Upgrade when you need more usage. Buy extra credits when you need them — with better value the more you invest.</p>
   <div class="billing-toggle">
     <button class="bt-opt active" id="billMonthly" onclick="setBilling('monthly')">Monthly</button>
     <button class="bt-opt" id="billAnnual" onclick="setBilling('annual')">
       Annual
-      <span class="bt-save">SAVE 17%</span>
+      <span class="bt-save">PRO SAVE 10%</span>
     </button>
   </div>
 </section>
@@ -210,91 +210,114 @@ a{color:inherit;text-decoration:none}
       </div>
       <div class="plan-divider"></div>
       <ul class="plan-features">
-        <li>NexGen Flash model only</li>
-        <li>100,000 tokens / month</li>
+        <li>NexGen Flash model</li>
+        <li>Console chat with a small usage allowance</li>
         <li>Chat + Code playground</li>
         <li>Community support</li>
-        <li class="muted">API access</li>
         <li class="muted">Pro &amp; Ultra models</li>
-        <li class="muted">Priority queue</li>
+        <li class="muted">Included API credit</li>
       </ul>
       <button class="plan-btn plan-btn-ghost" onclick="selectPlan('free')">Get started free</button>
-    </div>
-
-    <!-- Flash -->
-    <div class="plan-card">
-      <div class="plan-name" style="color:var(--cyan)">FLASH</div>
-      <div class="plan-tagline">Fast inference for developers building at scale</div>
-      <div class="plan-price-block">
-        <div class="plan-price" id="price-flash"><sup>$</sup>17<sub>/mo</sub></div>
-        <div class="plan-annual" id="annual-flash">— or <span>$170/year</span> (save $34)</div>
-      </div>
-      <div class="plan-divider"></div>
-      <ul class="plan-features">
-        <li>NexGen Flash model</li>
-        <li>5 million tokens / month</li>
-        <li>Full API access (REST + SSE)</li>
-        <li>Generate nxg-... API keys</li>
-        <li>Email support</li>
-        <li class="muted">Pro &amp; Ultra models</li>
-        <li class="muted">Priority queue</li>
-      </ul>
-      <button class="plan-btn plan-btn-outline" onclick="selectPlan('flash')">Start Flash plan</button>
     </div>
 
     <!-- Pro — featured -->
     <div class="plan-card featured">
       <div class="plan-badge">MOST POPULAR</div>
       <div class="plan-name" style="color:var(--purple)">PRO</div>
-      <div class="plan-tagline">Research, code, and production-grade AI</div>
+      <div class="plan-tagline">Everyday work with Flash and Pro</div>
       <div class="plan-price-block">
-        <div class="plan-price" id="price-pro"><sup>$</sup>49<sub>/mo</sub></div>
-        <div class="plan-annual" id="annual-pro">— or <span>$490/year</span> (save $98)</div>
+        <div class="plan-price" id="price-pro"><sup>$</sup>20<sub>/mo</sub></div>
+        <div class="plan-annual" id="annual-pro">&mdash; or <span>$18/mo billed annually</span> ($216/year)</div>
       </div>
       <div class="plan-divider"></div>
       <ul class="plan-features">
         <li>NexGen Flash <strong>+</strong> Pro models</li>
-        <li>20 million tokens / month</li>
-        <li>Full API access + streaming</li>
-        <li>Multiple API keys</li>
-        <li>RAG &amp; Embeddings API</li>
-        <li>Priority email support</li>
+        <li>Console usage 1&times; (5-hour and weekly allowance)</li>
+        <li>API access &mdash; pay with credits</li>
+        <li>Agents, memory and document upload</li>
+        <li>Email support</li>
         <li class="muted">Ultra model</li>
+        <li class="muted">Included API credit</li>
       </ul>
-      <button class="plan-btn plan-btn-primary" onclick="selectPlan('pro')">Start Pro plan</button>
+      <button class="plan-btn plan-btn-primary" onclick="selectPlan('pro')">Choose Pro</button>
+    </div>
+
+    <!-- Max -->
+    <div class="plan-card">
+      <div class="plan-name" style="color:var(--cyan)">MAX</div>
+      <div class="plan-tagline">5&times; the usage of Pro</div>
+      <div class="plan-price-block">
+        <div class="plan-price" id="price-max"><sup>$</sup>100<sub>/mo</sub></div>
+        <div class="plan-annual">&nbsp;</div>
+      </div>
+      <div class="plan-divider"></div>
+      <ul class="plan-features">
+        <li><strong>All</strong> NexGen models incl. Ultra</li>
+        <li>Console usage 5&times; Pro</li>
+        <li>$100 API credit included each month</li>
+        <li>Higher rate limits</li>
+        <li>Agents, memory and document upload</li>
+        <li>Priority support</li>
+      </ul>
+      <button class="plan-btn plan-btn-outline" onclick="selectPlan('max')">Choose Max</button>
     </div>
 
     <!-- Ultra -->
     <div class="plan-card">
       <div class="plan-name" style="color:var(--amber)">ULTRA</div>
-      <div class="plan-tagline">Maximum capability for serious applications</div>
+      <div class="plan-tagline">10&times; the usage of Pro</div>
       <div class="plan-price-block">
-        <div class="plan-price" id="price-ultra"><sup>$</sup>149<sub>/mo</sub></div>
-        <div class="plan-annual" id="annual-ultra">— or <span>$1,490/year</span> (save $298)</div>
+        <div class="plan-price" id="price-ultra"><sup>$</sup>200<sub>/mo</sub></div>
+        <div class="plan-annual">&nbsp;</div>
       </div>
       <div class="plan-divider"></div>
       <ul class="plan-features">
         <li><strong>All</strong> NexGen models incl. Ultra</li>
-        <li>Unlimited tokens / month</li>
+        <li>Console usage 10&times; Pro, weekly limit only</li>
+        <li>$200 API credit included each month</li>
+        <li>Highest rate limits</li>
         <li>Priority queue at all times</li>
-        <li>Dedicated rate limits</li>
-        <li>RAG, Embeddings, Pipelines</li>
-        <li>Up to 20× more capacity than Pro</li>
-        <li>Priority support + Slack</li>
+        <li>Priority support</li>
       </ul>
-      <button class="plan-btn plan-btn-outline" style="border-color:rgba(251,191,36,.3);color:var(--amber);background:rgba(251,191,36,.08)" onclick="selectPlan('ultra')">Start Ultra plan</button>
+      <button class="plan-btn plan-btn-outline" style="border-color:rgba(251,191,36,.3);color:var(--amber);background:rgba(251,191,36,.08)" onclick="selectPlan('ultra')">Choose Ultra</button>
     </div>
 
+  </div>
+
+  <!-- Team -->
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:24px 28px;margin-bottom:14px">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:16px">
+      <div style="flex:1;min-width:260px">
+        <div style="font-family:var(--mono);font-size:11px;color:var(--green);letter-spacing:2px;margin-bottom:6px">TEAM &middot; 5 to 150 seats</div>
+        <div style="font-size:16px;font-weight:600;margin-bottom:4px">One organization, shared credit, central billing</div>
+        <div style="font-size:13px;color:var(--text2)">Admin controls, pooled API credit up to $500 per month, and every NexGen model for the whole team.</div>
+      </div>
+      <button class="plan-btn plan-btn-outline" style="white-space:nowrap;padding:11px 24px" onclick="contactSales('Team')">Talk to sales &rarr;</button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:18px">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px">
+        <div style="font-family:var(--mono);font-size:11px;letter-spacing:1.5px;margin-bottom:6px">STANDARD SEAT</div>
+        <div style="font-size:24px;font-weight:700">$20<span style="font-size:12px;font-weight:400;color:var(--text2)">/seat/mo billed annually</span></div>
+        <div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:4px">$25/seat billed monthly</div>
+        <div style="font-size:12px;color:var(--text2);margin-top:8px">Pro-level usage for each member.</div>
+      </div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px">
+        <div style="font-family:var(--mono);font-size:11px;letter-spacing:1.5px;margin-bottom:6px">PREMIUM SEAT</div>
+        <div style="font-size:24px;font-weight:700">$100<span style="font-size:12px;font-weight:400;color:var(--text2)">/seat/mo billed annually</span></div>
+        <div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:4px">$125/seat billed monthly</div>
+        <div style="font-size:12px;color:var(--text2);margin-top:8px">Max-level usage for heavy users.</div>
+      </div>
+    </div>
   </div>
 
   <!-- Enterprise strip -->
   <div style="background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:24px 28px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px">
     <div>
       <div style="font-family:var(--mono);font-size:11px;color:var(--text3);letter-spacing:2px;margin-bottom:6px">ENTERPRISE</div>
-      <div style="font-size:16px;font-weight:600;margin-bottom:4px">Dedicated deployment, SLA, custom models</div>
-      <div style="font-size:13px;color:var(--text2)">Private Render cluster · Custom fine-tuned models · SSO · Volume pricing · 99.9% uptime SLA · Dedicated ML engineer</div>
+      <div style="font-size:16px;font-weight:600;margin-bottom:4px">From $20 per seat (20-seat minimum) plus usage at API rates</div>
+      <div style="font-size:13px;color:var(--text2)">Admin spend limits &middot; SSO and SCIM &middot; audit logs &middot; role-based access &middot; custom fine-tuned models &middot; dedicated deployment and SLA on request</div>
     </div>
-    <button class="plan-btn plan-btn-outline" style="white-space:nowrap;padding:11px 24px" onclick="contactSales()">Contact sales →</button>
+    <button class="plan-btn plan-btn-outline" style="white-space:nowrap;padding:11px 24px" onclick="contactSales('Enterprise')">Contact sales &rarr;</button>
   </div>
 </section>
 
@@ -461,7 +484,7 @@ a{color:inherit;text-decoration:none}
 
   <div class="faq-item" onclick="toggleFaq(this)">
     <div class="faq-q">What's the difference between plan tokens and credits?</div>
-    <div class="faq-a">Your subscription plan includes a monthly token allowance (e.g. Pro includes 20 million tokens). These reset at the start of each billing cycle and cannot roll over. Credits are a separate, prepaid balance that never expires — they only get drawn down once your plan's monthly tokens are exhausted. This means your subscription handles predictable baseline usage while credits handle overflow or variable workloads.</div>
+    <div class="faq-a">Plans give you usage in the Console chat, measured in a 5-hour window and a weekly window; heavier models use more of it. Your allowance resets as the windows roll forward. API calls (made with an API key) are paid from credits instead, which are a prepaid balance that never expires. Max and Ultra include monthly API credit. Pro and Free do not, so add credits when you use the API.</div>
   </div>
   <div class="faq-item" onclick="toggleFaq(this)">
     <div class="faq-q">How does auto-reload work?</div>
@@ -473,15 +496,15 @@ a{color:inherit;text-decoration:none}
   </div>
   <div class="faq-item" onclick="toggleFaq(this)">
     <div class="faq-q">Can I cancel my subscription?</div>
-    <div class="faq-a">Yes, you can cancel at any time from your account billing settings. On monthly plans, you retain access until the end of the billing period. On annual plans, remaining months are not refunded but you keep access for the full year. Any unused credit balance remains available after cancellation and never expires.</div>
+    <div class="faq-a">Yes, you can cancel at any time (self-serve billing is being added; until then email sales@corverxis.com). On monthly plans, you retain access until the end of the billing period. On annual plans, remaining months are not refunded but you keep access for the full year. Any unused credit balance remains available after cancellation and never expires.</div>
   </div>
   <div class="faq-item" onclick="toggleFaq(this)">
     <div class="faq-q">How do I get an API key?</div>
-    <div class="faq-a">Once you have a paid plan, log into the NexGen Frontier Lab and navigate to API Dev → Keys. Click "Generate API key", give it a name, and copy the nxg-... key shown. This is the only time the full key is displayed — store it securely. Use it in any API call as the Authorization header: <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">Authorization: Bearer nxg-...</code></div>
+    <div class="faq-a">Sign in to the NexGen Console, open API Keys and choose Create New Key. Copy the nxr_sk_... key when it is shown and store it securely. Use it as the Authorization header: <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">Authorization: Bearer nxr_sk_...</code>. API calls draw on your credit balance.</div>
   </div>
   <div class="faq-item" onclick="toggleFaq(this)">
     <div class="faq-q">Is there a free trial?</div>
-    <div class="faq-a">Yes — the Free plan gives you 100,000 tokens per month on NexGen Flash with no credit card required. This is enough to build and test most integrations. Upgrade to a paid plan when you're ready to go to production or need access to Pro/Ultra models.</div>
+    <div class="faq-a">The Free plan has no time limit and needs no credit card. It gives you NexGen Flash in the Console with a small usage allowance. Upgrade when you need more usage or the Pro and Ultra models.</div>
   </div>
 </section>
 
@@ -505,31 +528,16 @@ a{color:inherit;text-decoration:none}
 
 <script>
 // ── Billing toggle ─────────────────────────────────────────────────────────────
-const PRICES = {
-  monthly: { flash:17, pro:49, ultra:149 },
-  annual:  { flash:14.17, pro:40.83, ultra:124.17 },
-};
+// Only Pro has an annual discount ($18/mo billed annually); Max and Ultra are monthly.
 let billing = 'monthly';
 
 function setBilling(mode) {
   billing = mode;
   document.getElementById('billMonthly').classList.toggle('active', mode==='monthly');
   document.getElementById('billAnnual').classList.toggle('active', mode==='annual');
-  const p = PRICES[mode];
-  ['flash','pro','ultra'].forEach(t => {
-    const el = document.getElementById('price-'+t);
-    if (el) el.innerHTML = `<sup>$</sup>${Math.round(p[t])}<sub>/mo</sub>`;
-    const an = document.getElementById('annual-'+t);
-    if (an && mode==='annual') {
-      const yr = Math.round(p[t]*12);
-      const save = Math.round(PRICES.monthly[t]*12) - yr;
-      an.innerHTML = `billed annually &mdash; <span>$${yr}/year</span> (save $${save})`;
-    } else if (an) {
-      const yr = Math.round(PRICES.annual[t]*12);
-      const save = Math.round(PRICES.monthly[t]*12) - yr;
-      an.innerHTML = `&mdash; or <span>$${yr}/year</span> (save $${save})`;
-    }
-  });
+  const el = document.getElementById('price-pro'), an = document.getElementById('annual-pro');
+  if (el) el.innerHTML = `<sup>$</sup>${mode==='annual' ? 18 : 20}<sub>/mo</sub>`;
+  if (an) an.innerHTML = mode==='annual' ? 'billed annually &mdash; <span>$216/year</span> (save $24)' : '&mdash; or <span>$18/mo billed annually</span> ($216/year)';
 }
 
 // ── Credit purchase ────────────────────────────────────────────────────────────
@@ -624,24 +632,15 @@ async function handlePurchase() {
 }
 
 function selectPlan(plan) {
-  if (plan === 'free') {
-    window.location.href = '/auth/register';
-    return;
-  }
-  // Calls the lab backend to create a Stripe subscription
-  fetch('/api/billing/subscribe', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ plan, billing_period: billing }),
-  }).then(r => r.json()).then(d => {
-    if (d.url) window.location.href = d.url;
-    else alert(d.error || 'Please log in first to subscribe.');
-  }).catch(() => alert('Please log in first, then choose a plan.'));
+  if (plan === 'free') { window.location.href = '/console'; return; }
+  // Online checkout is added with Stripe. Until then plan changes go through sales.
+  const name = plan.charAt(0).toUpperCase() + plan.slice(1);
+  window.location.href = 'mailto:sales@corverxis.com?subject=' + encodeURIComponent('NexGen ' + name + ' plan') + '&body=' + encodeURIComponent("Hi, I'd like to switch my organization to the " + name + ' plan.');
 }
 
-function contactSales() {
-  window.location.href = 'mailto:sales@corverxis.com?subject=NexGen Enterprise&body=Hi, I\'m interested in the NexGen Enterprise plan.';
+function contactSales(kind) {
+  kind = kind || 'Enterprise';
+  window.location.href = 'mailto:sales@corverxis.com?subject=' + encodeURIComponent('NexGen ' + kind) + '&body=' + encodeURIComponent("Hi, I'm interested in the NexGen " + kind + ' plan.');
 }
 
 // ── FAQ ────────────────────────────────────────────────────────────────────────
