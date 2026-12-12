@@ -7660,10 +7660,12 @@ app.delete('/api/organizations/:orgId/memory/:id', authenticateCustomer, require
 // customer-chosen amount), and a real auditable transaction ledger.
 // ═════════════════════════════════════════════════════════════════════════════
 
+// USD per 1 million tokens. Interim rates set after load-testing the Pro endpoint (A100: ~$0.75-1.10 per 1M output tokens
+// when fully busy, 2-4x that at realistic utilization); revisit with real usage. Flash and Ultra keep the same ratios.
 const TIER_RATES_PER_1M = {
-  flash: { input: 0.003, output: 0.015 },
-  pro:   { input: 0.015, output: 0.075 },
-  ultra: { input: 0.060, output: 0.300 },
+  flash: { input: 0.30, output: 1.50 },
+  pro:   { input: 1.50, output: 7.50 },
+  ultra: { input: 6.00, output: 30.00 },
 };
 
 function calculateCallCost(tier, inputTokens, outputTokens) {
@@ -7685,8 +7687,13 @@ const LOW_BALANCE_THRESHOLD = 5;   // matches the lowest real auto-reload thresh
 app.get('/api/organizations/:orgId/credits', authenticateCustomer, requireOrgMembership, async (req, res) => {
   const org = await prisma.organization.findUnique({ where:{ id:req.params.orgId } });
   const transactions = await prisma.creditTransaction.findMany({ where:{ organizationId:req.params.orgId }, orderBy:{ createdAt:'desc' }, take:50 });
+  const since30 = new Date(Date.now() - 30 * 86400e3);
+  const spend = await prisma.creditTransaction.aggregate({ where:{ organizationId:req.params.orgId, type:'usage', createdAt:{ gte: since30 } }, _sum:{ amountUsd:true } });
+  const receipts = await prisma.creditTransaction.findMany({ where:{ organizationId:req.params.orgId, type:{ in:['purchase','bonus'] } }, orderBy:{ createdAt:'desc' }, take:8 });
   res.json({
     balance: org.creditBalance, low_balance: org.creditBalance < LOW_BALANCE_THRESHOLD,
+    spend_30d: Math.abs(spend._sum.amountUsd || 0),
+    receipts: receipts.map(t => ({ id:t.id, type:t.type, amount_usd:t.amountUsd, description:t.description, created_at:t.createdAt })),
     transactions: transactions.map(t => ({ id:t.id, type:t.type, amount_usd:t.amountUsd, description:t.description, created_at:t.createdAt })),
   });
 });

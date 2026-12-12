@@ -342,24 +342,24 @@ a{color:inherit;text-decoration:none}
       <tr>
         <td class="model-name">NexGen Flash <span class="model-badge badge-flash">FLASH</span></td>
         <td style="color:var(--text2);font-size:12px">High-volume, latency-sensitive tasks</td>
-        <td class="price-cell"><span class="price-in">$0.003</span> / 1M tokens</td>
-        <td class="price-cell"><span class="price-out">$0.015</span> / 1M tokens</td>
+        <td class="price-cell"><span class="price-in">$0.30</span> / 1M tokens</td>
+        <td class="price-cell"><span class="price-out">$1.50</span> / 1M tokens</td>
         <td style="font-family:var(--mono);font-size:12px;color:var(--text2)">128K</td>
         <td style="font-family:var(--mono);font-size:11px;color:var(--green)">⚡ Fast</td>
       </tr>
       <tr>
         <td class="model-name">NexGen Pro <span class="model-badge badge-pro">PRO</span></td>
         <td style="color:var(--text2);font-size:12px">Code, research, complex reasoning</td>
-        <td class="price-cell"><span class="price-in">$0.015</span> / 1M tokens</td>
-        <td class="price-cell"><span class="price-out">$0.075</span> / 1M tokens</td>
+        <td class="price-cell"><span class="price-in">$1.50</span> / 1M tokens</td>
+        <td class="price-cell"><span class="price-out">$7.50</span> / 1M tokens</td>
         <td style="font-family:var(--mono);font-size:12px;color:var(--text2)">256K</td>
         <td style="font-family:var(--mono);font-size:11px;color:var(--cyan)">● Balanced</td>
       </tr>
       <tr>
         <td class="model-name">NexGen Ultra <span class="model-badge badge-ultra">ULTRA</span></td>
         <td style="color:var(--text2);font-size:12px">Frontier tasks, deep domain expertise</td>
-        <td class="price-cell"><span class="price-in">$0.060</span> / 1M tokens</td>
-        <td class="price-cell"><span class="price-out">$0.300</span> / 1M tokens</td>
+        <td class="price-cell"><span class="price-in">$6.00</span> / 1M tokens</td>
+        <td class="price-cell"><span class="price-out">$30.00</span> / 1M tokens</td>
         <td style="font-family:var(--mono);font-size:12px;color:var(--text2)">512K</td>
         <td style="font-family:var(--mono);font-size:11px;color:var(--amber)">⬡ Powerful</td>
       </tr>
@@ -571,9 +571,9 @@ function updateSummary() {
   // Breakdown
   const bd = document.getElementById('creditBreakdown');
   const rows = [
-    { label:'NexGen Flash', icon:'⚡', color:'#00CFFF', rate:0.003,   unit:'1M input tokens' },
-    { label:'NexGen Pro',   icon:'◈', color:'#8B5CF6', rate:0.015,   unit:'1M input tokens' },
-    { label:'NexGen Ultra', icon:'⬡', color:'#FBBF24', rate:0.06,    unit:'1M input tokens' },
+    { label:'NexGen Flash', icon:'⚡', color:'#00CFFF', rate:0.30,   unit:'1M input tokens' },
+    { label:'NexGen Pro',   icon:'◈', color:'#8B5CF6', rate:1.50,   unit:'1M input tokens' },
+    { label:'NexGen Ultra', icon:'⬡', color:'#FBBF24', rate:6.00,    unit:'1M input tokens' },
     { label:'Embeddings',   icon:'∿', color:'#22D3A5', rate:0.001,   unit:'1M tokens' },
   ];
   bd.innerHTML = rows.map(r => {
