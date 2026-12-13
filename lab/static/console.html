@@ -657,6 +657,7 @@ textarea.ce-code::placeholder{color:var(--muted)}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/code-runner.js"></script>
+<script src="/nx-workbench.js"></script>
 <script>
 /* NexGen helpers — must be defined before any script that calls them */
 function getNexGenKey()  { return localStorage.getItem('nexgen_api_key')||''; }
@@ -1082,6 +1083,8 @@ function openNexgenCfg(){
       <button class="wb-btn" id="wbBtnBatch" onclick="wbSection('batch',this)">&#9654; Batch Jobs</button>
       <button class="wb-btn" id="wbBtnTrain" onclick="wbSection('train',this)">&#129504; Model Training</button>
       <button class="wb-btn" id="wbBtnMLOps" onclick="wbSection('pipelinesreal',this)">&#9881; MLOps Pipelines</button>
+      <button class="wb-btn" id="wbBtnNotebook" onclick="wbSection('notebook',this)">&#128211; Notebook</button>
+      <button class="wb-btn" id="wbBtnShell" onclick="wbSection('shell',this)">&#9000; Terminal</button>
       <div style="flex:1"></div>
       <button class="wb-btn" onclick="wbRun()">&#9654; Run All</button>
     </div>
@@ -1201,6 +1204,32 @@ function openNexgenCfg(){
             </div>
           </div>
           <div id="batchJobsContent"></div>
+        </div>
+      </div>
+
+      <!-- NOTEBOOK SECTION -->
+      <div class="ng-section" id="wb-notebook">
+        <div class="ng-page">
+          <div class="ng-page-header">
+            <div>
+              <div class="ng-page-title">&#128211; Notebook</div>
+              <div class="ng-page-sub">Run Python in your browser: prepare data, evaluate models and start training jobs with the <code>nexgen</code> helper. Variables persist between cells. GPU training itself runs on the GPU you start in Model Training.</div>
+            </div>
+          </div>
+          <div id="nbRoot"></div>
+        </div>
+      </div>
+
+      <!-- TERMINAL SECTION -->
+      <div class="ng-section" id="wb-shell">
+        <div class="ng-page">
+          <div class="ng-page-header">
+            <div>
+              <div class="ng-page-title">&#9000; Terminal</div>
+              <div class="ng-page-sub">A real Python session plus <code>nexgen</code> commands for your datasets, training jobs, GPUs and credit. Not a Linux shell.</div>
+            </div>
+          </div>
+          <div id="shRoot"></div>
         </div>
       </div>
 
@@ -4058,11 +4087,11 @@ async function revokeKey(id){
 
 // WORKBENCH
 var _wbItems=[
-  {id:'wb1',title:'NexChat Greeting',icon:'&#x1F4AC;',status:'ok',prompt:'You are NexChat Enterprise. Greet the user professionally and ask how you can help.',expected:'Professional greeting',ms:234,tok:128},
-  {id:'wb2',title:'Clinical DDx (Cardio)',icon:'&#x1F3E5;',status:'ok',prompt:'58M, dyspnoea, raised JVP, bilateral oedema. Provide top 3 diagnoses with reasoning.',expected:'CHF in top 3',ms:1842,tok:512},
+  {id:'wb1',title:'NexChat Greeting',icon:'&#x1F4AC;',status:'idle',prompt:'You are NexChat Enterprise. Greet the user professionally and ask how you can help.',expected:'Professional greeting',ms:0,tok:0},
+  {id:'wb2',title:'Clinical DDx (Cardio)',icon:'&#x1F3E5;',status:'idle',prompt:'58M, dyspnoea, raised JVP, bilateral oedema. Provide top 3 diagnoses with reasoning.',expected:'CHF in top 3',ms:0,tok:0},
   {id:'wb3',title:'Mine Safety Alert',icon:'&#x26CF;',status:'idle',prompt:'Slope displacement 3.2mm/day (trigger 2.5mm). What immediate actions are required?',expected:'Evacuation recommendation',ms:0,tok:0},
   {id:'wb4',title:'Python API Code Gen',icon:'&#x1F40D;',status:'idle',prompt:'Write a Python function that calls the NexGen chat API with exponential backoff retry logic.',expected:'Valid Python with error handling',ms:0,tok:0},
-  {id:'wb5',title:'JSON Mode Test',icon:'{}',status:'err',prompt:'Return JSON: {"patient":{"age":number,"complaint":string},"diagnosis":string}. Patient: 58M chest pain.',expected:'Valid JSON output',ms:892,tok:214},
+  {id:'wb5',title:'JSON Mode Test',icon:'{}',status:'idle',prompt:'Return JSON: {"patient":{"age":number,"complaint":string},"diagnosis":string}. Patient: 58M chest pain.',expected:'Valid JSON output',ms:0,tok:0},
 ];
 var _wbSel=null,_wbSec='tests';
 
@@ -4129,13 +4158,15 @@ function updateWBSummary(){
 async function wbRunItem(id){
   var item=_wbItems.find(function(i){return i.id===id;});if(!item)return;
   var key=getNexGenKey();
-  if(!key){toast('Connect API key first','err');openM('apiM');return;}
+  var _wbTok=null,_wbOrg=getActiveOrg();
+  if(!key){_wbTok=await getSupabaseAccessToken();if(!_wbTok||!_wbOrg){toast('Sign in and select an organization (or connect an API key) first','err');return;}}
   item.status='run';item.ms=0;item.tok=0;renderWBList();renderWBCanvas();
   var t0=Date.now();
   try{
     var url=getBackendUrl()+'/v1/console/chat/completions';
-    var hdrs={'Content-Type':'application/json','x-api-key':key};
-    var body={model:document.getElementById('wbModel').value,max_tokens:1024,system:'You are NexGen Ultra by Corverxis Technologies.',messages:[{role:'user',content:item.prompt}]};
+    var hdrs={'Content-Type':'application/json'};
+    if(key)hdrs['Authorization']='Bearer '+key;else{hdrs['Authorization']='Bearer '+_wbTok;hdrs['x-nexgen-org']=_wbOrg.id;}
+    var body={model:document.getElementById('wbModel').value,max_tokens:1024,system:'You are NexGen by Corverxis Technologies.',messages:[{role:'user',content:item.prompt}]};
     var resp=await fetch(url,{method:'POST',headers:hdrs,body:JSON.stringify(body)});
     var d=await resp.json();
     item.ms=Date.now()-t0;
@@ -4146,8 +4177,6 @@ async function wbRunItem(id){
   toast('Test "'+(item.title)+'" '+(item.status==='ok'?'passed':'failed'),item.status==='ok'?'ok':'err');
 }
 async function wbRun(){
-  var key=getNexGenKey();
-  if(!key){toast('Connect API key first','err');openM('apiM');return;}
   for(var i=0;i<_wbItems.length;i++)await wbRunItem(_wbItems[i].id);
   toast('All tests complete','ok');
 }
@@ -4516,6 +4545,8 @@ wbSection = function(key, btn) {
     if (key === 'train') renderTrainJobs();
     if (key === 'pipelinesreal') { loadPipelines(); }
     if (key === 'batch') { loadBatchJobs(); }
+    if (key === 'notebook' && window.wbNotebookInit) wbNotebookInit();
+    if (key === 'shell' && window.wbShellInit) wbShellInit();
     return;
   }
   // Restore standard panels for tests/evals/finetune/batch
