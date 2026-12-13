@@ -2512,12 +2512,10 @@ var CE_QUICK = [
   'Async parallel API calls',
 ];
 (function(){
-  // Wipe ALL localStorage — prevents any cached system prompts or modes
+  // Only drop stale cached prompt/mode values. Never clear everything: that erased saved chats (nc_t),
+  // the current tab, the chosen model, the active organization and usage stats on every page load.
   try{
-    var keep={'nc_key':getNexGenKey(),'nc_u':localStorage.getItem('nc_u')};
-    localStorage.clear();
-    if(keep['nc_key'])// key managed internally
-    if(keep['nc_u'])localStorage.setItem('nc_u',keep['nc_u']);
+    ['nc_sys','nc_mode','nc_system','nc_prompt'].forEach(function(k){localStorage.removeItem(k);});
   }catch(e){}
 
   // Force system prompt and mode
