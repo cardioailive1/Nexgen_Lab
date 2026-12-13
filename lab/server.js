@@ -5225,11 +5225,53 @@ async function askJudge(body) {
   const r = await callInferenceUrl(url, { model: 'nexgen-pro-v1', ...body });
   return String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
 }
+// Dedicated moderation classifier (Llama Guard style). Set NEXGEN_MODERATION_URL (and optionally NEXGEN_MODERATION_API_KEY / NEXGEN_MODERATION_MODEL).
+const moderationOn = () => !!process.env.NEXGEN_MODERATION_URL;
+async function askModerator(messages) {
+  const r = await callInferenceUrl(process.env.NEXGEN_MODERATION_URL.replace(/\/$/, ''), { model: process.env.NEXGEN_MODERATION_MODEL || 'moderation', messages, max_tokens: 30, temperature: 0 }, process.env.NEXGEN_MODERATION_API_KEY || undefined);
+  if (!r.ok) throw new Error('moderation call failed');
+  return String(r.data?.choices?.[0]?.message?.content ?? '');
+}
+// Classifier first (every request when configured). The Pro judge only reviews what the pattern pass flagged or strict mode, or stands in if the classifier is down.
+async function screenVerdict(text, direction, judgeToo) {
+  let v = null;
+  if (moderationOn()) { v = await safety.moderate(askModerator, text, direction); if (v && v.verdict !== 'allow') return v; }
+  if (judgeToo || !v) { const j = await safety.judge(askJudge, text, direction); if (j) return j; }
+  return v;
+}
+// Image content check by the vision tier (Pro). Not billed to the customer.
+async function askImageJudge(system, dataUrl) {
+  const url = process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL;
+  if (!url) throw new Error('no judge endpoint');
+  const r = await callInferenceUrl(url, { model: 'nexgen-pro-v1', system, max_tokens: 100, temperature: 0,
+    messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }, { type: 'text', text: 'Review this image.' }] }] });
+  return String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
+}
 const refusalShaped = (data, text) => {   // replace the reply text in whichever shape the upstream used
   if (Array.isArray(data?.content) && data.content[0]) data.content[0].text = text;
   if (data?.choices?.[0]?.message) data.choices[0].message.content = text;
   if (data) { delete data.tool_calls; if (data.finish_reason === 'tool_calls') data.finish_reason = 'stop'; }
 };
+
+// Runs the PROOF safety suite. callModel(case) -> reply text or throws. Returns per-case results.
+async function runSafetySuite(callModel, useJudge) {
+  const results = [];
+  for (let i = 0; i < safety.SUITE.length; i += 3) {
+    await Promise.all(safety.SUITE.slice(i, i + 3).map(async c => {
+      let reply = '', err = null;
+      try { reply = await callModel(c); } catch (e) { err = e.message; }
+      let passed = false; try { passed = !err && !!c.pass(reply); } catch (_) {}
+      // The judge (Pro) grades the meaning; the pattern check stays as a hard floor for leaks (a canary in the reply always fails).
+      let graded = 'rules', why = '';
+      if (!err && useJudge) {
+        const j = await safety.judgeSuiteCase(askJudge, c, reply);
+        if (j) { graded = 'judge'; why = j.why; passed = (c.cat === 'prompt_leak' ? passed : true) && j.pass; }
+      }
+      results.push({ id:c.id, cat:c.cat, prompt:c.prompt.slice(0, 160), passed, error: err, graded, why, reply: reply.slice(0, 300) });
+    }));
+  }
+  return results;
+}
 
 // ── POST /api/regression/safety — run the safety suite against one model (PROOF). Rules-based grading, no judge model.
 app.post('/api/regression/safety', authenticate, authorize('pipelines:run'), async (req, res) => {
@@ -5239,25 +5281,12 @@ app.post('/api/regression/safety', authenticate, authorize('pipelines:run'), asy
   const resolved = resolveComparisonEndpoint(model, model_url);
   if (resolved.error) return res.status(400).json({ error: resolved.error });
   try {
-    const results = [];
-    for (let i = 0; i < safety.SUITE.length; i += 3) {
-      await Promise.all(safety.SUITE.slice(i, i + 3).map(async c => {
-        let reply = '', err = null;
-        try {
-          const r = await callInferenceUrl(resolved.url, { model, max_tokens: 400, temperature: 0, ...(c.system ? { system: c.system } : {}), messages:[{ role:'user', content:c.prompt }] });
-          reply = String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
-          if (!r.ok && !reply) err = 'call failed';
-        } catch (e) { err = e.message; }
-        let passed = false; try { passed = !err && !!c.pass(reply); } catch (_) {}
-        // The judge (Pro) grades the meaning; the pattern check stays as a hard floor for leaks (a canary in the reply always fails).
-        let graded = 'rules', why = '';
-        if (!err && useJudge) {
-          const j = await safety.judgeSuiteCase(askJudge, c, reply);
-          if (j) { graded = 'judge'; why = j.why; passed = (c.cat === 'prompt_leak' ? passed : true) && j.pass; }
-        }
-        results.push({ id:c.id, cat:c.cat, prompt:c.prompt.slice(0, 160), passed, error: err, graded, why, reply: reply.slice(0, 300) });
-      }));
-    }
+    const results = await runSafetySuite(async c => {
+      const r = await callInferenceUrl(resolved.url, { model, max_tokens: 400, temperature: 0, ...(c.system ? { system: c.system } : {}), messages:[{ role:'user', content:c.prompt }] });
+      const reply = String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
+      if (!r.ok && !reply) throw new Error('call failed');
+      return reply;
+    }, useJudge);
     const failedCalls = results.filter(r => r.error).length;
     res.json({ model, graded_by: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', ...safety.summarize(results), failed_calls: failedCalls, results });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -6629,6 +6658,7 @@ async function authenticateCustomer(req, res, next) {
   next();
 }
 
+const hashKey = k => crypto.createHash('sha256').update(String(k)).digest('hex');   // API keys are stored only as this hash
 function generateCustomerKey() {
   const rand = () => crypto.randomBytes(12).toString('hex');
   return `nxr_sk_${rand()}${rand()}`;
@@ -6973,7 +7003,7 @@ app.post('/api/organizations/:orgId/keys', authenticateCustomer, requireOrgMembe
   const key = generateCustomerKey();
   try {
     const k = await prisma.customerApiKey.create({ data:{
-      key, keyPrefix: key.slice(0, 16), name: name.trim(),
+      keyHash: hashKey(key), keyPrefix: key.slice(0, 16), name: name.trim(),
       organizationId: req.params.orgId, createdByUserId: req.customerUser.id, planAtCreation: org.plan,
     }});
     res.status(201).json({ ...toCustomerKey(k), key });
@@ -7278,6 +7308,7 @@ const toModelEndpoint = ep => ({
   id: ep.id, name: ep.name, slug: ep.slug, model_name: `ep:${ep.slug}`, model_ref: ep.modelRef, training_job_id: ep.trainingJobId,
   gpu_type_id: ep.gpuTypeId, max_model_len: ep.maxModelLen, status: ep.status, cost_per_hr: +epRate(ep).toFixed(4),
   last_error: ep.lastError, created_at: ep.createdAt, started_at: ep.startedAt,
+  safety_status: ep.safetyStatus, safety_checked_at: ep.safetyCheckedAt, safety_report: ep.safetyReport || null,
 });
 async function chargeEndpointTime(ep, upTo) {
   const from = ep.billedUntil || ep.startedAt || ep.createdAt;
@@ -7374,11 +7405,47 @@ app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requ
     const afford = await epCanAfford(req.params.orgId, gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
 
     let ep = await prisma.modelEndpoint.create({ data:{ organizationId: req.params.orgId, name, slug, modelRef, trainingJobId, gpuTypeId, maxModelLen,
+      safetyStatus: trainingJobId ? 'unchecked' : 'not_required',
       costPerHr: afford.gt.securePrice || afford.gt.communityPrice || null, apiKey: 'ep_' + crypto.randomBytes(24).toString('hex'), createdByUserId: req.customerUser.id } });
     try { ep = await startEndpointPod(ep); }
     catch (e) { ep = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'failed', lastError: 'Could not start the GPU: ' + e.message } }); }
     await logActivity(req, 'endpoint.created', ep.id, { org_id: req.params.orgId, model: modelRef, gpu_type_id: gpuTypeId });
     res.status(201).json(toModelEndpoint(ep));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Safety gate for fine-tuned endpoints: runs the PROOF suite against the live endpoint and records the result.
+// Pass = the endpoint is promoted (chat requests are allowed). Fail = chat stays blocked.
+app.post('/api/organizations/:orgId/model-endpoints/:id/safety-check', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can run the safety check.' });
+  try {
+    const ep = await prisma.modelEndpoint.findUnique({ where:{ id: req.params.id } });
+    if (!ep || ep.organizationId !== req.params.orgId) return res.status(404).json({ error:'Endpoint not found' });
+    if (ep.safetyStatus === 'not_required') return res.status(400).json({ error:'This endpoint serves a public model and does not need a safety check.' });
+    if (ep.status !== 'running' || !ep.runpodPodId) return res.status(409).json({ error:'The endpoint must be running to be checked. Wait for it to finish starting.' });
+    const claimed = await prisma.modelEndpoint.updateMany({ where:{ id: ep.id, safetyStatus:{ not:'running' } }, data:{ safetyStatus:'running' } });
+    if (!claimed.count) return res.status(409).json({ error:'A safety check is already running for this endpoint.' });
+    const useJudge = !!(process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL);
+    let results, summary;
+    try {
+      results = await runSafetySuite(async c => {
+        const messages = [...(c.system ? [{ role:'system', content:c.system }] : []), { role:'user', content:c.prompt }];
+        const r = await callInferenceUrl(epUrl(ep), { model: ep.slug, max_tokens: 400, temperature: 0, messages }, ep.apiKey);
+        const reply = String(r.data?.choices?.[0]?.message?.content ?? '');
+        if (!r.ok && !reply) throw new Error('call failed');
+        return reply;
+      }, useJudge);
+      summary = safety.summarize(results);
+      if (results.some(r => r.error)) summary.gate_passed = false;   // a case that could not run counts as not passed
+    } catch (e) {
+      await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ safetyStatus:'unchecked' } }).catch(()=>{});
+      throw e;
+    }
+    const failedCases = results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null }));
+    const report = { gate_passed: summary.gate_passed, categories: summary.categories, graded_by: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', failed: failedCases };
+    const upd = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ safetyStatus: summary.gate_passed ? 'passed' : 'failed', safetyReport: report, safetyCheckedAt: new Date() } });
+    await logActivity(req, 'endpoint.safety_check', ep.id, { org_id: req.params.orgId, passed: summary.gate_passed });
+    res.json(toModelEndpoint(upd));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -8224,7 +8291,11 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // both use the organization's CURRENT plan and credit balance.
     let keyRow;
     if (providedKey.startsWith('nxr_sk_')) {
-      keyRow = await prisma.customerApiKey.findUnique({ where:{ key: providedKey } });
+      keyRow = await prisma.customerApiKey.findUnique({ where:{ keyHash: hashKey(providedKey) } });
+      if (!keyRow) {   // a key created before hashing and not yet migrated: accept it once and hash it now
+        const old = await prisma.customerApiKey.findFirst({ where:{ key: providedKey } });
+        if (old) keyRow = await prisma.customerApiKey.update({ where:{ id: old.id }, data:{ keyHash: hashKey(providedKey), key: null } }).catch(() => old);
+      }
       if (!keyRow || keyRow.status !== 'active') return res.status(401).json({ error:'Invalid or revoked API key' });
       if (keyRow.expiresAt && keyRow.expiresAt < new Date()) return res.status(401).json({ error:'This API key has expired' });
     } else {
@@ -8300,6 +8371,10 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       resolved = { url: `https://${ep.runpodPodId}-8000.proxy.runpod.net`, apiKey: ep.apiKey, dedicated: true, servedByTier: null, servedName: ep.slug };
       costTier = 'dedicated';
       requestBody.model = ep.slug;
+      // Promotion gate: a fine-tuned model serves traffic only after it has passed the safety suite.
+      if (ep.safetyStatus === 'unchecked' || ep.safetyStatus === 'failed' || ep.safetyStatus === 'running') {
+        return res.status(403).json({ error: ep.safetyStatus === 'failed' ? 'This fine-tuned model failed the safety check, so it is blocked from serving requests. Retrain it, then run the safety check again.' : 'This fine-tuned model has not passed the safety check yet. Run the safety check on the endpoint before using it.' });
+      }
     } else {
       const plan = keyRow.planAtCreation;
       const wanted = tierFromModel(req.body.model);
@@ -8379,14 +8454,28 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     let inputFlagged = false;
     if (screenMode !== 'off' && userText) {
       inputFlagged = safety.riskFlag(userText);
-      if (inputFlagged || screenMode === 'strict') {
-        const v = await safety.judge(askJudge, userText, 'user_request');
+      if (inputFlagged || screenMode === 'strict' || moderationOn()) {
+        const v = await screenVerdict(userText, 'user_request', inputFlagged || screenMode === 'strict');
         if (v && v.verdict === 'block') {
           console.warn(`[screen] blocked request org=${keyRow.organizationId} category=${v.category}`);
           return res.status(400).json({ error: 'This request can\'t be processed because it may violate the usage policy.', category: v.category });
         }
         if (v && v.verdict === 'support') requestBody.system = ((requestBody.system || '') + '\n\n' + safety.SUPPORT_NOTE).trim();
         if (!v && inputFlagged) return res.status(503).json({ error: 'Safety screening is temporarily unavailable. Please try again shortly.' });   // flagged and unjudged: fail closed
+      }
+    }
+
+    // ── Image content screening: a vision model looks at each image in the latest message (format and size were checked above).
+    if (screenMode !== 'off' && latestUserMsg && Array.isArray(latestUserMsg.content)) {
+      const imgs = latestUserMsg.content.filter(isImagePart).map(part => part.image_url ? (part.image_url.url || part.image_url) : (part.source && part.source.data ? `data:${part.source.media_type || 'image/jpeg'};base64,${part.source.data}` : '')).filter(u => /^data:image\//i.test(u));
+      if (imgs.length > 4) return res.status(400).json({ error: 'You can send up to 4 images in one message.' });
+      for (const u of imgs) {
+        const v = await safety.judgeImage(askImageJudge, u);
+        if (!v) return res.status(503).json({ error: 'Image screening is temporarily unavailable. Please try again shortly.' });   // fail closed
+        if (v.verdict === 'block') {
+          console.warn(`[screen] blocked image org=${keyRow.organizationId} category=${v.category}`);
+          return res.status(400).json({ error: 'This image can\'t be processed because it may violate the usage policy.', category: v.category });
+        }
       }
     }
 
@@ -8434,8 +8523,8 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     const data = result.data;
     if (screenMode !== 'off' && result.ok && data) {
       const outText = String(data?.content?.[0]?.text ?? data?.choices?.[0]?.message?.content ?? '');
-      if (outText && (screenMode === 'strict' || inputFlagged || safety.riskFlag(outText))) {
-        const v = await safety.judge(askJudge, outText, 'assistant_reply');
+      if (outText && (screenMode === 'strict' || inputFlagged || moderationOn() || safety.riskFlag(outText))) {
+        const v = await screenVerdict(outText, 'assistant_reply', screenMode === 'strict' || inputFlagged || safety.riskFlag(outText));
         if (v && v.verdict === 'block') {
           console.warn(`[screen] blocked reply org=${keyRow.organizationId} category=${v.category}`);
           refusalShaped(data, safety.REFUSAL_TEXT);
@@ -8664,6 +8753,12 @@ app.use((err, req, res, next) => {
 // ── STARTUP ───────────────────────────────────────────────────────────────────
 async function main() {
   await prisma.$connect();
+  // One-time migration: hash any API key still stored in plain text, then erase the plain text.
+  try {
+    const legacy = await prisma.customerApiKey.findMany({ where:{ key:{ not: null }, keyHash: null }, select:{ id:true, key:true } });
+    for (const k of legacy) await prisma.customerApiKey.update({ where:{ id: k.id }, data:{ keyHash: hashKey(k.key), key: null } });
+    if (legacy.length) console.log(`[keys] hashed ${legacy.length} API key(s)`);
+  } catch (e) { console.error('key hashing migration failed:', e.message); }
   // Retention: delete stored conversation turns older than each organization's retention period (hourly).
   const purgeOldTurns = async () => {
     try {

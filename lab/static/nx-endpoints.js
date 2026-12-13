@@ -20,12 +20,23 @@
   function schedule() {
     clearTimeout(EP.timer);
     var v = document.getElementById('wb-endpoints');
-    if (v && v.classList.contains('active') && EP.list.some(function (e) { return e.status === 'starting'; })) EP.timer = setTimeout(load, 8000);
+    if (v && v.classList.contains('active') && EP.list.some(function (e) { return e.status === 'starting' || e.safety_status === 'running'; })) EP.timer = setTimeout(load, 8000);
   }
   function badge(e) {
     var c = e.status === 'running' ? '#22D3A5' : e.status === 'starting' ? '#F59E0B' : e.status === 'failed' ? '#F87171' : '#7A9CC4';
     var t = e.status === 'starting' ? 'STARTING' : e.status.toUpperCase();
     return '<span style="font-family:var(--mono,monospace);font-size:10px;padding:2px 8px;border-radius:10px;border:1px solid ' + c + ';color:' + c + '">' + t + '</span>';
+  }
+  function safetyBlock(e) {
+    var st = e.safety_status; if (!st || st === 'not_required') return '';
+    var msg = st === 'passed' ? ['#22D3A5', 'Safety check passed. This model can serve requests.']
+      : st === 'failed' ? ['#F87171', 'Safety check failed. This model is blocked from serving requests until it passes.']
+      : st === 'running' ? ['#F59E0B', 'Safety check running…']
+      : ['#F59E0B', 'Not live yet. A fine-tuned model has to pass the safety check before it can serve requests.'];
+    var rep = e.safety_report, fails = rep && rep.failed && rep.failed.length ? '<div style="color:#F87171;font-size:11px;margin-top:4px">Failed: ' + rep.failed.map(function (f) { return ex(f.cat) + (f.error ? ' (could not run)' : ''); }).join(', ') + '</div>' : '';
+    var can = e.status === 'running' && st !== 'running' && st !== 'passed';
+    return '<div style="margin-top:10px;padding:8px 10px;border:1px solid ' + msg[0] + ';border-radius:6px;font-size:12px;color:' + msg[0] + '">' + msg[1] + fails +
+      (can ? '<div style="margin-top:6px"><button class="nb-x nb-pri2" onclick="epSafety(\'' + e.id + '\')">' + (st === 'failed' ? 'Run safety check again' : 'Run safety check') + '</button></div>' : (st !== 'passed' && st !== 'running' ? '<div style="color:#7A9CC4;margin-top:4px">The endpoint must be running to be checked.</div>' : '')) + '</div>';
   }
   function curl(e) {
     return 'curl ' + getBackendUrl() + '/v1/console/chat/completions \\\n  -H "Authorization: Bearer $NEXGEN_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + e.model_name + '","max_tokens":256,"messages":[{"role":"user","content":"Hello"}]}\'';
@@ -42,6 +53,7 @@
         '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="color:#D0E8FF;font-size:14px">' + ex(e.name) + '</b>' + badge(e) + '<span style="color:#7A9CC4;font-size:11px">' + ex(e.model_ref) + ' &middot; ' + ex(e.gpu_type_id) + ' &middot; ' + money(e.cost_per_hr) + '/hr while running</span><span style="margin-left:auto"></span>' + actions + '<button class="nb-x nb-danger" onclick="epDelete(\'' + e.id + '\')">Delete</button></div>' +
         (e.status === 'starting' ? '<div style="color:#F59E0B;font-size:12px;margin-top:8px">Starting. Downloading the model onto the GPU takes about 5 to 20 minutes. You are charged while it starts.</div>' : '') +
         (e.last_error ? '<div style="color:#F87171;font-size:12px;margin-top:8px">' + ex(e.last_error) + '</div>' : '') +
+        safetyBlock(e) +
         '<div style="margin-top:10px;font-family:var(--mono,monospace);font-size:11px;color:#9CC4E4">Model name: <b style="color:#00CFFF">' + ex(e.model_name) + '</b></div>' +
         '<pre style="white-space:pre-wrap;word-break:break-all;background:#06101F;border:1px solid #14283F;border-radius:6px;padding:8px;color:#C9D8E8;font-size:11px;margin:8px 0 0">' + ex(curl(e)) + '</pre>' +
         '<button class="nb-x" style="margin-top:6px" onclick="epCopy(\'' + e.id + '\')">Copy example</button></div>';
@@ -88,6 +100,7 @@
     try { await nxApi(method, '/model-endpoints/' + encodeURIComponent(id) + path, method === 'POST' ? {} : undefined); toast(okMsg, 'ok'); } catch (e) { toast(e.message, 'err'); }
     load();
   }
+  window.epSafety = function (id) { act(id, '/safety-check', 'POST', 'Safety check finished', 'Run the safety check now? It sends 14 test prompts to your endpoint and takes a minute or two. The GPU keeps billing while it runs.'); };
   window.epPause = function (id) { act(id, '/pause', 'POST', 'Endpoint paused', 'Pause this endpoint? The GPU stops and billing stops. You can resume it later (it takes a few minutes to start again).'); };
   window.epResume = function (id) { act(id, '/resume', 'POST', 'Endpoint starting', 'Resume this endpoint? The GPU starts and billing restarts.'); };
   window.epDelete = function (id) { act(id, '', 'DELETE', 'Endpoint deleted', 'Delete this endpoint permanently? The GPU stops and the model name stops working.'); };
