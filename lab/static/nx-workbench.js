@@ -409,7 +409,7 @@
   };
 
   // ═════════════════════════════ JUPYTERLAB (on the GPU) ═════════════════════════════
-  var JL = { jobs: [], sel: '', info: null, timer: null, loadedFor: null, msg: '' };
+  var JL = { jobs: [], sel: '', info: null, timer: null, loadedFor: null, msg: '', tool: 'lab', codeLoaded: false };
   function jlEl() { return document.getElementById('jlRoot'); }
   async function jlLoad() {
     try { var all = await gApi('GET', '/training-jobs'); JL.jobs = all.filter(function (j) { return j.runpod_pod_id && !j.gpu_terminated_at; }); }
@@ -438,15 +438,18 @@
     var job = JL.jobs.filter(function (j) { return j.id === JL.sel; })[0] || JL.jobs[0], inf = JL.info;
     var bar = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select class="nb-sel" onchange="jlPick(this.value)">' + JL.jobs.map(function (j) { return '<option value="' + ex(j.id) + '"' + (j.id === JL.sel ? ' selected' : '') + '>' + ex(j.name) + '</option>'; }).join('') + '</select>' +
       '<span style="color:#7A9CC4;font-size:11px">' + ex(job.gpu_type_id || '') + (inf && inf.cost_per_hr ? ' &middot; charged $' + Number(inf.cost_per_hr).toFixed(2) + '/hr to your credits' : '') + '</span><span style="margin-left:auto"></span>' +
-      (inf && inf.url ? '<button class="nb-x" onclick="window.open(JL.info.url,\'_blank\',\'noopener\')">Open in new tab</button>' : '') +
+      (inf && inf.ready ? '<button class="nb-x' + (JL.tool === 'lab' ? ' nb-pri2' : '') + '" onclick="jlTool(\'lab\')">JupyterLab</button><button class="nb-x' + (JL.tool === 'code' ? ' nb-pri2' : '') + '" onclick="jlTool(\'code\')">VS Code</button>' : '') +
+      (inf && inf.url ? '<button class="nb-x" onclick="window.open(JL.tool===\'code\'&&JL.info.vscode_url?JL.info.vscode_url:JL.info.url,\'_blank\',\'noopener\')">Open in new tab</button>' : '') +
       '<button class="nb-x" onclick="jlLoad()">Refresh</button><button class="nb-x nb-danger" onclick="jlStop()">Stop GPU</button></div>';
     var body;
     if (JL.msg) body = '<div style="color:#F87171;font-size:12px;margin:8px 0">' + ex(JL.msg) + '</div>';
     else if (!inf || !inf.ready) body = '<div style="border:1px dashed #1B3050;border-radius:8px;padding:28px;color:#9CC4E4;font-size:13px;text-align:center">Starting JupyterLab on your GPU. This usually takes 1 to 3 minutes the first time&hellip;<div style="color:#4A6C84;font-size:11px;margin-top:6px">This page checks every few seconds.</div></div>';
     else {
-      if (JL.loadedFor !== inf.url) { JL.loadedFor = inf.url; JL.frameUrl = inf.url; }
-      body = '<iframe id="jlFrame" src="' + ex(JL.frameUrl) + '" referrerpolicy="no-referrer" allow="clipboard-read; clipboard-write" style="width:100%;height:calc(100vh - 300px);min-height:480px;border:1px solid #1B3050;border-radius:8px;background:#fff"></iframe>' +
-        '<div style="color:#4A6C84;font-size:11px;margin-top:6px">If the window stays blank or asks you to sign in, use Open in new tab.</div>';
+      if (JL.loadedFor !== inf.url) { JL.loadedFor = inf.url; JL.frameUrl = inf.url; JL.codeLoaded = false; }
+      var fs = 'width:100%;height:calc(100vh - 300px);min-height:480px;border:1px solid #1B3050;border-radius:8px;background:#fff';
+      body = '<iframe id="jlFrame" src="' + ex(JL.frameUrl) + '" referrerpolicy="no-referrer" allow="clipboard-read; clipboard-write" style="' + fs + (JL.tool === 'lab' ? '' : ';display:none') + '"></iframe>' +
+        '<iframe id="jlCode" ' + (JL.codeLoaded ? 'src="' + ex(inf.vscode_url || '') + '" ' : '') + 'referrerpolicy="no-referrer" allow="clipboard-read; clipboard-write" style="' + fs + (JL.tool === 'code' ? '' : ';display:none') + '"></iframe>' +
+        '<div style="color:#4A6C84;font-size:11px;margin-top:6px">VS Code (with Python and Jupyter notebook support) opens the same files as JupyterLab. The first time, it needs a minute to install. If a window stays blank or asks you to sign in, use Open in new tab.</div>';
     }
     // keep the iframe element (and the user's session in it) alive across refreshes
     var cur = document.getElementById('jlFrame');
@@ -454,6 +457,14 @@
     el.innerHTML = '<div id="jlBar">' + bar + '</div>' + body;
   }
   window.JLX = JL; window.jlLoad = jlLoad;
+  window.jlTool = function (t) {
+    JL.tool = t;
+    var a = document.getElementById('jlFrame'), c = document.getElementById('jlCode');
+    if (t === 'code' && c && !c.getAttribute('src') && JL.info && JL.info.vscode_url) { c.src = JL.info.vscode_url; JL.codeLoaded = true; }
+    if (a) a.style.display = t === 'lab' ? '' : 'none';
+    if (c) c.style.display = t === 'code' ? '' : 'none';
+    var bar = document.getElementById('jlBar'); if (bar) jlRender();
+  };
   window.jlPick = function (id) { JL.sel = id; JL.info = null; JL.loadedFor = null; JL.frameUrl = null; jlRender(); jlPoll(); };
   window.jlStop = async function () {
     if (!JL.sel || !confirm('Stop this GPU now? JupyterLab closes and billing stops. Files on the GPU machine are deleted unless you saved them elsewhere.')) return;
