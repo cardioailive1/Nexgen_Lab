@@ -924,6 +924,7 @@ model Organization {
   apiKeys     CustomerApiKey[]
   datasets    CustomerDataset[]
   trainingJobs CustomerTrainingJob[]
+  modelEndpoints ModelEndpoint[]
   agents      Agent[]
   deployments Deployment[]
   sessions    CustomerSession[]
@@ -1344,4 +1345,30 @@ model UsageEvent {
 
   @@index([organizationId, source, createdAt])
   @@map("usage_events")
+}
+
+// A dedicated inference endpoint: one customer-chosen model served by vLLM on its own GPU. Billed by GPU time (like training GPUs).
+model ModelEndpoint {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  slug           String                                   // callers use model "ep:<slug>"
+  modelRef       String   @map("model_ref")                // public Hugging Face model id, e.g. "mistralai/Mistral-7B-Instruct-v0.3"
+  trainingJobId  String?  @map("training_job_id")          // set when the model came from one of the organization's fine-tuning jobs
+  gpuTypeId      String   @map("gpu_type_id")
+  maxModelLen    Int      @default(8192) @map("max_model_len")
+  status         String   @default("starting")             // "starting" | "running" | "paused" | "failed"
+  runpodPodId    String?  @map("runpod_pod_id")
+  costPerHr      Float?   @map("cost_per_hr")              // RunPod's price; the customer is charged this x GPU_MARKUP
+  billedUntil    DateTime? @map("billed_until")
+  apiKey         String   @map("api_key")                  // the key vLLM requires; only the server ever holds it
+  lastError      String?  @map("last_error")
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  startedAt      DateTime? @map("started_at")
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+  @@map("model_endpoints")
 }
