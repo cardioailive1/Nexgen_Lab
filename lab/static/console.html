@@ -2946,6 +2946,18 @@ function nxShowProposals(msgEl,props){
 }
 
 // ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
+async function nxSetOverage(on){
+  var org=getActiveOrg();if(!org)return;
+  var t=await getSupabaseAccessToken();if(!t){toast('Sign in first','err');return;}
+  try{
+    var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id,{method:'PATCH',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:JSON.stringify({chat_overage:!!on})});
+    var d=await r.json().catch(function(){return{};});
+    if(!r.ok){toast(d.error||'Could not save','err');renderUsageView();return;}
+    for(var i=0;i<_orgs.length;i++)if(_orgs[i].id===d.id)_orgs[i]=d;
+    toast(on?'Chat will use credits when you reach your limit':'Chat will pause at your limit','ok');
+    renderUsageView();
+  }catch(e){toast('Network error','err');}
+}
 async function nxRefreshUsage(){
   var el=document.getElementById('usageChip');if(!el)return;
   try{
@@ -2956,6 +2968,7 @@ async function nxRefreshUsage(){
     var d=await r.json(),parts=[];
     (d.windows||[]).forEach(function(w){var left=Math.max(0,Math.round((1-w.used/w.limit)*100));parts.push((w.name==='5h'?'5h':'week')+': '+left+'% left');});
     el.textContent=parts.length?'Usage — '+parts.join(' · '):'Usage — unlimited';
+    if((d.windows||[]).some(function(w){return w.used>=w.limit;})&&org.chat_overage)el.textContent+=' · using credits';
     el.title='Requests/min '+d.requests_per_minute+' · concurrent '+d.concurrent+' · max reply '+d.max_tokens+' tokens';
   }catch(_e){}
 }
@@ -3718,7 +3731,14 @@ function renderUsageView() {
        }).join(''))
   + '</div>';
 
-  el.innerHTML = nxPlansHtml(org.plan) + balanceHtml + presetsHtml + historyHtml;
+  var ovOn = !!org.chat_overage;
+  var overageHtml = '<div class="key-card" style="margin-bottom:16px">'
+    + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Extra usage</div>'
+    + '<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="orgOverage" '+(ovOn?'checked ':'')+'onchange="nxSetOverage(this.checked)" style="margin-top:3px"/>'
+    + '<span style="font-size:12px;color:#D0E8FF;line-height:1.5">Use credits when I reach my limit<br><span style="font-size:11px;color:var(--muted,#4A6C84)">When your 5-hour or weekly chat allowance runs out, chat keeps working and is charged to your credit balance at the per-token rates. When the balance reaches $0, chat pauses until your allowance resets. Off by default.</span></span></label>'
+    + (ovOn && _creditBalance<=0 ? '<div style="font-family:var(--mono);font-size:10px;color:#F59E0B;margin-top:8px">&#9888; Turned on, but your balance is $0. Add credits below.</div>' : '')
+  + '</div>';
+  el.innerHTML = nxPlansHtml(org.plan) + balanceHtml + overageHtml + presetsHtml + historyHtml;
 }
 
 var _agents = [];
