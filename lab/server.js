@@ -8385,7 +8385,11 @@ app.get('/pricing', (req, res) => {
 app.get('/console', (req, res) => res.sendFile(path.join(__dirname, 'static', 'console.html')));
 
 // ── Lab SPA catch-all ─────────────────────────────────────────────────────────
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'static', 'index.html')));
+app.get('*', (req, res) => {
+  // A missing page (for example /nexchat.html) must not fall through to the internal Lab.
+  if (/\.[a-z0-9]{2,5}$/i.test(req.path)) return res.status(404).send('Not found.');
+  res.sendFile(path.join(__dirname, 'static', 'index.html'));
+});
 
 // ── ERROR HANDLER ─────────────────────────────────────────────────────────────
 app.use((err, req, res, next) => {
