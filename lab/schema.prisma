@@ -957,7 +957,8 @@ model OrganizationMember {
 
 model CustomerApiKey {
   id             String   @id @default(cuid())
-  key            String   @unique                          // the real, full nxr_sk_... value
+  key            String?  @unique                          // legacy plain-text value; emptied once the key is hashed
+  keyHash        String?  @unique @map("key_hash")         // SHA-256 of the nxr_sk_... value — the only form stored now
   keyPrefix      String   @map("key_prefix")                 // first ~16 chars, safe to display after creation
   name           String
   organizationId String   @map("organization_id")
@@ -1363,6 +1364,9 @@ model ModelEndpoint {
   costPerHr      Float?   @map("cost_per_hr")              // RunPod's price; the customer is charged this x GPU_MARKUP
   billedUntil    DateTime? @map("billed_until")
   apiKey         String   @map("api_key")                  // the key vLLM requires; only the server ever holds it
+  safetyStatus   String   @default("not_required") @map("safety_status")   // fine-tuned models: unchecked | running | passed | failed; public models: not_required
+  safetyReport   Json?    @map("safety_report")
+  safetyCheckedAt DateTime? @map("safety_checked_at")
   lastError      String?  @map("last_error")
   createdByUserId String? @map("created_by_user_id")
   createdAt      DateTime @default(now()) @map("created_at")
