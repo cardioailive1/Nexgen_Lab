@@ -383,7 +383,7 @@
     h += '</div>';
     el.innerHTML = h;
   }
-  window.GPUX = GPU; window.gpuRender = gpuRender;
+  window.GPUX = GPU; window.gpuRender = gpuRender; window.nxApi = gApi;
   window.gpuToggle = function () { GPU.open = !GPU.open; GPU.boot = null; if (GPU.open) { GPU.msg = ''; gpuRender(); gpuLoad(); } else gpuRender(); };
   window.gpuPick = function (id) { GPU.pickJob = GPU.pickJob === id ? null : id; gpuRender(); };
   window.gpuCreate = async function () {

@@ -658,6 +658,7 @@ textarea.ce-code::placeholder{color:var(--muted)}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/code-runner.js"></script>
 <script src="/nx-workbench.js"></script>
+<script src="/nx-endpoints.js"></script>
 <script>
 /* NexGen helpers — must be defined before any script that calls them */
 function getNexGenKey()  { return localStorage.getItem('nexgen_api_key')||''; }
@@ -1086,6 +1087,7 @@ function openNexgenCfg(){
       <button class="wb-btn" id="wbBtnNotebook" onclick="wbSection('notebook',this)">&#128211; Notebook</button>
       <button class="wb-btn" id="wbBtnShell" onclick="wbSection('shell',this)">&#9000; Terminal</button>
       <button class="wb-btn" id="wbBtnJupyter" onclick="wbSection('jupyter',this)">&#129514; JupyterLab (GPU)</button>
+      <button class="wb-btn" id="wbBtnEndpoints" onclick="wbSection('endpoints',this)">&#128640; Endpoints</button>
       <div style="flex:1"></div>
       <button class="wb-btn" onclick="wbRun()">&#9654; Run All</button>
     </div>
@@ -1234,6 +1236,19 @@ function openNexgenCfg(){
             </div>
           </div>
           <div id="jlRoot"></div>
+        </div>
+      </div>
+
+      <!-- ENDPOINTS SECTION -->
+      <div class="ng-section" id="wb-endpoints">
+        <div class="ng-page">
+          <div class="ng-page-header">
+            <div>
+              <div class="ng-page-title">&#128640; Endpoints <span class="ng-badge ng-badge-beta" style="font-size:10px;vertical-align:middle">GPU</span></div>
+              <div class="ng-page-sub">Deploy a model on its own GPU and call it with the NexGen API. Billed by the hour from your credits while it runs; pause it to stop billing.</div>
+            </div>
+          </div>
+          <div id="epRoot"></div>
         </div>
       </div>
 
@@ -4565,6 +4580,7 @@ wbSection = function(key, btn) {
     if (key === 'notebook' && window.wbNotebookInit) wbNotebookInit();
     if (key === 'shell' && window.wbShellInit) wbShellInit();
     if (key === 'jupyter' && window.wbJupyterInit) wbJupyterInit();
+    if (key === 'endpoints' && window.wbEndpointsInit) wbEndpointsInit();
     return;
   }
   // Restore standard panels for tests/evals/finetune/batch

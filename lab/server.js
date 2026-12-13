@@ -6658,7 +6658,7 @@ function isRunpodUrl(url) {
   return /^https:\/\/api\.runpod\.ai\/v2\/[a-zA-Z0-9]+\/?$/.test((url || '').replace(/\/$/, ''));
 }
 
-async function callInferenceUrl(url, requestBody) {
+async function callInferenceUrl(url, requestBody, apiKeyOverride) {
   if (isRunpodUrl(url)) {
     const base = url.replace(/\/$/, '');
     const runpodApiKey = process.env.RUNPOD_API_KEY;
@@ -6690,7 +6690,8 @@ async function callInferenceUrl(url, requestBody) {
 
   // Optional shared key for self-hosted inference servers (vLLM --api-key / training/serve_vision.py).
   const directHeaders = { 'Content-Type': 'application/json' };
-  if (process.env.NEXGEN_INFERENCE_API_KEY) directHeaders['Authorization'] = `Bearer ${process.env.NEXGEN_INFERENCE_API_KEY}`;
+  if (apiKeyOverride) directHeaders['Authorization'] = `Bearer ${apiKeyOverride}`;
+  else if (process.env.NEXGEN_INFERENCE_API_KEY) directHeaders['Authorization'] = `Bearer ${process.env.NEXGEN_INFERENCE_API_KEY}`;
   const resp = await fetch(`${url}/v1/chat/completions`, {
     method: 'POST', headers: directHeaders, body: JSON.stringify(requestBody),
   });
@@ -7040,6 +7041,7 @@ async function gpuBillingTick() {
         console.warn(`[gpu] stopped job ${job.id}: organization ${job.organizationId} is out of credit`);
       }
     }
+    await endpointBillingTick();
   } catch (e) { console.error('gpu billing tick failed:', e.message); }
 }
 
@@ -7259,6 +7261,151 @@ app.get('/api/organizations/:orgId/training-jobs/:id/jupyter', authenticateCusto
     let ready = false;
     try { const r = await fetch(`${base}/api/status?token=${job.jupyterToken}`, { signal: AbortSignal.timeout(6000) }); ready = r.ok; } catch (_) {}
     res.json({ ready, url: `${base}/lab?token=${job.jupyterToken}`, vscode_url: `${base}/vscode/?token=${job.jupyterToken}`, gpu: job.gpuTypeId, cost_per_hr: gpuBilledRate(job), started_at: job.gpuProvisionedAt });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+
+// ═════════════════════════════════════════════════════════════════════════════
+// MODEL ENDPOINTS — a customer deploys a Hugging Face model on its own GPU (vLLM on RunPod), like Hugging Face Inference
+// Endpoints. Callers use the normal Console API with model "ep:<slug>". Billed by GPU time (RunPod price x GPU_MARKUP) from the
+// organization's credit, every 5 minutes and when paused; the endpoint pauses by itself when credit cannot cover the next interval.
+// ═════════════════════════════════════════════════════════════════════════════
+const EP_PORT = 8000;
+const EP_START_TIMEOUT_MS = 25 * 60e3;
+const epRate = ep => (ep.costPerHr || 0) * GPU_MARKUP;
+const epUrl = ep => `https://${ep.runpodPodId}-${EP_PORT}.proxy.runpod.net`;
+const toModelEndpoint = ep => ({
+  id: ep.id, name: ep.name, slug: ep.slug, model_name: `ep:${ep.slug}`, model_ref: ep.modelRef, training_job_id: ep.trainingJobId,
+  gpu_type_id: ep.gpuTypeId, max_model_len: ep.maxModelLen, status: ep.status, cost_per_hr: +epRate(ep).toFixed(4),
+  last_error: ep.lastError, created_at: ep.createdAt, started_at: ep.startedAt,
+});
+async function chargeEndpointTime(ep, upTo) {
+  const from = ep.billedUntil || ep.startedAt || ep.createdAt;
+  const hours = Math.max(0, (upTo - from) / 3600e3), cost = +(hours * epRate(ep)).toFixed(6);
+  if (cost <= 0) return 0;
+  const claimed = await prisma.modelEndpoint.updateMany({ where:{ id: ep.id, billedUntil: ep.billedUntil || null }, data:{ billedUntil: upTo } });
+  if (!claimed.count) return 0;
+  await prisma.$transaction([
+    prisma.organization.update({ where:{ id: ep.organizationId }, data:{ creditBalance:{ decrement: cost } } }),
+    prisma.creditTransaction.create({ data:{ organizationId: ep.organizationId, type:'usage', amountUsd: -cost, description: `Endpoint ${ep.name} · ${ep.gpuTypeId} · ${Math.round(hours * 60)} min` } }),
+  ]);
+  return cost;
+}
+async function stopEndpointPod(ep, status, lastError) {
+  if (ep.runpodPodId) {
+    await chargeEndpointTime(ep, new Date());
+    try { await terminateRunpodPod(ep.runpodPodId); } catch (e) { if (!/not found|does not exist|no pod/i.test(e.message)) throw e; }
+  }
+  return prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status, runpodPodId: null, billedUntil: null, lastError: lastError || null } });
+}
+async function startEndpointPod(ep) {
+  const startArgs = `--model ${ep.modelRef} --served-model-name ${ep.slug} --api-key ${ep.apiKey} --max-model-len ${ep.maxModelLen} --host 0.0.0.0 --port ${EP_PORT}`;
+  const pod = await provisionRunpodPod({ name: `endpoint-${ep.organizationId}-${ep.id}`, gpuTypeId: ep.gpuTypeId, imageName: 'vllm/vllm-openai:latest',
+    containerDiskInGb: 40, volumeInGb: 60, ports: `${EP_PORT}/http`, dockerArgs: startArgs, envVars: { VLLM_API_KEY: ep.apiKey } });
+  const now = new Date();
+  return prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'starting', runpodPodId: pod.id, costPerHr: pod.costPerHr || ep.costPerHr, startedAt: now, billedUntil: now, lastError: null } });
+}
+// Look at a starting endpoint and move it to running (or failed) as appropriate.
+async function refreshEndpoint(ep) {
+  if (ep.status !== 'starting' || !ep.runpodPodId) return ep;
+  let ok = false;
+  try { const r = await fetch(`${epUrl(ep)}/health`, { signal: AbortSignal.timeout(6000) }); ok = r.ok; } catch (_) {}
+  if (ok) return prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'running' } });
+  if (Date.now() - (ep.startedAt || ep.createdAt).getTime() > EP_START_TIMEOUT_MS) return stopEndpointPod(ep, 'failed', 'The model did not start within 25 minutes (wrong model id, not enough GPU memory, or a gated model). The GPU was stopped.');
+  return ep;
+}
+async function endpointBillingTick() {
+  const eps = await prisma.modelEndpoint.findMany({ where:{ runpodPodId:{ not: null }, status:{ in:['starting','running'] } } });
+  for (let ep of eps) {
+    ep = await refreshEndpoint(ep); if (!ep.runpodPodId) continue;
+    const from = ep.billedUntil || ep.startedAt || ep.createdAt;
+    if (Date.now() - from.getTime() >= GPU_BILL_EVERY_MS) await chargeEndpointTime(ep, new Date());
+    const org = await prisma.organization.findUnique({ where:{ id: ep.organizationId }, select:{ creditBalance:true } });
+    if (!org || org.creditBalance < epRate(ep) * (GPU_BILL_EVERY_MS / 3600e3)) {
+      await stopEndpointPod(ep, 'paused', 'Paused because your credit ran out. Add credits, then resume.');
+      console.warn(`[endpoint] paused ${ep.id}: organization ${ep.organizationId} is out of credit`);
+    }
+  }
+}
+async function epAdmin(req, res) {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) { res.status(403).json({ error:'Only admins and owners can manage endpoints.' }); return null; }
+  const ep = await prisma.modelEndpoint.findUnique({ where:{ id: req.params.id } });
+  if (!ep || ep.organizationId !== req.params.orgId) { res.status(404).json({ error:'Endpoint not found' }); return null; }
+  return ep;
+}
+async function epCanAfford(orgId, gpuTypeId) {
+  const types = await listRunpodGPUTypes(); const gt = types.find(t => t.id === gpuTypeId);
+  if (!gt) return { error:'That GPU type is not available.', status:400 };
+  const hourly = (gt.securePrice || gt.communityPrice || 0) * GPU_MARKUP;
+  const org = await prisma.organization.findUnique({ where:{ id: orgId }, select:{ creditBalance:true } });
+  if (!(org.creditBalance >= hourly + 1)) return { error:`Not enough credit. This GPU costs about $${hourly.toFixed(2)}/hr; add at least $${Math.ceil(hourly + 1)} of credits in the Usage tab.`, status:402 };
+  return { gt, hourly };
+}
+
+app.get('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    let eps = await prisma.modelEndpoint.findMany({ where:{ organizationId: req.params.orgId }, orderBy:{ createdAt:'desc' } });
+    eps = await Promise.all(eps.map(e => refreshEndpoint(e).catch(() => e)));
+    res.json(eps.map(toModelEndpoint));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can deploy endpoints — this spends real money.' });
+  try {
+    const org = await prisma.organization.findUnique({ where:{ id: req.params.orgId }, select:{ plan:true } });
+    if (!canOrgTrain(org.plan)) return res.status(403).json({ error:'Endpoints are not available on this plan. Upgrade to deploy one.' });
+    const name = String(req.body.name || '').trim().slice(0, 60);
+    if (!name) return res.status(400).json({ error:'name is required' });
+    const slug = String(req.body.slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(slug)) return res.status(400).json({ error:'Choose a name with letters or numbers (at least 2 characters).' });
+    let modelRef = String(req.body.model_ref || '').trim(), trainingJobId = null;
+    if (req.body.training_job_id) {
+      const job = await prisma.customerTrainingJob.findUnique({ where:{ id: String(req.body.training_job_id) } });
+      if (!job || job.organizationId !== req.params.orgId) return res.status(404).json({ error:'Training job not found' });
+      if (!job.checkpointUri) return res.status(400).json({ error:'That training job has no saved model yet.' });
+      modelRef = job.checkpointUri; trainingJobId = job.id;
+    }
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(modelRef)) return res.status(400).json({ error:'Model must be a public Hugging Face model id like "org/model-name".' });
+    const gpuTypeId = String(req.body.gpu_type_id || '');
+    if (!gpuTypeId) return res.status(400).json({ error:'gpu_type_id is required' });
+    const maxModelLen = [2048, 4096, 8192, 16384, 32768].includes(Number(req.body.max_model_len)) ? Number(req.body.max_model_len) : 8192;
+    if (await prisma.modelEndpoint.findUnique({ where:{ organizationId_slug: { organizationId: req.params.orgId, slug } } })) return res.status(409).json({ error:`You already have an endpoint named "${slug}".` });
+    const afford = await epCanAfford(req.params.orgId, gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
+
+    let ep = await prisma.modelEndpoint.create({ data:{ organizationId: req.params.orgId, name, slug, modelRef, trainingJobId, gpuTypeId, maxModelLen,
+      costPerHr: afford.gt.securePrice || afford.gt.communityPrice || null, apiKey: 'ep_' + crypto.randomBytes(24).toString('hex'), createdByUserId: req.customerUser.id } });
+    try { ep = await startEndpointPod(ep); }
+    catch (e) { ep = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'failed', lastError: 'Could not start the GPU: ' + e.message } }); }
+    await logActivity(req, 'endpoint.created', ep.id, { org_id: req.params.orgId, model: modelRef, gpu_type_id: gpuTypeId });
+    res.status(201).json(toModelEndpoint(ep));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/organizations/:orgId/model-endpoints/:id/pause', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const ep = await epAdmin(req, res); if (!ep) return;
+    if (ep.status === 'paused') return res.json(toModelEndpoint(ep));
+    res.json(toModelEndpoint(await stopEndpointPod(ep, 'paused')));   // bills the time used, then stops the GPU
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/organizations/:orgId/model-endpoints/:id/resume', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const ep = await epAdmin(req, res); if (!ep) return;
+    if (ep.runpodPodId) return res.status(409).json({ error:'This endpoint is already running.' });
+    const afford = await epCanAfford(req.params.orgId, ep.gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
+    try { res.json(toModelEndpoint(await startEndpointPod(ep))); }
+    catch (e) { res.status(502).json({ error:'Could not start the GPU: ' + e.message }); }
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.delete('/api/organizations/:orgId/model-endpoints/:id', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const ep = await epAdmin(req, res); if (!ep) return;
+    if (ep.runpodPodId) await stopEndpointPod(ep, 'paused');
+    await prisma.modelEndpoint.delete({ where:{ id: ep.id } });
+    res.json({ deleted: ep.id });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -8144,6 +8291,15 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       requestBody.system = agent.systemPrompt;
       if (requestBody.temperature === undefined) requestBody.temperature = agent.temperature;
       if (requestBody.max_tokens === undefined) requestBody.max_tokens = agent.maxTokens;
+    } else if (/^ep:/i.test(String(req.body.model || ''))) {
+      // A dedicated endpoint the organization deployed (Workbench > Endpoints). Scoped to the caller's own organization.
+      const ep = await prisma.modelEndpoint.findUnique({ where:{ organizationId_slug: { organizationId: keyRow.organizationId, slug: String(req.body.model).slice(3).trim().toLowerCase() } } });
+      if (!ep) return res.status(404).json({ error:'Endpoint not found. Check the model name (ep:<slug>) in Workbench > Endpoints.' });
+      if (ep.status === 'paused') return res.status(409).json({ error:'This endpoint is paused. Resume it in Workbench > Endpoints.' });
+      if (ep.status !== 'running' || !ep.runpodPodId) return res.status(503).json({ error: ep.status === 'failed' ? 'This endpoint failed to start. See Workbench > Endpoints.' : 'This endpoint is still starting. Try again in a minute or two.' });
+      resolved = { url: `https://${ep.runpodPodId}-8000.proxy.runpod.net`, apiKey: ep.apiKey, dedicated: true, servedByTier: null, servedName: ep.slug };
+      costTier = 'dedicated';
+      requestBody.model = ep.slug;
     } else {
       const plan = keyRow.planAtCreation;
       const wanted = tierFromModel(req.body.model);
@@ -8201,7 +8357,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     const rate = limits.checkRate(keyRow.organizationId, orgForBalance.plan);
     if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return res.status(429).json({ error: rate.why + ` Try again in ${rate.retryAfter}s.` }); }
     let chatOverage = false;
-    if (keyRow.virtual) {
+    if (keyRow.virtual && !resolved.dedicated) {
       const wins = await limits.usageWindows(prisma, keyRow.organizationId, orgForBalance.plan);
       const full = wins.find(w => w.used >= w.limit);
       if (full && orgForBalance.chatOverage && orgForBalance.creditBalance > 0) {
@@ -8252,16 +8408,24 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (ghConn && ghConn.organizationId !== keyRow.organizationId) ghConn = null;   // never cross tenants
     }
 
+    // A dedicated endpoint speaks plain OpenAI chat format (no top-level "system"), and answers with prompt_/completion_tokens.
+    const upstream = (b) => {
+      if (!resolved.dedicated) return callInferenceUrl(resolved.url, b);
+      const nb = { ...b, model: resolved.servedName }; const msgs = Array.isArray(nb.messages) ? nb.messages.slice() : [];
+      if (nb.system) msgs.unshift({ role: 'system', content: String(nb.system) });
+      delete nb.system; nb.messages = msgs;
+      return callInferenceUrl(resolved.url, nb, resolved.apiKey).then(r => { const u = r.data && r.data.usage; if (u && u.input_tokens == null) { u.input_tokens = u.prompt_tokens || 0; u.output_tokens = u.completion_tokens || 0; } return r; });
+    };
     let result;
     limits.acquire(keyRow.organizationId);
     try {
       if (ghConn) {
         if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with GitHub access yet.' });
-        result = await githubIntegration.runAgentLoop({ structured, conn: ghConn, agent: agentForGithub, orgId: keyRow.organizationId, requestBody, prisma, call: b => callInferenceUrl(resolved.url, b) });
+        result = await githubIntegration.runAgentLoop({ structured, conn: ghConn, agent: agentForGithub, orgId: keyRow.organizationId, requestBody, prisma, call: b => upstream(b) });
       } else if (structuredPlan) {
-        result = await structured.run(structuredPlan, requestBody, b => callInferenceUrl(resolved.url, b));
+        result = await structured.run(structuredPlan, requestBody, b => upstream(b));
       } else {
-        result = await callInferenceUrl(resolved.url, requestBody);
+        result = await upstream(requestBody);
       }
     } catch (e) {
       if (e instanceof githubIntegration.GithubError) return res.status(e.status).json({ error: e.message });
@@ -8285,7 +8449,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // separately, which also matters since the two are priced differently).
     const inputTokens = data?.usage?.input_tokens || 0;
     const outputTokens = data?.usage?.output_tokens || 0;
-    const callCost = (result.ok || result.passStatus) ? calculateCallCost(costTier, inputTokens, outputTokens) : 0;
+    const callCost = (!resolved.dedicated && (result.ok || result.passStatus)) ? calculateCallCost(costTier, inputTokens, outputTokens) : 0;   // dedicated endpoints are paid for by GPU time, not tokens
 
     if (!keyRow.virtual) await prisma.customerApiKey.update({ where:{ id:keyRow.id }, data:{
       lastUsedAt: new Date(), usageCalls: { increment: 1 },
@@ -8293,7 +8457,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     }});
     if (deploymentRow) await prisma.deployment.update({ where:{ id:deploymentRow.id }, data:{ callCount:{ increment:1 } } }).catch(()=>{});
 
-    if (result.ok) await prisma.usageEvent.create({ data:{ organizationId:keyRow.organizationId, source: keyRow.virtual ? 'console' : 'api', tier: costTier, points: limits.pointsFor(costTier, inputTokens, outputTokens) } }).catch(e => console.error('usage event:', e.message));
+    if (result.ok && !resolved.dedicated) await prisma.usageEvent.create({ data:{ organizationId:keyRow.organizationId, source: keyRow.virtual ? 'console' : 'api', tier: costTier, points: limits.pointsFor(costTier, inputTokens, outputTokens) } }).catch(e => console.error('usage event:', e.message));
     if (callCost > 0 && (!keyRow.virtual || chatOverage)) {
       await prisma.$transaction([
         prisma.organization.update({ where:{ id:keyRow.organizationId }, data:{ creditBalance:{ decrement:callCost } } }),
