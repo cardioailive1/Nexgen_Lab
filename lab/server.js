@@ -6488,7 +6488,7 @@ async function listRunpodGPUTypes() {
   return result.gpuTypes || [];
 }
 
-async function provisionRunpodPod({ name, gpuTypeId, imageName, envVars, containerDiskInGb, volumeInGb }) {
+async function provisionRunpodPod({ name, gpuTypeId, imageName, envVars, containerDiskInGb, volumeInGb, ports, dockerArgs }) {
   const query = `
     mutation PodFindAndDeployOnDemand($input: PodFindAndDeployOnDemandInput) {
       podFindAndDeployOnDemand(input: $input) {
@@ -6508,7 +6508,8 @@ async function provisionRunpodPod({ name, gpuTypeId, imageName, envVars, contain
     // anyone can ever SSH in and run anything. RunPod's own official images
     // avoid this via their own start.sh; this achieves the same effect
     // regardless of which image is used.
-    dockerArgs: 'sleep infinity',
+    dockerArgs: dockerArgs || 'sleep infinity',
+    ...(ports ? { ports } : {}),
     env: Object.entries(envVars||{}).map(([key,value]) => ({ key, value:String(value) })),
   }};
   const result = await runpodGraphQL(query, variables);
@@ -7001,7 +7002,48 @@ app.patch('/api/organizations/:orgId/keys/:keyId/revoke', authenticateCustomer, 
 // organization membership and plan instead of admin auth.
 // ═════════════════════════════════════════════════════════════════════════════
 
-const TRAINING_ALLOWED_PLANS = ['flash', 'pro', 'ultra', 'enterprise'];
+// ── GPU billing. GPUs run on Corverxis's RunPod account, so the organization is charged for the time its GPUs run:
+// RunPod's hourly price x GPU_MARKUP, deducted from the organization's credit balance every few minutes. When the balance
+// cannot cover the next interval the GPU is stopped automatically, so an idle forgotten GPU can never run up an unpaid bill.
+const GPU_MARKUP = Math.max(1, Number(process.env.GPU_MARKUP) || 1.25);
+const GPU_BILL_EVERY_MS = 5 * 60e3;
+const APP_FRAME_ORIGIN = process.env.APP_FRAME_ORIGIN || 'https://nexgenfrontierlab.com';   // the site allowed to embed JupyterLab in an iframe
+function gpuBilledRate(job) { return (job.costPerHr || 0) * GPU_MARKUP; }
+async function chargeGpuTime(job, upTo) {
+  // Charge from job.gpuBilledUntil to upTo. updateMany with the old value guards against a double charge.
+  const from = job.gpuBilledUntil || job.gpuProvisionedAt; if (!from) return 0;
+  const hours = Math.max(0, (upTo - from) / 3600e3), cost = +(hours * gpuBilledRate(job)).toFixed(6);
+  if (cost <= 0) return 0;
+  const claimed = await prisma.customerTrainingJob.updateMany({ where:{ id:job.id, gpuBilledUntil: job.gpuBilledUntil || null }, data:{ gpuBilledUntil: upTo } });
+  if (!claimed.count) return 0;
+  await prisma.$transaction([
+    prisma.organization.update({ where:{ id: job.organizationId }, data:{ creditBalance:{ decrement: cost } } }),
+    prisma.creditTransaction.create({ data:{ organizationId: job.organizationId, type:'usage', amountUsd: -cost, description: `GPU ${job.gpuTypeId || ''} · ${job.name} · ${Math.round(hours * 60)} min` } }),
+  ]);
+  return cost;
+}
+async function stopJobGpu(job, reason) {
+  await chargeGpuTime(job, new Date());
+  try { await terminateRunpodPod(job.runpodPodId); } catch (e) { if (!/not found|does not exist|no pod/i.test(e.message)) throw e; }
+  return prisma.customerTrainingJob.update({ where:{ id: job.id }, data:{ gpuTerminatedAt: new Date(), status: reason === 'completed' ? 'completed' : 'stopped' } });
+}
+async function gpuBillingTick() {
+  try {
+    const jobs = await prisma.customerTrainingJob.findMany({ where:{ runpodPodId:{ not: null }, gpuTerminatedAt: null } });
+    for (const job of jobs) {
+      const from = job.gpuBilledUntil || job.gpuProvisionedAt || new Date();
+      if (Date.now() - from.getTime() >= GPU_BILL_EVERY_MS) await chargeGpuTime(job, new Date());
+      const org = await prisma.organization.findUnique({ where:{ id: job.organizationId }, select:{ creditBalance:true } });
+      // Stop when the balance cannot pay for the next interval.
+      if (!org || org.creditBalance < gpuBilledRate(job) * (GPU_BILL_EVERY_MS / 3600e3)) {
+        await stopJobGpu(job, 'out_of_credit');
+        console.warn(`[gpu] stopped job ${job.id}: organization ${job.organizationId} is out of credit`);
+      }
+    }
+  } catch (e) { console.error('gpu billing tick failed:', e.message); }
+}
+
+const TRAINING_ALLOWED_PLANS = ['flash', 'pro', 'max', 'ultra', 'team', 'enterprise'];
 function canOrgTrain(plan) { return TRAINING_ALLOWED_PLANS.includes(plan); }
 
 const toCustomerDataset = d => ({
@@ -7117,7 +7159,8 @@ app.get('/api/organizations/:orgId/training-jobs/gpu-types', authenticateCustome
     const types = await listRunpodGPUTypes();
     // Only GPUs that have a price (RunPod also lists unavailable or retired types), cheapest first.
     res.json(types.filter(t => (t.securePrice || t.communityPrice) > 0).sort((x, y) => (x.securePrice || x.communityPrice) - (y.securePrice || y.communityPrice))
-      .map(t => ({ id:t.id, name:t.displayName, memory_gb:t.memoryInGb, price_per_hr_secure:t.securePrice, price_per_hr_community:t.communityPrice })));
+      .map(t => ({ id:t.id, name:t.displayName, memory_gb:t.memoryInGb, price_per_hr_secure:t.securePrice, price_per_hr_community:t.communityPrice,
+        price_per_hr: +((t.securePrice || t.communityPrice) * GPU_MARKUP).toFixed(4) })));   // price_per_hr is what the organization is charged
   } catch (err) { res.status(err.message.includes('RUNPOD_API_KEY') ? 503 : 502).json({ error:err.message }); }
 });
 
@@ -7131,18 +7174,41 @@ app.post('/api/organizations/:orgId/training-jobs/:id/provision-gpu', authentica
     if (!job || job.organizationId !== req.params.orgId) return res.status(404).json({ error:'Job not found' });
     if (job.runpodPodId) return res.status(409).json({ error:'This job already has a GPU pod provisioned.' });
     if (!job.downloadToken) return res.status(400).json({ error:'This job has no config ready yet.' });
+    if (!canOrgTrain((await prisma.organization.findUnique({ where:{ id:req.params.orgId }, select:{ plan:true } })).plan)) return res.status(403).json({ error:'GPUs are not available on this plan. Upgrade to start one.' });
+
+    // Charge-before-use: the organization must be able to pay for at least one hour of this GPU.
+    const types = await listRunpodGPUTypes();
+    const gt = types.find(t => t.id === gpu_type_id);
+    if (!gt) return res.status(400).json({ error:'That GPU type is not available.' });
+    const hourly = (gt.securePrice || gt.communityPrice || 0) * GPU_MARKUP;
+    const orgNow = await prisma.organization.findUnique({ where:{ id:req.params.orgId }, select:{ creditBalance:true } });
+    if (!(orgNow.creditBalance >= hourly + 1)) return res.status(402).json({ error:`Not enough credit. This GPU costs about $${hourly.toFixed(2)}/hr; add at least $${Math.ceil(hourly + 1)} of credits in the Usage tab.` });
 
     const bootstrapCmd = `python -c "import urllib.request; urllib.request.urlretrieve('${buildAppUrl(`/api/organizations/${req.params.orgId}/training-jobs/download/${job.downloadToken}`)}', 'config.yaml')" && pip install -r requirements.txt && python pipeline.py --config config.yaml`;
 
+    // JupyterLab runs on the pod; its secret token is generated here, kept on the job, and only handed out by the /jupyter route.
+    const jupyterToken = crypto.randomBytes(24).toString('hex');
+    // The start script is passed base64-encoded so no quoting survives to be mangled by RunPod's argument handling.
+    const startScript = [
+      'mkdir -p /workspace && cd /workspace',
+      'command -v jupyter >/dev/null || pip install -q jupyterlab',
+      // Only fetch the training config into /workspace; training itself is started by the user from JupyterLab.
+      `python -c "import urllib.request; urllib.request.urlretrieve('${buildAppUrl(`/api/organizations/${req.params.orgId}/training-jobs/download/${job.downloadToken}`)}', 'config.yaml')" || true`,
+      `exec jupyter lab --allow-root --no-browser --ip=0.0.0.0 --port=8888 --ServerApp.token="$JUPYTER_TOKEN" --ServerApp.allow_origin='*' --ServerApp.root_dir=/workspace`
+        + ` --ServerApp.cookie_options='{"SameSite":"None","Secure":true}'`
+        + ` --ServerApp.tornado_settings='{"headers":{"Content-Security-Policy":"frame-ancestors ${APP_FRAME_ORIGIN}"}}'`,
+    ].join('\n');
+    const jupyterCmd = 'bash -c "echo $START_B64 | base64 -d | bash"';
     const pod = await provisionRunpodPod({
-      name: `customer-${req.params.orgId}-${job.id}`, gpuTypeId: gpu_type_id, imageName: 'pytorch/pytorch:2.4.0-cuda12.4-cudnn9-devel',
-      volumeInGb: volumeSizeForTier(job.baseTier),
-      envVars: { ORG_ID: req.params.orgId, JOB_ID: job.id, BOOTSTRAP_CMD: bootstrapCmd },
+      name: `customer-${req.params.orgId}-${job.id}`, gpuTypeId: gpu_type_id, imageName: 'runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04',
+      volumeInGb: volumeSizeForTier(job.baseTier), ports: '8888/http,22/tcp', dockerArgs: jupyterCmd,
+      envVars: { ORG_ID: req.params.orgId, JOB_ID: job.id, BOOTSTRAP_CMD: bootstrapCmd, JUPYTER_TOKEN: jupyterToken, START_B64: Buffer.from(startScript).toString('base64') },
     });
 
+    const startedAt = new Date();
     const updated = await prisma.customerTrainingJob.update({ where:{ id:job.id }, data:{
-      runpodPodId: pod.id, gpuTypeId: gpu_type_id, costPerHr: pod.costPerHr||null,
-      gpuProvisionedAt: new Date(), status:'running', startedAt:new Date(),
+      runpodPodId: pod.id, gpuTypeId: gpu_type_id, costPerHr: pod.costPerHr || (gt.securePrice || gt.communityPrice) || null,
+      gpuProvisionedAt: startedAt, gpuBilledUntil: startedAt, jupyterToken, status:'running', startedAt,
     }});
     await logActivity(req, 'customer_job.gpu_provisioned', job.id, { org_id:req.params.orgId, gpu_type_id, pod_id:pod.id, cost_per_hr:pod.costPerHr });
     res.status(201).json({ ...toCustomerTrainingJob(updated), pod_id:pod.id, bootstrap_command: bootstrapCmd });
@@ -7160,11 +7226,25 @@ app.post('/api/organizations/:orgId/training-jobs/:id/terminate-gpu', authentica
     if (!job || job.organizationId !== req.params.orgId) return res.status(404).json({ error:'Job not found' });
     if (!job.runpodPodId) return res.status(400).json({ error:'This job has no active GPU pod to terminate.' });
 
-    await terminateRunpodPod(job.runpodPodId);
-    const updated = await prisma.customerTrainingJob.update({ where:{ id:job.id }, data:{ gpuTerminatedAt:new Date() } });
+    if (job.gpuTerminatedAt) return res.json(toCustomerTrainingJob(job));
+    const updated = await stopJobGpu(job, 'stopped');   // bills the time used so far, then stops the pod
     await logActivity(req, 'customer_job.gpu_terminated', job.id, { org_id:req.params.orgId, pod_id:job.runpodPodId });
     res.json(toCustomerTrainingJob(updated));
   } catch (err) { res.status(500).json({ error: 'Termination failed: ' + err.message }); }
+});
+
+// ── JupyterLab for a job's GPU. Admins/owners get the URL (it contains the job's secret token); `ready` says whether Jupyter has started.
+app.get('/api/organizations/:orgId/training-jobs/:id/jupyter', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can open JupyterLab.' });
+  try {
+    const job = await prisma.customerTrainingJob.findUnique({ where:{ id:req.params.id } });
+    if (!job || job.organizationId !== req.params.orgId) return res.status(404).json({ error:'Job not found' });
+    if (!job.runpodPodId || job.gpuTerminatedAt || !job.jupyterToken) return res.status(409).json({ error:'This job has no running GPU. Start a GPU first.' });
+    const base = `https://${job.runpodPodId}-8888.proxy.runpod.net`;
+    let ready = false;
+    try { const r = await fetch(`${base}/api/status?token=${job.jupyterToken}`, { signal: AbortSignal.timeout(6000) }); ready = r.ok; } catch (_) {}
+    res.json({ ready, url: `${base}/lab?token=${job.jupyterToken}`, gpu: job.gpuTypeId, cost_per_hr: gpuBilledRate(job), started_at: job.gpuProvisionedAt });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ── Download routes — token-authenticated, no session needed (a RunPod pod
@@ -8415,6 +8495,7 @@ async function main() {
     } catch (e) { console.error('retention purge failed:', e.message); }
   };
   setTimeout(purgeOldTurns, 60e3); setInterval(purgeOldTurns, 3600e3).unref();
+  setTimeout(gpuBillingTick, 30e3); setInterval(gpuBillingTick, 60e3).unref();   // charge running GPUs, stop them when credit runs out
   console.log('PostgreSQL connected');
 
   // Enable pgvector extension and add embedding columns

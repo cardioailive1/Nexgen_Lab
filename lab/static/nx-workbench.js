@@ -339,7 +339,7 @@
     if (!r.ok) throw new Error((d && d.error) || ('Request failed (' + r.status + ')'));
     return d;
   }
-  function gMoney(g) { var v = g.price_per_hr_secure || g.price_per_hr_community || 0; return '$' + Number(v).toFixed(2) + '/hr'; }
+  function gMoney(g) { var v = g.price_per_hr || g.price_per_hr_secure || g.price_per_hr_community || 0; return '$' + Number(v).toFixed(2) + '/hr'; }
   async function gpuLoad() {
     GPU.msg = ''; GPU.typesErr = null;
     try { GPU.jobs = await gApi('GET', '/training-jobs'); } catch (e) { GPU.jobs = []; GPU.msg = e.message; }
@@ -368,7 +368,7 @@
     h += GPU.jobs.map(function (j) {
       var active = j.runpod_pod_id && !j.gpu_terminated_at;
       var line = '<div style="border:1px solid #14283F;border-radius:6px;padding:8px 10px;margin-top:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="color:#D0E8FF;font-size:12px">' + ex(j.name) + '</b><span style="color:#7A9CC4;font-size:11px">' + ex(j.base_tier) + ' &middot; ' + ex(j.status) + (active ? ' &middot; GPU running' + (j.cost_per_hr ? ' $' + Number(j.cost_per_hr).toFixed(2) + '/hr' : '') : '') + '</span><span style="margin-left:auto"></span>';
-      if (active) line += '<button class="nb-x nb-danger" ' + (GPU.busy ? 'disabled' : '') + ' onclick="gpuStop(\'' + j.id + '\')">Stop GPU</button>';
+      if (active) line += '<button class="nb-x" onclick="wbSection(\'jupyter\',document.getElementById(\'wbBtnJupyter\'))">Open JupyterLab</button> <button class="nb-x nb-danger" ' + (GPU.busy ? 'disabled' : '') + ' onclick="gpuStop(\'' + j.id + '\')">Stop GPU</button>';
       else if (!j.gpu_terminated_at) line += '<button class="nb-x" onclick="gpuPick(\'' + j.id + '\')">' + (GPU.pickJob === j.id ? 'Choose a GPU below' : 'Start GPU') + '</button>';
       else line += '<span style="color:#4A6C84;font-size:11px">GPU stopped</span>';
       line += '</div>';
@@ -407,6 +407,60 @@
     catch (e) { GPU.msg = e.message; }
     GPU.busy = false; await gpuLoad();
   };
+
+  // ═════════════════════════════ JUPYTERLAB (on the GPU) ═════════════════════════════
+  var JL = { jobs: [], sel: '', info: null, timer: null, loadedFor: null, msg: '' };
+  function jlEl() { return document.getElementById('jlRoot'); }
+  async function jlLoad() {
+    try { var all = await gApi('GET', '/training-jobs'); JL.jobs = all.filter(function (j) { return j.runpod_pod_id && !j.gpu_terminated_at; }); }
+    catch (e) { JL.jobs = []; JL.msg = e.message; }
+    if (!JL.jobs.some(function (j) { return j.id === JL.sel; })) { JL.sel = JL.jobs[0] ? JL.jobs[0].id : ''; JL.info = null; JL.loadedFor = null; }
+    jlRender(); jlPoll();
+  }
+  async function jlPoll() {
+    clearTimeout(JL.timer);
+    if (!JL.sel || !document.getElementById('jlRoot')) return;
+    try { JL.info = await gApi('GET', '/training-jobs/' + encodeURIComponent(JL.sel) + '/jupyter'); JL.msg = ''; }
+    catch (e) { JL.info = null; JL.msg = e.message; }
+    jlRender();
+    var view = document.getElementById('wb-jupyter');
+    if (view && view.classList.contains('active') && !(JL.info && JL.info.ready)) JL.timer = setTimeout(jlPoll, 5000);
+  }
+  function jlRender() {
+    var el = jlEl(); if (!el) return;
+    if (!JL.jobs.length) {
+      el.innerHTML = '<div style="border:1px solid #1B3050;border-radius:8px;background:#0A1628;padding:20px;max-width:640px"><div style="color:#D0E8FF;font-size:14px;font-weight:600;margin-bottom:6px">No GPU is running</div>' +
+        '<div style="color:#9CC4E4;font-size:12px;line-height:1.7;margin-bottom:14px">JupyterLab runs on a GPU machine you start in Model Training. It has a file browser, notebooks, a real terminal, <code>pip install</code> and PyTorch. The GPU is charged to your organization\'s credit balance by the hour, and it stops by itself when your credit runs out.</div>' +
+        (JL.msg ? '<div style="color:#F87171;font-size:12px;margin-bottom:10px">' + ex(JL.msg) + '</div>' : '') +
+        '<button class="nb-x nb-pri2" onclick="wbSection(\'train\',document.getElementById(\'wbBtnTrain\'))">Start a GPU in Model Training</button> <button class="nb-x" onclick="jlLoad()">Refresh</button></div>';
+      return;
+    }
+    var job = JL.jobs.filter(function (j) { return j.id === JL.sel; })[0] || JL.jobs[0], inf = JL.info;
+    var bar = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select class="nb-sel" onchange="jlPick(this.value)">' + JL.jobs.map(function (j) { return '<option value="' + ex(j.id) + '"' + (j.id === JL.sel ? ' selected' : '') + '>' + ex(j.name) + '</option>'; }).join('') + '</select>' +
+      '<span style="color:#7A9CC4;font-size:11px">' + ex(job.gpu_type_id || '') + (inf && inf.cost_per_hr ? ' &middot; charged $' + Number(inf.cost_per_hr).toFixed(2) + '/hr to your credits' : '') + '</span><span style="margin-left:auto"></span>' +
+      (inf && inf.url ? '<button class="nb-x" onclick="window.open(JL.info.url,\'_blank\',\'noopener\')">Open in new tab</button>' : '') +
+      '<button class="nb-x" onclick="jlLoad()">Refresh</button><button class="nb-x nb-danger" onclick="jlStop()">Stop GPU</button></div>';
+    var body;
+    if (JL.msg) body = '<div style="color:#F87171;font-size:12px;margin:8px 0">' + ex(JL.msg) + '</div>';
+    else if (!inf || !inf.ready) body = '<div style="border:1px dashed #1B3050;border-radius:8px;padding:28px;color:#9CC4E4;font-size:13px;text-align:center">Starting JupyterLab on your GPU. This usually takes 1 to 3 minutes the first time&hellip;<div style="color:#4A6C84;font-size:11px;margin-top:6px">This page checks every few seconds.</div></div>';
+    else {
+      if (JL.loadedFor !== inf.url) { JL.loadedFor = inf.url; JL.frameUrl = inf.url; }
+      body = '<iframe id="jlFrame" src="' + ex(JL.frameUrl) + '" referrerpolicy="no-referrer" allow="clipboard-read; clipboard-write" style="width:100%;height:calc(100vh - 300px);min-height:480px;border:1px solid #1B3050;border-radius:8px;background:#fff"></iframe>' +
+        '<div style="color:#4A6C84;font-size:11px;margin-top:6px">If the window stays blank or asks you to sign in, use Open in new tab.</div>';
+    }
+    // keep the iframe element (and the user's session in it) alive across refreshes
+    var cur = document.getElementById('jlFrame');
+    if (cur && inf && inf.ready && JL.frameUrl === inf.url) { var barEl = document.getElementById('jlBar'); if (barEl) barEl.innerHTML = bar; return; }
+    el.innerHTML = '<div id="jlBar">' + bar + '</div>' + body;
+  }
+  window.JLX = JL; window.jlLoad = jlLoad;
+  window.jlPick = function (id) { JL.sel = id; JL.info = null; JL.loadedFor = null; JL.frameUrl = null; jlRender(); jlPoll(); };
+  window.jlStop = async function () {
+    if (!JL.sel || !confirm('Stop this GPU now? JupyterLab closes and billing stops. Files on the GPU machine are deleted unless you saved them elsewhere.')) return;
+    try { await gApi('POST', '/training-jobs/' + encodeURIComponent(JL.sel) + '/terminate-gpu', {}); toast('GPU stopped', 'ok'); } catch (e) { toast(e.message, 'err'); }
+    JL.sel = ''; JL.info = null; JL.loadedFor = null; JL.frameUrl = null; jlLoad();
+  };
+  window.wbJupyterInit = function () { jlLoad(); };
 
   // ═════════════════════════════ SHELL ═════════════════════════════
   var SH = { kernel: null, hist: [], hi: 0, queue: [], running: false, busyCb: null, booted: false };

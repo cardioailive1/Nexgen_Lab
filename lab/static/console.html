@@ -1085,6 +1085,7 @@ function openNexgenCfg(){
       <button class="wb-btn" id="wbBtnMLOps" onclick="wbSection('pipelinesreal',this)">&#9881; MLOps Pipelines</button>
       <button class="wb-btn" id="wbBtnNotebook" onclick="wbSection('notebook',this)">&#128211; Notebook</button>
       <button class="wb-btn" id="wbBtnShell" onclick="wbSection('shell',this)">&#9000; Terminal</button>
+      <button class="wb-btn" id="wbBtnJupyter" onclick="wbSection('jupyter',this)">&#129514; JupyterLab (GPU)</button>
       <div style="flex:1"></div>
       <button class="wb-btn" onclick="wbRun()">&#9654; Run All</button>
     </div>
@@ -1220,6 +1221,19 @@ function openNexgenCfg(){
             </div>
           </div>
           <div id="nbRoot"></div>
+        </div>
+      </div>
+
+      <!-- JUPYTERLAB SECTION (runs on the GPU) -->
+      <div class="ng-section" id="wb-jupyter">
+        <div class="ng-page">
+          <div class="ng-page-header">
+            <div>
+              <div class="ng-page-title">&#129514; JupyterLab <span class="ng-badge ng-badge-beta" style="font-size:10px;vertical-align:middle">GPU</span></div>
+              <div class="ng-page-sub">A full JupyterLab on the GPU you start in Model Training: notebooks, files, a real terminal and PyTorch. GPU time is charged to your credits.</div>
+            </div>
+          </div>
+          <div id="jlRoot"></div>
         </div>
       </div>
 
@@ -4550,6 +4564,7 @@ wbSection = function(key, btn) {
     if (key === 'batch') { loadBatchJobs(); }
     if (key === 'notebook' && window.wbNotebookInit) wbNotebookInit();
     if (key === 'shell' && window.wbShellInit) wbShellInit();
+    if (key === 'jupyter' && window.wbJupyterInit) wbJupyterInit();
     return;
   }
   // Restore standard panels for tests/evals/finetune/batch
@@ -4670,7 +4685,7 @@ async function loadTrainGpuTypes(force) {
   } catch(err) { _trainGpuTypes = []; _trainGpuError = 'Network error: '+err.message; }
   renderTrainGpuCard();
 }
-function trainGpuPrice(g) { return Number(g.price_per_hr_secure || g.price_per_hr_community || 0); }
+function trainGpuPrice(g) { return Number(g.price_per_hr || g.price_per_hr_secure || g.price_per_hr_community || 0); }
 function renderTrainGpuCard() {
   var el = document.getElementById('trainGpuCard'); if (!el) return;
   var free = _trainJobs.filter(function(j){ return !j.runpod_pod_id && !j.gpu_terminated_at; });
@@ -4705,8 +4720,8 @@ async function trainGpuProvision() {
     var data = await resp.json().catch(function(){return {};});
     if (!resp.ok) { toast(data.error || 'Provisioning failed', 'err'); }
     else {
-      toast('GPU started', 'ok');
-      if (data.bootstrap_command) { try { navigator.clipboard && navigator.clipboard.writeText(data.bootstrap_command); } catch(e) {} alert('GPU provisioned. Run this on the GPU machine to fetch the training config (copied to your clipboard):\n\n'+data.bootstrap_command); }
+      toast('GPU started. Opening JupyterLab…', 'ok');
+      _trainGpuBusy = false; wbSection('jupyter', document.getElementById('wbBtnJupyter')); return;
     }
   } catch(e) { toast('Network error provisioning GPU', 'err'); }
   _trainGpuBusy = false; await renderTrainJobs();
@@ -4729,7 +4744,7 @@ function renderTrainGpuPanel(job) {
       var selected = _trainSelectedGpuType === g.id;
       return '<div style="padding:8px 10px;margin-bottom:6px;border-radius:6px;cursor:pointer;background:'+(selected?'rgba(0,207,255,.1)':'#0A1628')+';border:1px solid '+(selected?'#00CFFF':'#1B3050')+';display:flex;justify-content:space-between" onclick="_trainSelectedGpuType=\''+g.id+'\';renderTrainJobs()">'
         + '<span style="font-family:var(--mono);font-size:10px;color:#D0E8FF">'+ex(g.name)+' ('+g.memory_gb+'GB)</span>'
-        + '<span style="font-family:var(--mono);font-size:10px;color:#00CFFF;font-weight:700">$'+(g.price_per_hr_secure||g.price_per_hr_community||0).toFixed(2)+'/hr</span>'
+        + '<span style="font-family:var(--mono);font-size:10px;color:#00CFFF;font-weight:700">$'+(g.price_per_hr||g.price_per_hr_secure||g.price_per_hr_community||0).toFixed(2)+'/hr</span>'
       + '</div>';
     }).join('');
   return '<div style="margin:0 16px 16px;padding:12px;background:#0A1628;border:1px solid #8B5CF6;border-radius:8px">'
