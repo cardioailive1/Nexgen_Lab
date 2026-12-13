@@ -1118,6 +1118,9 @@ function openNexgenCfg(){
             <div class="ng-stat"><div class="ng-stat-val" id="trainCost">—</div><div class="ng-stat-lbl">Cost/hr Active</div></div>
           </div>
 
+          <!-- GPU provisioning (always visible) -->
+          <div class="ng-card" id="trainGpuCard" style="border-color:rgba(139,92,246,.35)"></div>
+
           <!-- New job form (hidden by default) -->
           <div class="ng-card" id="trainNewForm" style="display:none;border-color:rgba(0,207,255,.2)">
             <div class="ng-card-head">
@@ -4630,7 +4633,7 @@ async function renderTrainJobs() {
     _trainJobs = resp.ok ? await resp.json() : [];
   } catch(e) { _trainJobs = []; }
 
-  if (_trainJobs.length === 0) { el.innerHTML = '<div style="padding:24px;text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted,#4A6C84)">No training jobs yet — configure one above.</div>'; updateTrainStats(); return; }
+  if (_trainJobs.length === 0) { el.innerHTML = '<div style="padding:24px;text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted,#4A6C84)">No training jobs yet — configure one above.</div>'; updateTrainStats(); renderTrainGpuCard(); loadTrainGpuTypes(false); return; }
 
   el.innerHTML = _trainJobs.map(function(j) {
     var statusCls = j.status==='completed' ? 'ng-status-done' : j.status==='running' ? 'ng-status-running' : j.status==='failed' ? 'ng-status-failed' : 'ng-status-queued';
@@ -4651,8 +4654,63 @@ async function renderTrainJobs() {
     + '</div>';
   }).join('');
   updateTrainStats();
+  renderTrainGpuCard(); loadTrainGpuTypes(false);
 }
 
+var _trainGpuLoaded = false, _trainGpuJobSel = '', _trainGpuBusy = false;
+async function loadTrainGpuTypes(force) {
+  if (_trainGpuLoaded && !force) return;
+  var org = getActiveOrg(); if (!org) return;
+  var token = await getSupabaseAccessToken(); if (!token) return;
+  _trainGpuError = null;
+  try {
+    var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/training-jobs/gpu-types', { headers:{ 'Authorization':'Bearer '+token } });
+    if (resp.ok) { _trainGpuTypes = await resp.json(); _trainGpuError = _trainGpuTypes.length ? null : 'No GPU types are available right now.'; _trainGpuLoaded = true; }
+    else { var e = await resp.json().catch(function(){return {};}); _trainGpuTypes = []; _trainGpuError = e.error || ('Request failed ('+resp.status+')'); }
+  } catch(err) { _trainGpuTypes = []; _trainGpuError = 'Network error: '+err.message; }
+  renderTrainGpuCard();
+}
+function trainGpuPrice(g) { return Number(g.price_per_hr_secure || g.price_per_hr_community || 0); }
+function renderTrainGpuCard() {
+  var el = document.getElementById('trainGpuCard'); if (!el) return;
+  var free = _trainJobs.filter(function(j){ return !j.runpod_pod_id && !j.gpu_terminated_at; });
+  var live = _trainJobs.filter(function(j){ return j.runpod_pod_id && !j.gpu_terminated_at; });
+  if (!_trainGpuJobSel || !free.some(function(j){ return j.id === _trainGpuJobSel; })) _trainGpuJobSel = free[0] ? free[0].id : '';
+  var jobOpts = free.length ? free.map(function(j){ return '<option value="'+ex(j.id)+'"'+(j.id===_trainGpuJobSel?' selected':'')+'>'+ex(j.name)+' ('+ex(j.base_tier)+')</option>'; }).join('') : '<option value="">No job without a GPU</option>';
+  var gpuOpts = '<option value="">'+(_trainGpuTypes.length?'Select a GPU…':(_trainGpuError===null&&!_trainGpuLoaded?'Loading GPUs…':'No GPUs available'))+'</option>'
+    + _trainGpuTypes.slice().sort(function(a,b){ return trainGpuPrice(a)-trainGpuPrice(b); }).map(function(g){
+        return '<option value="'+ex(g.id)+'"'+(g.id===_trainSelectedGpuType?' selected':'')+'>'+ex(g.name)+' · '+ex(g.memory_gb)+' GB · $'+trainGpuPrice(g).toFixed(2)+'/hr</option>'; }).join('');
+  var sel = _trainGpuTypes.filter(function(g){ return g.id === _trainSelectedGpuType; })[0];
+  var warn = _trainGpuError ? '<div style="font-family:var(--mono);font-size:11px;color:#F87171;line-height:1.6;margin-bottom:10px">Could not load GPUs: '+ex(_trainGpuError)+(/RUNPOD/i.test(_trainGpuError)?' The server administrator must set RUNPOD_API_KEY in the hosting environment, then redeploy.':'')+'</div>' : '';
+  var liveHtml = live.length ? '<div style="margin-top:12px;border-top:1px solid #1B3050;padding-top:10px"><div style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);letter-spacing:1px;margin-bottom:6px">RUNNING GPUs</div>'
+    + live.map(function(j){ return '<div style="display:flex;gap:10px;align-items:center;padding:6px 0;font-size:12px;color:#D0E8FF"><b>'+ex(j.name)+'</b><span style="color:#7A9CC4">'+ex(j.gpu_type_id||'')+(j.cost_per_hr?' · $'+Number(j.cost_per_hr).toFixed(2)+'/hr':'')+'</span><button class="ng-btn ng-btn-danger" style="margin-left:auto" onclick="terminateTrainGpu(\''+j.id+'\')">&#9210; Stop GPU</button></div>'; }).join('') + '</div>' : '';
+  el.innerHTML = '<div class="ng-card-head"><div class="ng-card-icon" style="background:rgba(139,92,246,.12)">&#128421;</div><div style="flex:1"><div class="ng-card-title">GPU Provisioning</div><div class="ng-card-sub">Pick a job and a GPU. Billing starts when you confirm and continues until you stop the GPU.</div></div>'
+    + '<button class="ng-btn ng-btn-secondary" onclick="loadTrainGpuTypes(true)">&#8635; Reload GPUs</button></div>'
+    + '<div class="ng-card-body">' + warn
+    + '<div class="ng-grid-2"><div><div class="ng-lbl">Training job</div><select class="ce-sel" style="width:100%" id="trainGpuJob" onchange="_trainGpuJobSel=this.value">'+jobOpts+'</select></div>'
+    + '<div><div class="ng-lbl">GPU</div><select class="ce-sel" style="width:100%" id="trainGpuSel" onchange="_trainSelectedGpuType=this.value;renderTrainGpuCard()">'+gpuOpts+'</select></div></div>'
+    + '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="ng-btn ng-btn-primary" '+((!_trainGpuJobSel||!_trainSelectedGpuType||_trainGpuBusy)?'disabled ':'')+'onclick="trainGpuProvision()">&#128640; Provision GPU</button>'
+    + '<span style="font-family:var(--mono);font-size:10px;color:#7A9CC4">'+(sel?'~$'+trainGpuPrice(sel).toFixed(2)+'/hr':(free.length?'':'Create a training job first (+ New Training Job).'))+'</span></div>'
+    + liveHtml + '</div>';
+}
+async function trainGpuProvision() {
+  var jobId = _trainGpuJobSel, g = _trainGpuTypes.filter(function(x){ return x.id === _trainSelectedGpuType; })[0];
+  if (!jobId || !g) { toast('Choose a job and a GPU first', 'err'); return; }
+  if (!confirm('Start a real '+g.name+' GPU now at about $'+trainGpuPrice(g).toFixed(2)+'/hr?\nBilling starts immediately and continues until you stop it.')) return;
+  var org = getActiveOrg(); var token = await getSupabaseAccessToken();
+  _trainGpuBusy = true; renderTrainGpuCard();
+  try {
+    var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/training-jobs/'+jobId+'/provision-gpu', {
+      method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token }, body: JSON.stringify({ gpu_type_id: g.id }) });
+    var data = await resp.json().catch(function(){return {};});
+    if (!resp.ok) { toast(data.error || 'Provisioning failed', 'err'); }
+    else {
+      toast('GPU started', 'ok');
+      if (data.bootstrap_command) { try { navigator.clipboard && navigator.clipboard.writeText(data.bootstrap_command); } catch(e) {} alert('GPU provisioned. Run this on the GPU machine to fetch the training config (copied to your clipboard):\n\n'+data.bootstrap_command); }
+    }
+  } catch(e) { toast('Network error provisioning GPU', 'err'); }
+  _trainGpuBusy = false; await renderTrainJobs();
+}
 function updateTrainStats() {
   var countEl = document.getElementById('trainJobCount');
   var runningEl = document.getElementById('trainRunning');

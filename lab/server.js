@@ -7115,8 +7115,10 @@ app.get('/api/organizations/:orgId/training-jobs', authenticateCustomer, require
 app.get('/api/organizations/:orgId/training-jobs/gpu-types', authenticateCustomer, requireOrgMembership, async (req, res) => {
   try {
     const types = await listRunpodGPUTypes();
-    res.json(types.map(t => ({ id:t.id, name:t.displayName, memory_gb:t.memoryInGb, price_per_hr_secure:t.securePrice, price_per_hr_community:t.communityPrice })));
-  } catch (err) { res.status(500).json({ error:err.message }); }
+    // Only GPUs that have a price (RunPod also lists unavailable or retired types), cheapest first.
+    res.json(types.filter(t => (t.securePrice || t.communityPrice) > 0).sort((x, y) => (x.securePrice || x.communityPrice) - (y.securePrice || y.communityPrice))
+      .map(t => ({ id:t.id, name:t.displayName, memory_gb:t.memoryInGb, price_per_hr_secure:t.securePrice, price_per_hr_community:t.communityPrice })));
+  } catch (err) { res.status(err.message.includes('RUNPOD_API_KEY') ? 503 : 502).json({ error:err.message }); }
 });
 
 app.post('/api/organizations/:orgId/training-jobs/:id/provision-gpu', authenticateCustomer, requireOrgMembership, async (req, res) => {
