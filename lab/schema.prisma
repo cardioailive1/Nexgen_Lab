@@ -1019,6 +1019,8 @@ model CustomerTrainingJob {
   costPerHr        Float?   @map("cost_per_hr")
   gpuProvisionedAt DateTime? @map("gpu_provisioned_at")
   gpuTerminatedAt  DateTime? @map("gpu_terminated_at")
+  gpuBilledUntil   DateTime? @map("gpu_billed_until")   // GPU time is charged to the organization's credit up to this moment
+  jupyterToken     String?  @map("jupyter_token")       // secret for this job's JupyterLab; only returned by the /jupyter endpoint
 
   resultMetrics    Json?    @map("result_metrics")
   checkpointUri    String?  @map("checkpoint_uri")
