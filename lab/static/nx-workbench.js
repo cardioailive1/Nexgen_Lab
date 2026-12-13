@@ -54,7 +54,7 @@
     'self.nx_api=function(m,p,b){return new Promise(function(res){var i=nid++;pend[i]=res;self.postMessage({t:"api",x:{i:i,m:m,p:p,b:b}})})};',
     'async function init(){send("status","Loading Python runtime (first start takes a few seconds)...");',
     ' try{importScripts("' + PYODIDE_URL + '")}catch(e){throw new Error("Could not download the Python runtime from cdn.jsdelivr.net. Check your connection, or whether an ad-blocker or firewall blocks that site.")}',
-    ' py=await loadPyodide();py.setStdout({batched:function(s){send("out",s,cur)}});py.setStderr({batched:function(s){send("err",s,cur)}});',
+    ' py=await loadPyodide({indexURL:"https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"});py.setStdout({batched:function(s){send("out",s,cur)}});py.setStderr({batched:function(s){send("err",s,cur)}});',
     ' await py.runPythonAsync(' + JSON.stringify(HELPER) + ');send("ready","")}',
     'ready=init().catch(function(e){send("fatal",String(e&&e.message||e))});',
     'function clean(m){var t=String(m).trim().split("\\n");var k=-1;for(var i=0;i<t.length;i++){if(t[i].indexOf(\'File "<exec>"\')!==-1){k=i;break}}',
