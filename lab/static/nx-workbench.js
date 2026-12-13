@@ -175,17 +175,31 @@
   function cellById(id) { return NB.cells.filter(function (c) { return c.id === id; })[0]; }
   function setStatus(txt) { var s = document.getElementById('nbStatus'); if (s) s.textContent = txt; }
 
+  function nbFatal(msg) {
+    clearTimeout(NB.watch);
+    var ids = (NB.running ? [NB.running] : []).concat(NB.queue);
+    ids.forEach(function (id) { var c = cellById(id); if (c) { c.out = c.out.filter(function (o) { return o.k !== 'sys'; }); c.out.push({ k: 'err', x: msg }); } });
+    NB.running = null; NB.queue = [];
+    if (NB.kernel) NB.kernel.state = 'dead';
+    setStatus('Python could not start'); var st = document.getElementById('nbStatus'); if (st) st.style.color = '#F87171';
+    if (!ids.length) { var b = document.getElementById('nbBanner'); if (b) { b.style.display = ''; b.textContent = msg; } }
+    renderCells();
+  }
   function ensureKernel() {
     if (NB.kernel && NB.kernel.state !== 'dead') return NB.kernel;
     var host = document.getElementById('nbKernelHost');
     NB.kernel = new Kernel(host, { api: nxBridge, onEvent: nbEvent });
-    setStatus('Kernel starting…');
+    setStatus('Starting Python… the first start downloads about 10 MB and can take 10 to 30 seconds');
+    var st = document.getElementById('nbStatus'); if (st) st.style.color = '';
+    var b = document.getElementById('nbBanner'); if (b) b.style.display = 'none';
+    clearTimeout(NB.watch);
+    NB.watch = setTimeout(function () { if (NB.kernel && NB.kernel.state === 'starting') nbFatal('Python did not start within 60 seconds. Check your internet connection, and make sure cdn.jsdelivr.net is not blocked by an ad-blocker, VPN or company firewall. Then click Restart kernel and run the cell again.'); }, 60000);
     return NB.kernel;
   }
   function nbEvent(d) {
-    if (d.t === 'ready') { setStatus('Kernel ready'); pump(); return; }
+    if (d.t === 'ready') { clearTimeout(NB.watch); setStatus('Python ready'); pump(); return; }
     if (d.t === 'status') { setStatus(d.x); return; }
-    if (d.t === 'fatal') { setStatus('Kernel stopped'); var c = NB.running && cellById(NB.running); if (c) { c.out.push({ k: 'err', x: d.x }); NB.running = null; } NB.queue = []; renderCells(); return; }
+    if (d.t === 'fatal') { nbFatal(d.x); return; }
     var c2 = cellById(d.c); if (!c2) return;
     if (d.t === 'out') c2.out.push({ k: 'out', x: d.x });
     else if (d.t === 'err') c2.out.push({ k: 'err', x: d.x });
@@ -215,6 +229,7 @@
   function mdHtml(src) { return (typeof mdR === 'function') ? mdR(src) : '<pre style="white-space:pre-wrap">' + ex(src) + '</pre>'; }
   function cellHtml(c, i) {
     var run = (NB.running === c.id), queued = NB.queue.indexOf(c.id) >= 0;
+    if (queued && !run && NB.kernel && NB.kernel.state === 'starting' && !c.out.length) c.out = [{ k: 'sys', x: 'Waiting for Python to start…' }];
     var lbl = c.type === 'markdown' ? 'MD' : '[' + (run ? '*' : queued ? '…' : (c.n || ' ')) + ']';
     var outs = c.out.map(function (o) { return '<div class="nb-o nb-o-' + o.k + '">' + ex(o.x) + '</div>'; }).join('');
     var body;
@@ -300,7 +315,7 @@
     host.innerHTML = '<div class="nb-bar"><input class="nb-name" value="' + ex(NB.name) + '" onchange="nbRename(this.value)" aria-label="Notebook name"/>' +
       '<button class="nb-pri" onclick="nbRunAll()">&#9654; Run all</button><button onclick="nbInterrupt()">&#9632; Stop</button><button onclick="nbRestart()">&#8635; Restart kernel</button>' +
       '<button class="nb-pri" onclick="gpuToggle()">&#128421; GPU</button><button onclick="nbNew()">New</button><button onclick="nbExport()">Export .ipynb</button><button onclick="document.getElementById(\'nbImp\').click()">Import</button><input id="nbImp" type="file" accept=".ipynb,application/json" style="display:none" onchange="nbImport(this)"/>' +
-      '<span id="nbStatus">Kernel starts when you run a cell</span></div><div id="nbGpu" style="display:none"></div><div id="nbCells"></div><div id="nbKernelHost" style="display:none"></div>';
+      '<span id="nbStatus">Python starts when you run a cell</span></div><div id="nbBanner" style="display:none;margin-bottom:10px;padding:10px 12px;border:1px solid rgba(248,113,113,.4);border-radius:6px;color:#F87171;font-size:12px"></div><div id="nbGpu" style="display:none"></div><div id="nbCells"></div><div id="nbKernelHost" style="display:none"></div>';
     NB.kernel = null; NB.running = null; NB.queue = [];
     GPU.open = false;
     NB.cells.forEach(function (c) { if (c.type === 'markdown') c.rendered = true; });
