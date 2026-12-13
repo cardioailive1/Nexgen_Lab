@@ -6763,7 +6763,7 @@ function slugify(name) {
 const toOrg = (o, role) => ({
   id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
   website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
-  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
+  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, chat_overage: !!o.chatOverage, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
   address_line1:o.addressLine1||'', address_line2:o.addressLine2||'', city:o.city||'', state:o.state||'', postal_code:o.postalCode||'',
 });
 
@@ -6849,6 +6849,7 @@ app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembershi
   Object.assign(data, profile.data);
   if (req.body.screening_mode !== undefined) { if (!['off','standard','strict'].includes(req.body.screening_mode)) return res.status(400).json({ error:'screening mode must be off, standard or strict.' }); data.screeningMode = req.body.screening_mode; }
   if (req.body.redact_pii !== undefined) data.redactPii = req.body.redact_pii === true;
+  if (req.body.chat_overage !== undefined) data.chatOverage = req.body.chat_overage === true;
   if (req.body.retention_days !== undefined) {
     if (req.body.retention_days === null || req.body.retention_days === '') data.retentionDays = null;
     else { const n = Math.floor(Number(req.body.retention_days)); if (!(n >= 0 && n <= 3650)) return res.status(400).json({ error:'retention days must be between 0 and 3650.' }); data.retentionDays = n; }
@@ -8099,13 +8100,16 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     }
     const rate = limits.checkRate(keyRow.organizationId, orgForBalance.plan);
     if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return res.status(429).json({ error: rate.why + ` Try again in ${rate.retryAfter}s.` }); }
+    let chatOverage = false;
     if (keyRow.virtual) {
       const wins = await limits.usageWindows(prisma, keyRow.organizationId, orgForBalance.plan);
       const full = wins.find(w => w.used >= w.limit);
-      if (full) {
+      if (full && orgForBalance.chatOverage && orgForBalance.creditBalance > 0) {
+        chatOverage = true;   // limit reached, but the org opted in to spend credits for extra chat usage
+      } else if (full) {
         const secs = Math.max(1, Math.ceil((new Date(full.resetsAt) - Date.now()) / 1000));
         res.setHeader('Retry-After', String(secs));
-        return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. Upgrade your plan for more.`, usage: wins });
+        return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. To keep going now, add credits and turn on "Use credits when I reach my limit" in Usage, or upgrade your plan.`, usage: wins });
       }
     }
     if (requestBody.max_tokens === undefined || requestBody.max_tokens > planLimits.maxTokens) requestBody.max_tokens = planLimits.maxTokens;
@@ -8190,12 +8194,12 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     if (deploymentRow) await prisma.deployment.update({ where:{ id:deploymentRow.id }, data:{ callCount:{ increment:1 } } }).catch(()=>{});
 
     if (result.ok) await prisma.usageEvent.create({ data:{ organizationId:keyRow.organizationId, source: keyRow.virtual ? 'console' : 'api', tier: costTier, points: limits.pointsFor(costTier, inputTokens, outputTokens) } }).catch(e => console.error('usage event:', e.message));
-    if (callCost > 0 && !keyRow.virtual) {
+    if (callCost > 0 && (!keyRow.virtual || chatOverage)) {
       await prisma.$transaction([
         prisma.organization.update({ where:{ id:keyRow.organizationId }, data:{ creditBalance:{ decrement:callCost } } }),
         prisma.creditTransaction.create({ data:{
           organizationId: keyRow.organizationId, type:'usage', amountUsd: -callCost,
-          description: `${costTier} · ${inputTokens} in / ${outputTokens} out tokens`,
+          description: `${chatOverage ? 'Chat overage · ' : ''}${costTier} · ${inputTokens} in / ${outputTokens} out tokens`,
         }}),
       ]).catch(err => console.error('Failed to deduct credit balance:', err.message));
     }
