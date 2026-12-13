@@ -2951,6 +2951,30 @@ function entRequest(slug){
   var name=ENT_APPS[slug]||slug;
   window.location.href='mailto:sales@corverxis.com?subject='+encodeURIComponent('Request access: '+name)+'&body='+encodeURIComponent('Hello, I would like a demo or access to '+name+'.');
 }
+function nxCanManage(org){return !org||!org.my_role||org.my_role==='owner'||org.my_role==='admin';}
+function nxAutoReloadHtml(org, canManage){
+  var on=!!org.auto_reload, th=org.auto_reload_threshold||5, am=org.auto_reload_amount||50;
+  function opts(list,cur){return list.map(function(v){return '<option value="'+v+'"'+(Number(cur)===v?' selected':'')+'>$'+v+'</option>';}).join('');}
+  var dis=canManage?'':' disabled';
+  return '<div class="os-f"><label>Auto-reload credits</label><div class="os-v">'
+    +'<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="arOn"'+(on?' checked':'')+dis+'/> Top up my credit balance automatically</label>'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:center"><span>When balance falls below</span><select id="arTh" class="os-inp" style="width:90px"'+dis+'>'+opts([5,10,25,50,100],th)+'</select><span>add</span><select id="arAm" class="os-inp" style="width:90px"'+dis+'>'+opts([25,50,100,250,500,1000],am)+'</select>'
+    +(canManage?'<button class="key-act-btn primary" onclick="nxSaveAutoReload()">Save</button>':'')+'</div>'
+    +'<div class="os-msg" style="margin-top:6px">Your choice is saved now. The card is charged automatically once online payments are switched on. Until then, add credits manually.</div></div></div>';
+}
+async function nxSaveAutoReload(){
+  var org=getActiveOrg();if(!org)return;
+  var t=await getSupabaseAccessToken();if(!t){toast('Sign in first','err');return;}
+  var body={auto_reload:!!document.getElementById('arOn').checked,auto_reload_threshold:Number(document.getElementById('arTh').value),auto_reload_amount:Number(document.getElementById('arAm').value)};
+  try{
+    var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id,{method:'PATCH',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:JSON.stringify(body)});
+    var d=await r.json().catch(function(){return{};});
+    if(!r.ok){toast(d.error||'Could not save','err');return;}
+    for(var i=0;i<_orgs.length;i++)if(_orgs[i].id===d.id)_orgs[i]=d;
+    toast('Auto-reload '+(body.auto_reload?'saved':'turned off'),'ok');
+    renderUsageView();renderOrgView();
+  }catch(e){toast('Network error','err');}
+}
 async function nxSetOverage(on){
   var org=getActiveOrg();if(!org)return;
   var t=await getSupabaseAccessToken();if(!t){toast('Sign in first','err');return;}
@@ -3127,7 +3151,8 @@ function renderOrgView() {
   var billingHtml = '<div class="os-f"><label>Plan</label><div class="os-v"><b>'+ex(planObj.name)+'</b> &middot; '+ex(planObj.price)+ex(planObj.per)
       + ' <a href="#" onclick="var b=document.querySelector(\'.main-tab[onclick*=&quot;usage&quot;]\');if(b)mainTab(\'usage\',b);return false" style="color:#00CFFF">Change plan &rarr;</a></div></div>'
     + '<div class="os-f"><label>Credit balance</label><div class="os-v"><b style="color:'+(billBal<5?'#F59E0B':'#00CFFF')+'">$'+billBal.toFixed(2)+'</b>'
-      + (billBal<5?' <span style="color:#F59E0B">low</span>':'')+' &middot; <a href="#" onclick="var b=document.querySelector(\'.main-tab[onclick*=&quot;usage&quot;]\');if(b)mainTab(\'usage\',b);return false" style="color:#00CFFF">Add credits &rarr;</a></div></div>'
+      + (billBal<5?' <span style="color:#F59E0B">low</span>':'')+'<div style="margin-top:8px"><button class="key-act-btn primary" onclick="var b=document.querySelector(\'.main-tab[onclick*=&quot;usage&quot;]\');if(b)mainTab(\'usage\',b);">+ Add API credits</button></div><div class="os-msg" style="margin-top:6px">API credits pay for calls made with an API key. They are separate from the Console chat allowance (see Extra usage in the Usage tab).</div></div></div>'
+    + nxAutoReloadHtml(org, canManage)
     + '<div class="os-f"><label>API spend, last 30 days</label><div class="os-v">'+((window._billLoaded === org.id) ? '$'+_spend30.toFixed(2) : 'Loading&hellip;')+'</div></div>'
     + '<div class="os-f"><label>Billing email</label><div class="os-v">'+(org.billing_email?ex(org.billing_email):'<span style="color:#7A9CC4">Not set &mdash; add it under Company profile above.</span>')+'</div></div>'
     + '<div class="os-f"><label>Billing address</label><div class="os-v">'+(addrLine?ex(addrLine):'<span style="color:#7A9CC4">Not set &mdash; add it under Primary business address above.</span>')+'</div></div>'
@@ -3737,13 +3762,14 @@ function renderUsageView() {
   + '</div>';
 
   var ovOn = !!org.chat_overage;
+  var reloadCard = '<div class="key-card" style="margin-bottom:16px"><div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Auto-reload</div>'+nxAutoReloadHtml(org, nxCanManage(org))+'</div>';
   var overageHtml = '<div class="key-card" style="margin-bottom:16px">'
     + '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Extra usage</div>'
     + '<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="orgOverage" '+(ovOn?'checked ':'')+'onchange="nxSetOverage(this.checked)" style="margin-top:3px"/>'
     + '<span style="font-size:12px;color:#D0E8FF;line-height:1.5">Use credits when I reach my limit<br><span style="font-size:11px;color:var(--muted,#4A6C84)">When your 5-hour or weekly chat allowance runs out, chat keeps working and is charged to your credit balance at the per-token rates. When the balance reaches $0, chat pauses until your allowance resets. Off by default.</span></span></label>'
     + (ovOn && _creditBalance<=0 ? '<div style="font-family:var(--mono);font-size:10px;color:#F59E0B;margin-top:8px">&#9888; Turned on, but your balance is $0. Add credits below.</div>' : '')
   + '</div>';
-  el.innerHTML = nxPlansHtml(org.plan) + balanceHtml + overageHtml + presetsHtml + historyHtml;
+  el.innerHTML = nxPlansHtml(org.plan) + balanceHtml + overageHtml + presetsHtml + reloadCard + historyHtml;
 }
 
 var _agents = [];

@@ -6763,7 +6763,7 @@ function slugify(name) {
 const toOrg = (o, role) => ({
   id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
   website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
-  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, chat_overage: !!o.chatOverage, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
+  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, auto_reload: !!o.autoReload, auto_reload_amount: o.autoReloadAmount ?? 50, auto_reload_threshold: o.autoReloadThreshold ?? 5, chat_overage: !!o.chatOverage, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
   address_line1:o.addressLine1||'', address_line2:o.addressLine2||'', city:o.city||'', state:o.state||'', postal_code:o.postalCode||'',
 });
 
@@ -6849,6 +6849,9 @@ app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembershi
   Object.assign(data, profile.data);
   if (req.body.screening_mode !== undefined) { if (!['off','standard','strict'].includes(req.body.screening_mode)) return res.status(400).json({ error:'screening mode must be off, standard or strict.' }); data.screeningMode = req.body.screening_mode; }
   if (req.body.redact_pii !== undefined) data.redactPii = req.body.redact_pii === true;
+  if (req.body.auto_reload !== undefined) data.autoReload = req.body.auto_reload === true;
+  if (req.body.auto_reload_amount !== undefined) { const n = Number(req.body.auto_reload_amount); if (!(n >= 5 && n <= 5000)) return res.status(400).json({ error:'Top-up amount must be between $5 and $5,000.' }); data.autoReloadAmount = n; }
+  if (req.body.auto_reload_threshold !== undefined) { const n = Number(req.body.auto_reload_threshold); if (!(n >= 1 && n <= 5000)) return res.status(400).json({ error:'Threshold must be between $1 and $5,000.' }); data.autoReloadThreshold = n; }
   if (req.body.chat_overage !== undefined) data.chatOverage = req.body.chat_overage === true;
   if (req.body.retention_days !== undefined) {
     if (req.body.retention_days === null || req.body.retention_days === '') data.retentionDays = null;
