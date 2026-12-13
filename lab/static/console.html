@@ -1405,14 +1405,14 @@ function openNexgenCfg(){
     <div style="padding:32px 32px 0;max-width:1100px;margin:0 auto">
       <div style="font-family:var(--mono);font-size:9px;color:var(--accent);letter-spacing:3px;text-transform:uppercase;margin-bottom:10px">Corverxis Technologies</div>
       <div style="font-size:clamp(22px,3vw,36px);font-weight:800;letter-spacing:-1.5px;color:var(--text);margin-bottom:10px">Enterprise Applications</div>
-      <div style="font-size:14px;color:var(--dim);max-width:580px;line-height:1.7;margin-bottom:36px">Production-ready AI applications for healthcare, mining, finance, and enterprise operations. Click any app to open it.</div>
+      <div style="font-size:14px;color:var(--dim);max-width:580px;line-height:1.7;margin-bottom:36px">Production-ready AI applications for healthcare, mining, finance, and enterprise operations. Click any app to request a demo or access from our team.</div>
     </div>
 
     <!-- App Grid -->
     <div style="padding:0 32px 32px;max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px">
 
       <!-- NexChat -->
-      <div class="ent-card" onclick="window.open('nexchat.html','_blank')" style="border-color:rgba(0,207,255,.2)">
+      <div class="ent-card" onclick="entRequest('nexchat')" style="border-color:rgba(0,207,255,.2)">
         <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(0,207,255,.1),rgba(0,207,255,.03))">
           <div class="ent-icon" style="background:rgba(0,207,255,.15);border:1px solid rgba(0,207,255,.25)">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3 6C3 4.9 3.9 4 5 4H19C20.1 4 21 4.9 21 6V16C21 17.1 20.1 18 19 18H7L3 22V6Z" stroke="#00CFFF" stroke-width="1.6" fill="rgba(0,207,255,.1)"/><circle cx="8.5" cy="11" r="1.2" fill="#00CFFF"/><circle cx="12" cy="11" r="1.2" fill="#00CFFF"/><circle cx="15.5" cy="11" r="1.2" fill="#00CFFF"/></svg>
@@ -1440,12 +1440,12 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">99.9%</div><div class="ent-stat-l">Uptime</div></div>
             <div class="ent-stat"><div class="ent-stat-v">&lt;400ms</div><div class="ent-stat-l">Latency</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();window.open('nexchat.html','_blank')" style="border-color:rgba(0,207,255,.3);color:var(--accent)">Open &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexchat')" style="border-color:rgba(0,207,255,.3);color:var(--accent)">Request access &#8599;</button>
         </div>
       </div>
 
       <!-- NexAgent -->
-      <div class="ent-card" onclick="window.open('nexagent.html','_blank')" style="border-color:rgba(155,121,255,.2)">
+      <div class="ent-card" onclick="entRequest('nexagent')" style="border-color:rgba(155,121,255,.2)">
         <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(155,121,255,.1),rgba(155,121,255,.03))">
           <div class="ent-icon" style="background:rgba(155,121,255,.15);border:1px solid rgba(155,121,255,.25)">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="4" stroke="#9B79FF" stroke-width="1.6" fill="rgba(155,121,255,.1)"/><path d="M4 20C4 17 7.6 15 12 15C16.4 15 20 17 20 20" stroke="#9B79FF" stroke-width="1.6" stroke-linecap="round"/><circle cx="19" cy="7" r="2" stroke="#9B79FF" stroke-width="1.4" fill="rgba(155,121,255,.15)"/><line x1="16.5" y1="8.3" x2="15" y2="9.5" stroke="#9B79FF" stroke-width="1.2"/><circle cx="5" cy="7" r="2" stroke="#9B79FF" stroke-width="1.4" fill="rgba(155,121,255,.15)"/><line x1="7.5" y1="8.3" x2="9" y2="9.5" stroke="#9B79FF" stroke-width="1.2"/></svg>
@@ -1473,12 +1473,12 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">200+</div><div class="ent-stat-l">Integrations</div></div>
             <div class="ent-stat"><div class="ent-stat-v">10x</div><div class="ent-stat-l">Productivity</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();window.open('nexagent.html','_blank')" style="border-color:rgba(155,121,255,.3);color:#9B79FF">Open &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexagent')" style="border-color:rgba(155,121,255,.3);color:#9B79FF">Request access &#8599;</button>
         </div>
       </div>
 
       <!-- NexCloud -->
-      <div class="ent-card" onclick="window.open('nexcloud.html','_blank')" style="border-color:rgba(255,184,48,.2)">
+      <div class="ent-card" onclick="entRequest('nexcloud')" style="border-color:rgba(255,184,48,.2)">
         <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(255,184,48,.1),rgba(255,184,48,.03))">
           <div class="ent-icon" style="background:rgba(255,184,48,.12);border:1px solid rgba(255,184,48,.22)">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M18 17H19C20.7 17 22 15.7 22 14C22 12.4 20.8 11 19.2 11C19.1 10.9 19 10.8 19 10.6C19 7.5 16.5 5 13.4 5C11.2 5 9.3 6.3 8.4 8.2C8 8.1 7.5 8 7 8C4.8 8 3 9.8 3 12C3 14.2 4.8 16 7 16" stroke="#FFB830" stroke-width="1.6" stroke-linecap="round"/><path d="M10 20L12 17L14 20" stroke="#FFB830" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="17" x2="12" y2="22" stroke="#FFB830" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -1506,12 +1506,12 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">3</div><div class="ent-stat-l">Regions</div></div>
             <div class="ent-stat"><div class="ent-stat-v">SOC2</div><div class="ent-stat-l">Certified</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();window.open('nexcloud.html','_blank')" style="border-color:rgba(255,184,48,.3);color:#FFB830">Open &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexcloud')" style="border-color:rgba(255,184,48,.3);color:#FFB830">Request access &#8599;</button>
         </div>
       </div>
 
       <!-- NexGen AI Playground -->
-      <div class="ent-card" onclick="window.open('nexarion-ai.html','_blank')" style="border-color:rgba(0,207,255,.15)">
+      <div class="ent-card" onclick="entRequest('nexarion-ai')" style="border-color:rgba(0,207,255,.15)">
         <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(0,207,255,.07),rgba(0,207,255,.02))">
           <div class="ent-icon" style="background:rgba(0,207,255,.1);border:1px solid rgba(0,207,255,.2)">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#00CFFF" stroke-width="1.6" fill="rgba(0,207,255,.06)"/><path d="M8 12C8 9.8 9.8 8 12 8C14.2 8 16 9.8 16 12C16 14.2 14.2 16 12 16" stroke="#00CFFF" stroke-width="1.4" stroke-linecap="round"/><circle cx="12" cy="12" r="2" fill="#00CFFF"/></svg>
@@ -1539,12 +1539,12 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">3</div><div class="ent-stat-l">Models</div></div>
             <div class="ent-stat"><div class="ent-stat-v">Live</div><div class="ent-stat-l">Streaming</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();window.open('nexarion-ai.html','_blank')" style="border-color:rgba(0,207,255,.25);color:var(--accent)">Open &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexarion-ai')" style="border-color:rgba(0,207,255,.25);color:var(--accent)">Request access &#8599;</button>
         </div>
       </div>
 
       <!-- API Keys Portal -->
-      <div class="ent-card" onclick="window.open('nexgen-api-keys.html','_blank')" style="border-color:rgba(255,184,48,.15)">
+      <div class="ent-card" onclick="entRequest('nexgen-api-keys')" style="border-color:rgba(255,184,48,.15)">
         <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(255,184,48,.08),rgba(255,184,48,.02))">
           <div class="ent-icon" style="background:rgba(255,184,48,.1);border:1px solid rgba(255,184,48,.2)">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="8" cy="15" r="4" stroke="#FFB830" stroke-width="1.6" fill="rgba(255,184,48,.08)"/><path d="M12 15H20" stroke="#FFB830" stroke-width="1.6" stroke-linecap="round"/><path d="M17 12V15" stroke="#FFB830" stroke-width="1.6" stroke-linecap="round"/><path d="M20 13V15" stroke="#FFB830" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="15" r="1.5" fill="#FFB830"/></svg>
@@ -1572,12 +1572,12 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">&lt;2min</div><div class="ent-stat-l">Setup</div></div>
             <div class="ent-stat"><div class="ent-stat-v">Free</div><div class="ent-stat-l">To Use</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();window.open('nexgen-api-keys.html','_blank')" style="border-color:rgba(255,184,48,.25);color:#FFB830">Open &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgen-api-keys')" style="border-color:rgba(255,184,48,.25);color:#FFB830">Request access &#8599;</button>
         </div>
       </div>
 
       <!-- NexGenLife -->
-      <div class="ent-card" onclick="window.open('nexgenlife.html','_blank')" style="border-color:rgba(0,229,160,.2)">
+      <div class="ent-card" onclick="entRequest('nexgenlife')" style="border-color:rgba(0,229,160,.2)">
         <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(0,229,160,.1),rgba(0,229,160,.03))">
           <div class="ent-icon" style="background:rgba(0,229,160,.12);border:1px solid rgba(0,229,160,.22)">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#00E5A0" stroke-width="1.6" fill="rgba(0,229,160,.06)"/><path d="M8 12C8 9.8 9.8 8 12 8" stroke="#00E5A0" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5" fill="#00E5A0"/><path d="M12 5V3M12 21V19M5 12H3M21 12H19" stroke="#00E5A0" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -1605,12 +1605,12 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">60+</div><div class="ent-stat-l">Templates</div></div>
             <div class="ent-stat"><div class="ent-stat-v">6</div><div class="ent-stat-l">Modules</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();window.open('nexgenlife.html','_blank')" style="border-color:rgba(0,229,160,.3);color:#00E5A0">Open &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenlife')" style="border-color:rgba(0,229,160,.3);color:#00E5A0">Request access &#8599;</button>
         </div>
       </div>
 
       <!-- CliniqAI -->
-      <div class="ent-card" onclick="window.open('cliniqai.html','_blank')" style="border-color:rgba(0,232,122,.15)">
+      <div class="ent-card" onclick="entRequest('cliniqai')" style="border-color:rgba(0,232,122,.15)">
         <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(0,232,122,.08),rgba(0,232,122,.02))">
           <div class="ent-icon" style="background:rgba(0,232,122,.1);border:1px solid rgba(0,232,122,.2)">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="3" stroke="#00E87A" stroke-width="1.6" fill="rgba(0,232,122,.06)"/><path d="M12 7V17M7 12H17" stroke="#00E87A" stroke-width="2" stroke-linecap="round"/></svg>
@@ -1638,7 +1638,7 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">50+</div><div class="ent-stat-l">Specialties</div></div>
             <div class="ent-stat"><div class="ent-stat-v">HIPAA</div><div class="ent-stat-l">Ready</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();window.open('cliniqai.html','_blank')" style="border-color:rgba(0,232,122,.25);color:#00E87A">Open &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('cliniqai')" style="border-color:rgba(0,232,122,.25);color:#00E87A">Request access &#8599;</button>
         </div>
       </div>
 
@@ -2946,6 +2946,11 @@ function nxShowProposals(msgEl,props){
 }
 
 // ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
+var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI'};
+function entRequest(slug){
+  var name=ENT_APPS[slug]||slug;
+  window.location.href='mailto:sales@corverxis.com?subject='+encodeURIComponent('Request access: '+name)+'&body='+encodeURIComponent('Hello, I would like a demo or access to '+name+'.');
+}
 async function nxSetOverage(on){
   var org=getActiveOrg();if(!org)return;
   var t=await getSupabaseAccessToken();if(!t){toast('Sign in first','err');return;}
@@ -6171,7 +6176,6 @@ function docDLhtml(id){
     <span id="ltBackendUrl" style="font-family:monospace;font-size:11px;color:#7A9CC4;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span>
     <button onclick="openNexgenCfg()" style="padding:5px 13px;background:rgba(0,207,255,.1);color:#00CFFF;border:1px solid rgba(0,207,255,.28);border-radius:5px;font-family:monospace;font-size:8px;cursor:pointer">&#x2699; Configure</button>
     <button onclick="ltRefresh()" style="padding:5px 13px;background:rgba(34,211,165,.08);color:#22D3A5;border:1px solid rgba(34,211,165,.22);border-radius:5px;font-family:monospace;font-size:8px;cursor:pointer">&#x27F3; Test Connection</button>
-    <button onclick="window.open(getBackendUrl()||window.location.origin,'_blank')" style="padding:5px 13px;background:rgba(139,92,246,.08);color:#8B5CF6;border:1px solid rgba(139,92,246,.22);border-radius:5px;font-family:monospace;font-size:8px;cursor:pointer">&#x2B21; Open Lab</button>
   </div>
 
   <!-- Three tier cards -->
@@ -6245,21 +6249,6 @@ function docDLhtml(id){
       <button class="ng-btn ng-btn-secondary" onclick="document.getElementById('ltApiOut').textContent='—'">Clear</button>
       <button class="ng-btn ng-btn-secondary" onclick="navigator.clipboard.writeText(document.getElementById('ltApiOut').textContent).then(()=>ltToast('Copied'))">&#x2398; Copy</button>
     </div>
-  </div>
-
-  <!-- Lab quick links -->
-  <div class="ng-card">
-    <div class="ng-card-head"><div class="ng-card-icon" style="background:rgba(0,207,255,.1);color:#00CFFF">&#x2B21;</div><div><div class="ng-card-title">Frontier Lab</div><div class="ng-card-sub">Jump to any module</div></div></div>
-    <div class="ng-card-body"><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
-      <div class="lt-lab-link" onclick="ltOpenLab('dashboard')" style="color:#00CFFF">&#x2B21;<br>Dashboard</div>
-      <div class="lt-lab-link" onclick="ltOpenLab('collect')"   style="color:#22D3A5">&#x2295;<br>Data Collection</div>
-      <div class="lt-lab-link" onclick="ltOpenLab('pipelines')" style="color:#8B5CF6">&#x27D0;<br>Pipelines</div>
-      <div class="lt-lab-link" onclick="ltOpenLab('rag')"       style="color:#22D3A5">&#x229B;<br>RAG & Vectors</div>
-      <div class="lt-lab-link" onclick="ltOpenLab('apidev')"    style="color:#FB923C">&#x2B22;<br>API Dev</div>
-      <div class="lt-lab-link" onclick="ltOpenLab('training')"  style="color:#F472B6">&#x27F3;<br>Training Jobs</div>
-      <div class="lt-lab-link" onclick="ltOpenLab('observability')" style="color:#67E8F9">&#x25C8;<br>Observability</div>
-      <div class="lt-lab-link" onclick="ltOpenLab('team')"      style="color:#7A9CC4">&#x25CE;<br>Team</div>
-    </div></div>
   </div>
 
 </div></div>
@@ -6386,7 +6375,6 @@ async function ltApiRun(){
   }catch(e){out.textContent='&#x2715; '+e.message;meta.textContent=Date.now()-t0+'ms';}
 }
 
-function ltOpenLab(module){window.open((getBackendUrl()||window.location.origin)+'?module='+module,'_blank');}
 
 function ltToast(msg){
   var t=document.createElement('div');
