@@ -7192,6 +7192,21 @@ app.post('/api/organizations/:orgId/training-jobs/:id/provision-gpu', authentica
     const startScript = [
       'mkdir -p /workspace && cd /workspace',
       'command -v jupyter >/dev/null || pip install -q jupyterlab',
+      // VS Code in the browser (code-server) is reached through JupyterLab's own authenticated proxy at /vscode/, so it is
+      // protected by the same secret token and no extra port is exposed. It listens on localhost only.
+      'pip install -q jupyter-server-proxy || true',
+      'mkdir -p /root/.jupyter /workspace/.local',
+      '(curl -fsSL https://code-server.dev/install.sh | sh -s -- --method=standalone --prefix=/workspace/.local >/workspace/.local/code-server-install.log 2>&1 && /workspace/.local/bin/code-server --install-extension ms-python.python --install-extension ms-toolsai.jupyter >>/workspace/.local/code-server-install.log 2>&1) &',
+      `cat > /root/.jupyter/jupyter_server_config.py <<'PYCONF'
+c.ServerProxy.servers = {
+  'vscode': {
+    'command': ['bash', '-c', 'until [ -x /workspace/.local/bin/code-server ]; do sleep 2; done; exec /workspace/.local/bin/code-server --auth none --bind-addr 127.0.0.1:{port} --disable-telemetry /workspace'],
+    'timeout': 300,
+    'absolute_url': False,
+    'launcher_entry': {'title': 'VS Code'},
+  }
+}
+PYCONF`,
       // Only fetch the training config into /workspace; training itself is started by the user from JupyterLab.
       `python -c "import urllib.request; urllib.request.urlretrieve('${buildAppUrl(`/api/organizations/${req.params.orgId}/training-jobs/download/${job.downloadToken}`)}', 'config.yaml')" || true`,
       `exec jupyter lab --allow-root --no-browser --ip=0.0.0.0 --port=8888 --ServerApp.token="$JUPYTER_TOKEN" --ServerApp.allow_origin='*' --ServerApp.root_dir=/workspace`
@@ -7243,7 +7258,7 @@ app.get('/api/organizations/:orgId/training-jobs/:id/jupyter', authenticateCusto
     const base = `https://${job.runpodPodId}-8888.proxy.runpod.net`;
     let ready = false;
     try { const r = await fetch(`${base}/api/status?token=${job.jupyterToken}`, { signal: AbortSignal.timeout(6000) }); ready = r.ok; } catch (_) {}
-    res.json({ ready, url: `${base}/lab?token=${job.jupyterToken}`, gpu: job.gpuTypeId, cost_per_hr: gpuBilledRate(job), started_at: job.gpuProvisionedAt });
+    res.json({ ready, url: `${base}/lab?token=${job.jupyterToken}`, vscode_url: `${base}/vscode/?token=${job.jupyterToken}`, gpu: job.gpuTypeId, cost_per_hr: gpuBilledRate(job), started_at: job.gpuProvisionedAt });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
