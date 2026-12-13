@@ -4568,6 +4568,7 @@ var _trainDatasets = [];
 var _trainProvisioningJobId = null;
 var _trainGpuTypes = [];
 var _trainSelectedGpuType = null;
+var _trainGpuError = null;
 
 async function loadTrainDatasets() {
   var org = getActiveOrg();
@@ -4665,7 +4666,7 @@ function updateTrainStats() {
 }
 
 function renderTrainGpuPanel(job) {
-  var typesHtml = _trainGpuTypes.length === 0 ? '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84)">Loading GPU types…</div>' :
+  var typesHtml = _trainGpuTypes.length === 0 ? (_trainGpuError === null ? '<div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84)">Loading GPU types…</div>' : '<div style="font-family:var(--mono);font-size:11px;color:#F87171;line-height:1.6">Could not load GPU types: '+ex(_trainGpuError)+(/RUNPOD/i.test(_trainGpuError)?' The server administrator must set RUNPOD_API_KEY.':'')+'</div>') :
     _trainGpuTypes.map(function(g){
       var selected = _trainSelectedGpuType === g.id;
       return '<div style="padding:8px 10px;margin-bottom:6px;border-radius:6px;cursor:pointer;background:'+(selected?'rgba(0,207,255,.1)':'#0A1628')+';border:1px solid '+(selected?'#00CFFF':'#1B3050')+';display:flex;justify-content:space-between" onclick="_trainSelectedGpuType=\''+g.id+'\';renderTrainJobs()">'
@@ -4687,12 +4688,14 @@ async function openTrainProvisionPanel(jobId) {
   var org = getActiveOrg();
   _trainProvisioningJobId = jobId;
   _trainSelectedGpuType = null;
+  _trainGpuError = null;
   renderTrainJobs();
   var token = await getSupabaseAccessToken();
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/training-jobs/gpu-types', { headers:{ 'Authorization':'Bearer '+token } });
-    _trainGpuTypes = resp.ok ? await resp.json() : [];
-  } catch(e) { _trainGpuTypes = []; }
+    if (resp.ok) { _trainGpuTypes = await resp.json(); _trainGpuError = _trainGpuTypes.length ? null : 'No GPU types are available right now.'; }
+    else { var _e = await resp.json().catch(function(){return {};}); _trainGpuTypes = []; _trainGpuError = _e.error || ('Request failed ('+resp.status+')'); }
+  } catch(e) { _trainGpuTypes = []; _trainGpuError = 'Network error: '+e.message; }
   renderTrainJobs();
 }
 

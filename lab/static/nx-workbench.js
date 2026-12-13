@@ -288,6 +288,7 @@
       '.nb-md{padding:6px 4px;color:#D0E8FF;font-size:13px;line-height:1.6}.nb-outs{margin-top:6px;border-top:1px dashed #14283F;padding-top:6px}.nb-o{font-family:var(--mono,monospace);font-size:11px;white-space:pre-wrap;word-break:break-word;color:#C9D8E8}.nb-o-err{color:#F87171}.nb-o-val{color:#22D3A5}' +
       '.nb-act{display:flex;flex-direction:column;gap:3px}.nb-act button{width:26px;height:24px;background:transparent;color:#7A9CC4;border:1px solid #14283F;border-radius:5px;font-size:10px;cursor:pointer;font-family:var(--mono,monospace)}.nb-act button:hover{color:#00CFFF;border-color:#00CFFF}' +
       '.nb-add{display:flex;gap:8px;margin:4px 0 24px}.nb-add button{padding:6px 12px;background:transparent;color:#7A9CC4;border:1px dashed #1B3050;border-radius:6px;font-family:var(--mono,monospace);font-size:10px;cursor:pointer}' +
+      '.nb-x{padding:5px 10px;background:transparent;color:#9CC4E4;border:1px solid #1B3050;border-radius:6px;font-family:var(--mono,monospace);font-size:10px;cursor:pointer}.nb-x:hover:not(:disabled){border-color:#00CFFF;color:#00CFFF}.nb-x:disabled{opacity:.5;cursor:default}.nb-danger{color:#F87171;border-color:rgba(248,113,113,.4)}.nb-pri2{background:rgba(139,92,246,.18);border-color:#8B5CF6;color:#D8C8FF}.nb-sel{background:#06101F;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;padding:5px 8px;font-size:11px}'+
       '.sh-wrap{display:flex;flex-direction:column;height:calc(100vh - 220px);min-height:360px;background:#050D1A;border:1px solid var(--b,#1B3050);border-radius:8px;overflow:hidden}.sh-out{flex:1;overflow:auto;padding:12px 14px;font-family:var(--mono,monospace);font-size:12px;line-height:1.55;color:#C9D8E8;white-space:pre-wrap;word-break:break-word}' +
       '.sh-out .e{color:#F87171}.sh-out .d{color:#4A6C84}.sh-out .p{color:#00CFFF}.sh-out .v{color:#22D3A5}.sh-in{display:flex;align-items:center;gap:8px;border-top:1px solid #14283F;padding:8px 12px}.sh-in span{color:#00CFFF;font-family:var(--mono,monospace);font-size:12px}.sh-in input{flex:1;background:transparent;border:none;outline:none;color:#EAF4FF;font-family:var(--mono,monospace);font-size:12px}';
     document.head.appendChild(s);
@@ -298,15 +299,98 @@
     ensureStyles();
     host.innerHTML = '<div class="nb-bar"><input class="nb-name" value="' + ex(NB.name) + '" onchange="nbRename(this.value)" aria-label="Notebook name"/>' +
       '<button class="nb-pri" onclick="nbRunAll()">&#9654; Run all</button><button onclick="nbInterrupt()">&#9632; Stop</button><button onclick="nbRestart()">&#8635; Restart kernel</button>' +
-      '<button onclick="nbNew()">New</button><button onclick="nbExport()">Export .ipynb</button><button onclick="document.getElementById(\'nbImp\').click()">Import</button><input id="nbImp" type="file" accept=".ipynb,application/json" style="display:none" onchange="nbImport(this)"/>' +
-      '<span id="nbStatus">Kernel starts when you run a cell</span></div><div id="nbCells"></div><div id="nbKernelHost" style="display:none"></div>';
+      '<button class="nb-pri" onclick="gpuToggle()">&#128421; GPU</button><button onclick="nbNew()">New</button><button onclick="nbExport()">Export .ipynb</button><button onclick="document.getElementById(\'nbImp\').click()">Import</button><input id="nbImp" type="file" accept=".ipynb,application/json" style="display:none" onchange="nbImport(this)"/>' +
+      '<span id="nbStatus">Kernel starts when you run a cell</span></div><div id="nbGpu" style="display:none"></div><div id="nbCells"></div><div id="nbKernelHost" style="display:none"></div>';
     NB.kernel = null; NB.running = null; NB.queue = [];
+    GPU.open = false;
     NB.cells.forEach(function (c) { if (c.type === 'markdown') c.rendered = true; });
     renderCells();
   }
   window.wbNotebookInit = function () {
     if (!NB.booted || NB.orgId !== (getActiveOrg() || {}).id) { NB.orgId = (getActiveOrg() || {}).id; nbLoad(); NB.booted = true; if (NB.kernel) { NB.kernel.stop(); NB.kernel = null; } }
     mountNotebook();
+  };
+
+  // ═════════════════════════════ GPU PANEL ═════════════════════════════
+  // Runs in this page (never in notebook code), so a cell cannot start a GPU. Every start needs a click and a confirmation.
+  var GPU = { open: false, jobs: [], datasets: [], types: [], typesErr: null, pick: {}, ds: '', tier: 'flash', msg: '', busy: false, boot: null };
+  async function gApi(method, path, body) {
+    var org = getActiveOrg(); if (!org) throw new Error('Select an organization first.');
+    var token = await getSupabaseAccessToken(); if (!token) throw new Error('Your sign-in expired. Please sign in again.');
+    var opts = { method: method, headers: { Authorization: 'Bearer ' + token } };
+    if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    var r = await fetch(getBackendUrl() + '/api/organizations/' + encodeURIComponent(org.id) + path, opts), d = null;
+    try { d = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error((d && d.error) || ('Request failed (' + r.status + ')'));
+    return d;
+  }
+  function gMoney(g) { var v = g.price_per_hr_secure || g.price_per_hr_community || 0; return '$' + Number(v).toFixed(2) + '/hr'; }
+  async function gpuLoad() {
+    GPU.msg = ''; GPU.typesErr = null;
+    try { GPU.jobs = await gApi('GET', '/training-jobs'); } catch (e) { GPU.jobs = []; GPU.msg = e.message; }
+    try { GPU.datasets = await gApi('GET', '/datasets'); } catch (e) { GPU.datasets = []; }
+    try { GPU.types = await gApi('GET', '/training-jobs/gpu-types'); } catch (e) { GPU.types = []; GPU.typesErr = e.message; }
+    if (!GPU.ds && GPU.datasets[0]) GPU.ds = GPU.datasets[0].id;
+    gpuRender();
+  }
+  function gpuRender() {
+    var el = document.getElementById('nbGpu'); if (!el) return;
+    if (!GPU.open) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    var h = '<div style="border:1px solid #8B5CF6;border-radius:8px;background:#0A1628;padding:14px;margin-bottom:14px">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="color:#D0E8FF;font-size:13px">GPU for training</b><span style="font-family:var(--mono,monospace);font-size:10px;color:#F59E0B">Starting a GPU spends real money until you stop it.</span><button class="nb-x" style="margin-left:auto" onclick="gpuToggle()">Close</button></div>';
+    if (GPU.msg) h += '<div style="color:#F87171;font-size:12px;margin:6px 0">' + ex(GPU.msg) + '</div>';
+    if (GPU.typesErr) h += '<div style="color:#F87171;font-size:12px;margin:6px 0">Could not load GPU types: ' + ex(GPU.typesErr) + (/RUNPOD/i.test(GPU.typesErr) ? ' (the server administrator must set RUNPOD_API_KEY).' : '') + '</div>';
+    if (!GPU.datasets.length && !GPU.jobs.length) h += '<div style="color:#9CC4E4;font-size:12px;margin:8px 0">No datasets or training jobs yet. Upload a dataset in Model Training first, then come back here to create a job and start a GPU.</div>';
+    // create job
+    if (GPU.datasets.length) {
+      h += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0"><span style="color:#7A9CC4;font-size:11px">New job from</span><select id="gDs" class="nb-sel" onchange="GPUX.ds=this.value">' +
+        GPU.datasets.map(function (d) { return '<option value="' + ex(d.id) + '"' + (d.id === GPU.ds ? ' selected' : '') + '>' + ex(d.name) + '</option>'; }).join('') + '</select>' +
+        '<select id="gTier" class="nb-sel" onchange="GPUX.tier=this.value"><option value="flash"' + (GPU.tier === 'flash' ? ' selected' : '') + '>Flash</option><option value="pro"' + (GPU.tier === 'pro' ? ' selected' : '') + '>Pro</option></select>' +
+        '<button class="nb-x" ' + (GPU.busy ? 'disabled' : '') + ' onclick="gpuCreate()">Create job</button></div>';
+    }
+    // jobs
+    h += GPU.jobs.map(function (j) {
+      var active = j.runpod_pod_id && !j.gpu_terminated_at;
+      var line = '<div style="border:1px solid #14283F;border-radius:6px;padding:8px 10px;margin-top:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="color:#D0E8FF;font-size:12px">' + ex(j.name) + '</b><span style="color:#7A9CC4;font-size:11px">' + ex(j.base_tier) + ' &middot; ' + ex(j.status) + (active ? ' &middot; GPU running' + (j.cost_per_hr ? ' $' + Number(j.cost_per_hr).toFixed(2) + '/hr' : '') : '') + '</span><span style="margin-left:auto"></span>';
+      if (active) line += '<button class="nb-x nb-danger" ' + (GPU.busy ? 'disabled' : '') + ' onclick="gpuStop(\'' + j.id + '\')">Stop GPU</button>';
+      else if (!j.gpu_terminated_at) line += '<button class="nb-x" onclick="gpuPick(\'' + j.id + '\')">' + (GPU.pickJob === j.id ? 'Choose a GPU below' : 'Start GPU') + '</button>';
+      else line += '<span style="color:#4A6C84;font-size:11px">GPU stopped</span>';
+      line += '</div>';
+      if (GPU.pickJob === j.id && !active) {
+        line += '<div style="margin-top:8px">' + (GPU.types.length ? GPU.types.map(function (g) {
+          return '<label style="display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px solid ' + (GPU.pick[j.id] === g.id ? '#00CFFF' : '#14283F') + ';border-radius:5px;margin-bottom:4px;cursor:pointer;font-size:12px;color:#D0E8FF"><input type="radio" name="g-' + j.id + '" ' + (GPU.pick[j.id] === g.id ? 'checked ' : '') + 'onchange="GPUX.pick[\'' + j.id + '\']=\'' + ex(g.id).replace(/'/g, '') + '\';gpuRender()"/> ' + ex(g.name) + ' (' + ex(g.memory_gb) + ' GB)<span style="margin-left:auto;color:#00CFFF">' + gMoney(g) + '</span></label>';
+        }).join('') + '<button class="nb-x nb-pri2" ' + (GPU.pick[j.id] && !GPU.busy ? '' : 'disabled') + ' onclick="gpuStart(\'' + j.id + '\')">Confirm and start GPU</button>' : '<div style="color:#F87171;font-size:12px">No GPU types available.' + (GPU.typesErr ? ' ' + ex(GPU.typesErr) : '') + '</div>') + '</div>';
+      }
+      return line + '</div>';
+    }).join('');
+    if (GPU.boot) h += '<div style="margin-top:10px;color:#22D3A5;font-size:12px">GPU started. Run this on the GPU machine to fetch the training config (also copied to your clipboard):</div><pre style="white-space:pre-wrap;word-break:break-all;background:#06101F;border:1px solid #14283F;border-radius:6px;padding:8px;color:#C9D8E8;font-size:11px">' + ex(GPU.boot) + '</pre>';
+    h += '</div>';
+    el.innerHTML = h;
+  }
+  window.GPUX = GPU; window.gpuRender = gpuRender;
+  window.gpuToggle = function () { GPU.open = !GPU.open; GPU.boot = null; if (GPU.open) { GPU.msg = ''; gpuRender(); gpuLoad(); } else gpuRender(); };
+  window.gpuPick = function (id) { GPU.pickJob = GPU.pickJob === id ? null : id; gpuRender(); };
+  window.gpuCreate = async function () {
+    if (!GPU.ds) return; GPU.busy = true; GPU.msg = '';
+    try { await gApi('POST', '/training-jobs', { dataset_id: GPU.ds, base_tier: GPU.tier }); toast('Training job created', 'ok'); }
+    catch (e) { GPU.msg = e.message; }
+    GPU.busy = false; await gpuLoad();
+  };
+  window.gpuStart = async function (jobId) {
+    var g = GPU.types.filter(function (t) { return t.id === GPU.pick[jobId]; })[0]; if (!g) return;
+    if (!confirm('Start a real ' + g.name + ' GPU now at about ' + gMoney(g) + '?\nBilling starts immediately and continues until you click Stop GPU.')) return;
+    GPU.busy = true; GPU.msg = ''; gpuRender();
+    try { var d = await gApi('POST', '/training-jobs/' + encodeURIComponent(jobId) + '/provision-gpu', { gpu_type_id: g.id }); GPU.boot = d.bootstrap_command || null; GPU.pickJob = null; if (GPU.boot && navigator.clipboard) navigator.clipboard.writeText(GPU.boot).catch(function () {}); toast('GPU started', 'ok'); }
+    catch (e) { GPU.msg = e.message; }
+    GPU.busy = false; await gpuLoad();
+  };
+  window.gpuStop = async function (jobId) {
+    if (!confirm('Stop this GPU now? Billing stops immediately.')) return;
+    GPU.busy = true; GPU.msg = ''; gpuRender();
+    try { await gApi('POST', '/training-jobs/' + encodeURIComponent(jobId) + '/terminate-gpu', {}); toast('GPU stopped', 'ok'); }
+    catch (e) { GPU.msg = e.message; }
+    GPU.busy = false; await gpuLoad();
   };
 
   // ═════════════════════════════ SHELL ═════════════════════════════
