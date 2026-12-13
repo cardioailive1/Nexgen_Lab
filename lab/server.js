@@ -6835,11 +6835,14 @@ app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembershi
     const name = String(req.body.name || '').trim();
     if (!name) return res.status(400).json({ error:'name is required' });
     if (name.length > 80) return res.status(400).json({ error:'name must be at most 80 characters.' });
-    const sameName = await prisma.organizationMember.findFirst({
+    // Only check for a clash when the name is actually changing; the form re-sends the current name on every save.
+    const current = await prisma.organization.findUnique({ where:{ id: req.params.orgId }, select:{ name:true } });
+    const renaming = !current || current.name.trim().toLowerCase() !== name.toLowerCase();
+    const sameName = !renaming ? null : await prisma.organizationMember.findFirst({
       where:{ supabaseUserId: req.customerUser.id, organizationId:{ not: req.params.orgId }, organization:{ name:{ equals: name, mode:'insensitive' } } },
     });
     if (sameName) return res.status(409).json({ error:`You already have another organization named "${name}".` });
-    data.name = name;
+    if (renaming || (current && current.name !== name)) data.name = name;
   }
   const profile = cleanOrgProfile(req.body);
   if (profile.error) return res.status(400).json({ error: profile.error });
