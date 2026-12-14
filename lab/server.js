@@ -2824,18 +2824,31 @@ Only include information likely to matter in a future conversation — skip smal
 }
 
 // ── Retrieve relevant episodic memories for this request ─────────────────────
+// Memories that match the question (full-text rank) come first; the newest ones fill the remaining slots,
+// so durable preferences still reach the model even when the question shares no words with them.
 async function retrieveMemories(ownerKey, query) {
   if (!ownerKey) return { facts:[], suggestions:[] };
   try {
-    // Memory table has no embedding column yet — recency-ordered until that lands
-    const rows = await prisma.memory.findMany({
-      where: { ownerKey, visible:true },
-      orderBy: { createdAt:'desc' }, take: MEMORY_TOPK * 2,
-    });
-    return {
-      facts:       rows.filter(r => r.type === 'user_fact').slice(0, MEMORY_TOPK).map(r => r.content),
-      suggestions: rows.filter(r => r.type === 'model_suggestion').slice(0, MEMORY_TOPK).map(r => r.content),
+    const orQ = buildOrTsQuery(typeof query === 'string' ? query : JSON.stringify(query || ''));
+    let ranked = [];
+    if (orQ) {
+      ranked = await prisma.$queryRaw`
+        SELECT id, type, content FROM memories
+        WHERE owner_key = ${ownerKey} AND visible = true
+          AND to_tsvector('english', content) @@ to_tsquery('english', ${orQ})
+        ORDER BY ts_rank(to_tsvector('english', content), to_tsquery('english', ${orQ})) DESC, created_at DESC
+        LIMIT ${MEMORY_TOPK * 4}`.catch(() => []);
+    }
+    const recent = await prisma.memory.findMany({ where:{ ownerKey, visible:true }, orderBy:{ createdAt:'desc' }, take: MEMORY_TOPK * 4 });
+    const pick = type => {
+      const out = [], seen = new Set();
+      for (const r of [...ranked.filter(x => x.type === type), ...recent.filter(x => x.type === type)]) {
+        if (seen.has(r.content)) continue; seen.add(r.content); out.push(r.content);
+        if (out.length >= MEMORY_TOPK) break;
+      }
+      return out;
     };
+    return { facts: pick('user_fact'), suggestions: pick('model_suggestion') };
   } catch (_) { return { facts:[], suggestions:[] }; }
 }
 
@@ -2893,6 +2906,29 @@ async function verifyWithWebSearch(claim, ownerKey) {
   } catch (err) {
     return { corroborated:false, sources:[], note:'Verification failed: '+err.message };
   }
+}
+
+// ── Live lookup: answer time-sensitive questions from a web search made right now (set LAB_LIVE_GROUNDING=off to disable) ──
+async function liveLookup(question, ownerKey) {
+  if (!anthropic || process.env.LAB_LIVE_GROUNDING === 'off') return null;
+  try {
+    const resp = await Promise.race([
+      anthropic.messages.create({
+        model: 'claude-sonnet-4-6', max_tokens: 700,
+        tools: [{ type:'web_search_20250305', name:'web_search', max_uses: 2 }],
+        system: 'You research current facts. Search the web, then answer the question in at most 6 sentences using only what the sources say. Give the date of any time-sensitive figure. If the sources disagree or do not answer it, say so.',
+        messages: [{ role:'user', content: String(question).slice(0, 500) }],
+      }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('live lookup timed out')), 25000)),
+    ]);
+    const text = resp.content.filter(b => b.type === 'text').map(b => b.text).join(' ').trim();
+    const sources = [], seen = new Set();
+    for (const b of resp.content) if (b.type === 'web_search_tool_result' && Array.isArray(b.content))
+      for (const r of b.content) if (r.url && !seen.has(r.url)) { seen.add(r.url); sources.push({ title: String(r.title || r.url).slice(0, 120), url: r.url }); }
+    if (!text) return null;
+    prisma.verificationLog.create({ data:{ ownerKey: ownerKey||null, claim: String(question).slice(0,500), claimType:'live_lookup', sources: sources.slice(0,5), corroborated: sources.length >= 2, conflictFlagged:false } }).catch(()=>{});
+    return { text, sources: sources.slice(0, 5) };
+  } catch (_) { return null; }
 }
 
 // ── Flag when a user's asserted claim conflicts with what we'd expect ────────
@@ -3084,10 +3120,16 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
   const conflictNote = await flagUserAssertedConflicts(lastUserMsg, ownerKey);
   if (conflictNote) sysPrompt += '\n\n' + conflictNote;
   const requiresLiveData = needsLiveGrounding(lastUserMsg);
-  if (requiresLiveData) {
+  const live = requiresLiveData ? await liveLookup(typeof lastUserMsg === 'string' ? lastUserMsg : JSON.stringify(lastUserMsg), ownerKey) : null;
+  if (live) {
+    sysPrompt += `\n\nLIVE WEB FINDINGS (searched just now, ${new Date().toISOString().slice(0,10)}):\n${safety.wrapUntrusted(live.text)}\n` +
+      (live.sources.length ? 'Sources: ' + live.sources.map(x => `${x.title} (${x.url})`).join('; ') + '\n' : '') +
+      'Use these findings for current facts and name the source. If they do not answer the question, say so instead of guessing.';
+  } else if (requiresLiveData) {
     sysPrompt += '\n\nNOTE: this question appears to be about current/time-sensitive information. ' +
       'State clearly if your knowledge may be outdated, rather than presenting a possibly-stale answer as current fact.';
   }
+  const groundingTools = requiresLiveData ? ['grounding_check', ...(live ? ['live_web_search'] : [])] : [];
 
   // ── Deterministic mode: factual/procedural queries get near-zero temperature
   // and are served from cache when the exact same question has been asked before.
@@ -3175,7 +3217,7 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
         writeReasoningLog(requestId, {
           mode: queryMode, temperature: effectiveTemp, wasCached: false,
           memoryFactsUsed: memoryUsed.facts, memorySuggestionsUsed: memoryUsed.suggestions,
-          toolsCalled: requiresLiveData ? ['grounding_check'] : [],
+          toolsCalled: groundingTools,
           groundingFlagged: requiresLiveData, confidence: isDeterministic ? 0.95 : null, ownerKey,
         }).catch(()=>{});
       });
@@ -3186,7 +3228,7 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
       // default so existing integrations are unaffected.
       const enableCodeExec = req.body.enable_code_execution === true;
 
-      let content, inputTokens, outputTokens, toolsUsedThisTurn = [];
+      let content, inputTokens, outputTokens, toolsUsedThisTurn = [], stopReason = 'end_turn';
 
       if (enableCodeExec) {
         const result = await runChatWithCodeExecution(sysPrompt, chatMsgs, max_tokens, effectiveTemp, ownerKey, req.body.domain);
@@ -3203,6 +3245,7 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
           messages:   chatMsgs,
         });
         content = msg.content[0]?.text || '';
+        stopReason = msg.stop_reason || 'end_turn';
         inputTokens  = msg.usage?.input_tokens  || 0;
         outputTokens = msg.usage?.output_tokens || 0;
       }
@@ -3218,7 +3261,7 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
       await writeReasoningLog(requestId, {
         mode: queryMode, temperature: effectiveTemp, wasCached: false,
         memoryFactsUsed: memoryUsed.facts, memorySuggestionsUsed: memoryUsed.suggestions,
-        toolsCalled: [...(requiresLiveData ? ['grounding_check'] : []), ...toolsUsedThisTurn],
+        toolsCalled: [...groundingTools, ...toolsUsedThisTurn],
         groundingFlagged: requiresLiveData, confidence: isDeterministic ? 0.95 : null, ownerKey,
       });
 
@@ -3235,7 +3278,7 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
         choices: [{
           index:         0,
           message:       { role:'assistant', content },
-          finish_reason: msg.stop_reason === 'end_turn' ? 'stop' : msg.stop_reason,
+          finish_reason: stopReason === 'end_turn' ? 'stop' : stopReason,
         }],
         usage: {
           prompt_tokens:     inputTokens,
@@ -3247,6 +3290,8 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
           memory_facts_used:       memoryUsed.facts,
           memory_suggestions_used: memoryUsed.suggestions,
           live_grounding_flagged:  requiresLiveData,
+          live_grounded:           !!live,
+          live_sources:            live ? live.sources : [],
           mode:                    queryMode,
           cached:                  false,
           temperature_used:        effectiveTemp,
