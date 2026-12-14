@@ -3773,11 +3773,12 @@ async function purchaseCredits() {
 }
 
 // ── Plans (same structure as /pricing). Self-serve checkout is added with Stripe; until then upgrades go through sales.
+// Usage figures below mirror lab/limits.js (points: Flash 1, Pro 3, Ultra 8 per 1,000 tokens). Update both together.
 var NX_PLANS = [
-  { id:'free', name:'Free', price:'$0', per:'', color:'#7A9CC4', tag:'Try NexGen Flash', items:['NexGen Flash','Console chat with a small usage allowance','Community support'] },
-  { id:'pro',  name:'Pro',  price:'$20', per:'/mo', sub:'$18/mo billed annually', color:'#8B5CF6', tag:'Everyday work with Flash and Pro', items:['NexGen Flash + Pro','Console usage 1× (5-hour and weekly allowance)','API access, pay with credits','Agents, memory and documents','Email support'] },
-  { id:'max',  name:'Max',  price:'$100', per:'/mo', color:'#00CFFF', tag:'5× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 5× Pro','$100 API credit included each month','Higher rate limits','Priority support'] },
-  { id:'ultra',name:'Ultra',price:'$200', per:'/mo', color:'#FBBF24', tag:'10× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 10× Pro, weekly limit only','$200 API credit included each month','Highest rate limits','Priority queue and support'] }
+  { id:'free', name:'Free', price:'$0', per:'', color:'#7A9CC4', tag:'Try NexGen Flash', items:['NexGen Flash','Console usage: about 40K Flash tokens per 5 hours, 200K per week','10 requests per minute, replies up to 1,024 tokens','Community support'] },
+  { id:'pro',  name:'Pro',  price:'$20', per:'/mo', sub:'$18/mo billed annually', color:'#8B5CF6', tag:'Everyday work with Flash and Pro', items:['NexGen Flash + Pro','Console usage 1×: about 400K Flash or 133K Pro tokens per 5 hours, 4M / 1.3M per week','30 requests per minute, replies up to 4,096 tokens','API access, pay with credits','Agents, memory and documents','Email support'] },
+  { id:'max',  name:'Max',  price:'$100', per:'/mo', color:'#00CFFF', tag:'5× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 5× Pro: about 2M Flash or 670K Pro tokens per 5 hours, 20M / 6.7M per week','$100 API credit included each month','Higher rate limits','Priority support'] },
+  { id:'ultra',name:'Ultra',price:'$200', per:'/mo', color:'#FBBF24', tag:'10× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 10× Pro, weekly limit only: about 40M Flash or 13M Pro tokens per week','$200 API credit included each month','Highest rate limits','Priority queue and support'] }
 ];
 function nxPlanId(p){return p==='flash'?'free':p;}
 function nxUpgradeClick(id){
@@ -5812,11 +5813,11 @@ function docDLhtml(id){
     ultra: 'https://buy.stripe.com/3cI3cv30K0f3cHhbbA1oI0e'
   };
   var PLAN_FEATURES = {
-    free:       { model:'flash', tokens:20000,   keys:1,  terminal:false, evals:false, finetune:false, mlops:false },
-    flash:      { model:'flash', tokens:200000,  keys:3,  terminal:true,  evals:true,  finetune:false, mlops:false },
-    pro:        { model:'pro',   tokens:1000000, keys:10, terminal:true,  evals:true,  finetune:false, mlops:false },
-    ultra:      { model:'ultra', tokens:5000000, keys:-1, terminal:true,  evals:true,  finetune:true,  mlops:true  },
-    enterprise: { model:'ultra', tokens:-1,      keys:-1, terminal:true,  evals:true,  finetune:true,  mlops:true  }
+    free:       { model:'flash', keys:1,  terminal:false, evals:false, finetune:false, mlops:false },
+    flash:      { model:'flash', keys:3,  terminal:true,  evals:true,  finetune:false, mlops:false },
+    pro:        { model:'pro',   keys:10, terminal:true,  evals:true,  finetune:false, mlops:false },
+    ultra:      { model:'ultra', keys:-1, terminal:true,  evals:true,  finetune:true,  mlops:true  },
+    enterprise: { model:'ultra', keys:-1, terminal:true,  evals:true,  finetune:true,  mlops:true  }
   };
   var MODEL_MAP = { flash:'nexgen-flash-v1', pro:'nexgen-pro-v1', ultra:'nexgen-ultra-v1' };
 
