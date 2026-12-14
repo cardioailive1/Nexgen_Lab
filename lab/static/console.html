@@ -2988,7 +2988,7 @@ async function createOrg() {
   var name = (nameInput ? nameInput.value : '').trim();
   if (!name) { toast('Enter an organization name', 'err'); return; }
   var token = await getSupabaseAccessToken();
-  if (!token) { toast('Sign in first', 'err'); return; }
+  if (!token) { needSignIn(); return; }
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations', {
       method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token },
@@ -3045,7 +3045,7 @@ function nxAutoReloadHtml(org, canManage){
 }
 async function nxSaveAutoReload(){
   var org=getActiveOrg();if(!org)return;
-  var t=await getSupabaseAccessToken();if(!t){toast('Sign in first','err');return;}
+  var t=await getSupabaseAccessToken();if(!t){needSignIn();return;}
   var body={auto_reload:!!document.getElementById('arOn').checked,auto_reload_threshold:Number(document.getElementById('arTh').value),auto_reload_amount:Number(document.getElementById('arAm').value)};
   try{
     var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id,{method:'PATCH',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:JSON.stringify(body)});
@@ -3058,7 +3058,7 @@ async function nxSaveAutoReload(){
 }
 async function nxSetOverage(on){
   var org=getActiveOrg();if(!org)return;
-  var t=await getSupabaseAccessToken();if(!t){toast('Sign in first','err');return;}
+  var t=await getSupabaseAccessToken();if(!t){needSignIn();return;}
   try{
     var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id,{method:'PATCH',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:JSON.stringify({chat_overage:!!on})});
     var d=await r.json().catch(function(){return{};});
@@ -3321,7 +3321,7 @@ async function saveOrgInfo() {
   var name = g('orgInfoName').trim();
   if (!name) { toast('Organization name cannot be empty', 'err'); return; }
   var token = await getSupabaseAccessToken();
-  if (!token) { toast('Sign in first', 'err'); return; }
+  if (!token) { needSignIn(); return; }
   var msg = document.getElementById('orgInfoMsg'); if (msg) msg.textContent = 'Saving...';
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id, {
@@ -4104,7 +4104,7 @@ async function createKey(){
   var name=(document.getElementById('nkName')||{}).value||'';
   if(!name.trim()){toast('Enter a key name','err');return;}
   var token = await getSupabaseAccessToken();
-  if(!token){ toast('Sign in first','err'); return; }
+  if(!token){ needSignIn(); return; }
 
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/keys', {
@@ -4128,7 +4128,7 @@ async function revokeKey(id){
   var org = getActiveOrg();
   if (!org) return;
   var token = await getSupabaseAccessToken();
-  if(!token){ toast('Sign in first','err'); return; }
+  if(!token){ needSignIn(); return; }
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/keys/'+id+'/revoke', { method:'PATCH', headers:{ 'Authorization':'Bearer '+token } });
     if(!resp.ok){ var data=await resp.json().catch(function(){return{};}); toast(data.error||'Could not revoke key','err'); return; }
@@ -5936,6 +5936,12 @@ function docDLhtml(id){
     var wall=document.getElementById('consoleAuthWall');
     if(wall){ wall.style.display='flex'; consoleAuthTab(tab||'up'); }
   };
+  // Used wherever an action needs a session: say so and open the sign-in box instead of leaving the person stuck.
+  window.needSignIn = function(){
+    showToast('Please sign in to continue');
+    if(window._consoleUser){ try{ getSB().auth.signOut(); }catch(e){} window._consoleUser=null; }   // the page thought it was signed in, but the session is gone
+    window.showConsoleAuth('in');
+  };
   window.closeConsoleAuth = function(){
     var wall=document.getElementById('consoleAuthWall');
     if(wall) wall.style.display='none';
@@ -6009,6 +6015,12 @@ function docDLhtml(id){
       if(msg.includes('rate limit')||msg.includes('sending')){cErr('cErrUp','\u26A0 Email rate limit \u2014 account created. Please sign in.');setTimeout(function(){consoleAuthTab('in');},2000);return;}
       if(msg.includes('already')||msg.includes('registered')){cErr('cErrUp','Account exists \u2014 please sign in.');setTimeout(function(){consoleAuthTab('in');},1500);return;}
       cErr('cErrUp',msg);return;
+    }
+    // With email confirmation on, Supabase creates the account but gives no session until the link in the email is clicked.
+    if(!(r.data&&r.data.session)){
+      consoleAuthTab('in');
+      cErr('cErrIn','\u2713 Account created. Check your email and click the confirmation link, then sign in here.');
+      return;
     }
     closeConsoleAuth();
     // Redirect to Stripe for paid plans
