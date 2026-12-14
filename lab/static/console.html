@@ -2129,10 +2129,11 @@ function nxUpgradeCard(u){
 }
 // ── Promotional banner for Free users: rotates a few messages, counts down the free trial, and can be dismissed for the day
 // (not once the trial has ended).
-function nxRenderPromo(trial,plan){
+function nxRenderPromo(trial,plan,wins){
   var host=document.getElementById('msgs'),old=document.getElementById('nxPromo');
   if(old)old.remove();
-  if(!host||plan!=='free')return;
+  if(!host||(plan!=='free'&&plan!=='pro'))return;
+  if(plan==='pro')return nxRenderProPromo(host,wins);
   var left=trial?trial.days_left:null,expired=!!(trial&&trial.expired),today=new Date().toISOString().slice(0,10);
   try{if(!expired&&localStorage.getItem('nx_promo_off')===today)return;}catch(_e){}
   var msgs=[
@@ -2149,6 +2150,23 @@ function nxRenderPromo(trial,plan){
   el.style.cssText='margin:8px 14px;padding:9px 12px;border:1px solid '+tone+';border-radius:8px;background:rgba(255,255,255,.03);font-size:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap';
   el.innerHTML='<span style="flex:1;min-width:200px">'+text+'</span><button class="mact" onclick="nxGoPlans()" style="border-color:var(--accent,#00CFFF);color:var(--accent,#00CFFF)">See plans</button>'
     +(expired?'':'<button class="mact" title="Hide for today" onclick="try{localStorage.setItem(\'nx_promo_off\',new Date().toISOString().slice(0,10))}catch(e){}this.parentNode.remove()">&#10005;</button>');
+  host.parentNode.insertBefore(el,host);
+}
+// Pro users: promote Ultra. Rotates three messages and switches to a firmer one when a usage allowance is 80% used.
+function nxRenderProPromo(host,wins){
+  var today=new Date().toISOString().slice(0,10);
+  try{if(localStorage.getItem('nx_promo_off_pro')===today)return;}catch(_e){}
+  var hot=(wins||[]).some(function(w){return w.used/w.limit>=0.8;});
+  var msgs=[
+    '<b>Ready for more?</b> Ultra gives 10x the Pro allowance, with the weekly limit only and no 5-hour cap.',
+    '<b>Ultra includes $200 of API credit every month,</b> the highest rate limits and a priority queue.',
+    '<b>Running big jobs?</b> Ultra is built for heavy daily use, with the most usage and the fastest queue.'
+  ];
+  var text=hot?'<b>You are close to your Pro allowance.</b> Upgrade to Ultra for 10x the usage and no 5-hour limit.':msgs[new Date().getDate()%msgs.length];
+  var el=document.createElement('div');el.id='nxPromo';
+  el.style.cssText='margin:8px 14px;padding:9px 12px;border:1px solid '+(hot?'rgba(251,191,36,.55)':'rgba(251,191,36,.3)')+';border-radius:8px;background:rgba(255,255,255,.03);font-size:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap';
+  el.innerHTML='<span style="flex:1;min-width:200px">'+text+'</span><button class="mact" onclick="nxGoPlans()" style="border-color:#FBBF24;color:#FBBF24">Upgrade to Ultra</button>'
+    +'<button class="mact" title="Hide for today" onclick="try{localStorage.setItem(\'nx_promo_off_pro\',new Date().toISOString().slice(0,10))}catch(e){}this.parentNode.remove()">&#10005;</button>';
   host.parentNode.insertBefore(el,host);
 }
 function nxGoPlans(){
@@ -3145,7 +3163,7 @@ async function nxRefreshUsage(){
     (d.windows||[]).forEach(function(w){var left=Math.max(0,Math.round((1-w.used/w.limit)*100));parts.push((w.name==='5h'?'5h':'week')+': '+left+'% left');});
     el.textContent=parts.length?'Usage — '+parts.join(' · '):'Usage — unlimited';
     if((d.windows||[]).some(function(w){return w.used>=w.limit;})&&org.chat_overage)el.textContent+=' · using credits';
-    nxRenderPromo(d.trial,nxPlanId(org.plan||d.plan||'free'));
+    nxRenderPromo(d.trial,nxPlanId(org.plan||d.plan||'free'),d.windows);
     var _pl=nxPlanId(org.plan||d.plan||'free'),_hot=(d.windows||[]).some(function(w){return w.used/w.limit>=0.8;});
     if(_hot&&nxUpgradeTargets(_pl).length&&!org.chat_overage){var a=document.createElement('a');a.textContent=' · Upgrade';a.href='#';a.style.cssText='color:var(--accent,#00CFFF);font-weight:600';a.onclick=function(ev){ev.preventDefault();nxGoPlans();};el.appendChild(a);}
     el.title='Requests/min '+d.requests_per_minute+' · concurrent '+d.concurrent+' · max reply '+d.max_tokens+' tokens';
