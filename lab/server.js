@@ -8708,7 +8708,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (wanted) {
         // The caller picked a model: allowed when the plan includes that tier.
         if (!allowedTiersForPlan(plan).includes(wanted)) {
-          return res.status(403).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not included in your current plan. Upgrade your plan to use it, or choose a different model.` });
+          return res.status(403).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not included in your current plan. Upgrade your plan to use it, or choose a different model.`, code:'tier_not_allowed', plan });
         }
         resolved = resolveInferenceUrl(wanted);
         if (!resolved.error && resolved.servedByTier !== wanted) {
@@ -8754,10 +8754,10 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     const planLimits = limits.limitsFor(orgForBalance.plan);
     // API calls spend credits; signed-in Console chat runs on the plan's 5-hour and weekly usage windows instead.
     if (!keyRow.virtual && orgForBalance.creditBalance <= 0) {
-      return res.status(402).json({ error:'This organization has no remaining credit balance. Add credits to continue making calls.' });
+      return res.status(402).json({ error:'This organization has no remaining credit balance. Add credits to continue making calls.', code:'no_credit', plan: orgForBalance.plan });
     }
     const rate = limits.checkRate(keyRow.organizationId, orgForBalance.plan);
-    if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return res.status(429).json({ error: rate.why + ` Try again in ${rate.retryAfter}s.` }); }
+    if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return res.status(429).json({ error: rate.why + ` Try again in ${rate.retryAfter}s.`, code:'rate_limit', plan: orgForBalance.plan }); }
     let chatOverage = false;
     if (keyRow.virtual && !resolved.dedicated) {
       const wins = await limits.usageWindows(prisma, keyRow.organizationId, orgForBalance.plan);
@@ -8767,7 +8767,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       } else if (full) {
         const secs = Math.max(1, Math.ceil((new Date(full.resetsAt) - Date.now()) / 1000));
         res.setHeader('Retry-After', String(secs));
-        return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. To keep going now, add credits and turn on "Use credits when I reach my limit" in Usage, or upgrade your plan.`, usage: wins });
+        return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. To keep going now, add credits and turn on "Use credits when I reach my limit" in Usage, or upgrade your plan.`, usage: wins, code:'usage_limit', plan: orgForBalance.plan, window: full.name, resets_at: full.resetsAt });
       }
     }
     if (requestBody.max_tokens === undefined || requestBody.max_tokens > planLimits.maxTokens) requestBody.max_tokens = planLimits.maxTokens;

@@ -1845,6 +1845,7 @@ function mkMsg(m,idx){
         +(m.tok&&showTok?'<span class="tm">'+m.tok+' tok</span>':'')
       +'</div>'
       +body
+      +(m.upgrade?nxUpgradeCard(m.upgrade):'')
       +'<div class="macts">'
         +(isU?'<button class="mact" onclick="editMsg('+idx+')">&#x270F; Edit</button>':'')
         +'<button class="mact" onclick="copyTxt(document.getElementById(\'m'+idx+'\').querySelector(\'.mcontent\').innerText)">&#x2398; Copy</button>'
@@ -1992,7 +1993,9 @@ try{
       if(resp.status===401)em=usingSession?'Your sign-in expired. Please sign in again.':'Invalid API key. Click Connect API to update it.';
       if(resp.status===402)em='You are out of credit. Open the Usage tab to add credit or upgrade your plan.';
       if(resp.status===429){if(!em||/^HTTP /.test(em))em='Rate limit hit. Wait a moment and retry.';setTimeout(nxRefreshUsage,300);}
-      hideThink();addErr(tab,em);return;
+      var _upg=(e&&e.code&&/^(usage_limit|rate_limit|tier_not_allowed|no_credit)$/.test(e.code))?{code:e.code,plan:e.plan,window:e.window,resets_at:e.resets_at}:null;
+      if(!_upg&&resp.status===402)_upg={code:'no_credit'};
+      hideThink();addErr(tab,em,_upg);return;
     }
     hideThink();setTimeout(nxRefreshUsage,800);
     var full='',thinking='',_props=null;
@@ -2089,7 +2092,45 @@ function finalMsg(el,text,model,ms,tok,thinking){
     +'<div class="macts"><button class="mact" onclick="copyTxt(this.closest(\'.msg\').querySelector(\'.mcontent\').innerText)">&#x2398; Copy</button><button class="mact" onclick="retry()">&#x21BA; Retry</button><button class="mact" onclick="forkAt('+idx+')">&#x2387; Fork</button></div>';
   addCopyBtns();document.getElementById('msgs').scrollTop=99999;
 }
-function addErr(tab,msg){tab.msgs.push({role:'assistant',content:'&#9888;&#65039; '+msg,model:'error'});rMsgs(tab.msgs);}
+function addErr(tab,msg,upg){tab.msgs.push({role:'assistant',content:'&#9888;&#65039; '+msg,model:'error',upgrade:upg||null});rMsgs(tab.msgs);}
+
+// ── Upgrade prompts: when a limit stops a request, show what the next plans give and a button to see them ──
+function nxUpgradeTargets(plan){
+  var p=nxPlanId(plan||'free');
+  if(p==='free')return['pro','ultra'];
+  if(p==='pro')return['max','ultra'];
+  if(p==='max')return['ultra'];
+  return[];
+}
+var NX_UPGRADE_WHY={
+  free:{pro:'About 10x the Free allowance, plus NexGen Pro, longer replies and 30 requests a minute.',ultra:'The biggest allowance: about 40M Flash tokens a week, plus the Pro and Ultra models.'},
+  pro:{max:'5x the Pro allowance, $100 of API credit every month and higher rate limits.',ultra:'10x the Pro allowance, $200 of API credit every month, priority queue.'},
+  max:{ultra:'2x the Max weekly allowance, no 5-hour limit, priority queue.'}
+};
+function nxUpgradeCard(u){
+  if(!u)return'';
+  var cur=nxPlanId(u.plan||(getActiveOrg()||{}).plan||'free'),targets=nxUpgradeTargets(cur);
+  var head=u.code==='usage_limit'?'You have used your '+(u.window==='5h'?'5-hour':'weekly')+' allowance on the '+cur.charAt(0).toUpperCase()+cur.slice(1)+' plan.'
+    :u.code==='rate_limit'?'You are sending requests faster than the '+cur.charAt(0).toUpperCase()+cur.slice(1)+' plan allows.'
+    :u.code==='tier_not_allowed'?'That model is not included in the '+cur.charAt(0).toUpperCase()+cur.slice(1)+' plan.'
+    :'This organization is out of credit.';
+  var rows=targets.map(function(id){
+    var pl=NX_PLANS.filter(function(x){return x.id===id;})[0];if(!pl)return'';
+    var why=(NX_UPGRADE_WHY[cur]||{})[id]||pl.tag;
+    return '<div style="flex:1;min-width:190px;border:1px solid '+pl.color+'55;border-radius:8px;padding:10px 12px;background:rgba(255,255,255,.02)">'
+      +'<div style="font-weight:700;color:'+pl.color+'">'+pl.name+' <span style="font-weight:400;color:var(--dim)">'+pl.price+pl.per+'</span></div>'
+      +'<div style="font-size:12px;color:var(--dim);margin:4px 0 8px">'+why+'</div>'
+      +'<button class="mact" style="border-color:'+pl.color+';color:'+pl.color+'" onclick="nxGoPlans()">Upgrade to '+pl.name+'</button></div>';
+  }).join('');
+  var extra=u.code==='no_credit'?'<button class="mact" onclick="nxGoPlans()">Add credits</button>'
+    :u.code==='usage_limit'?'<div style="font-size:11px;color:var(--dim);margin-top:6px">'+(u.resets_at?'Your allowance resets '+ex(new Date(u.resets_at).toLocaleString())+'. ':'')+'You can also add credits and turn on "Use credits when I reach my limit" in the Usage tab.</div>':'';
+  return '<div style="margin-top:10px"><div style="font-size:12px;margin-bottom:8px">'+head+(rows?' Upgrade to keep going:':'')+'</div>'
+    +(rows?'<div style="display:flex;gap:10px;flex-wrap:wrap">'+rows+'</div>':'<div style="font-size:12px;color:var(--dim)">Contact sales@corverxis.com for higher limits.</div>')+extra+'</div>';
+}
+function nxGoPlans(){
+  var b=document.querySelector('.main-tab[onclick*="\'usage\'"]');
+  if(b)mainTab('usage',b);
+}
 
 // ── SIMULATE ─────────────────────────────────────────────
 function simulate(tab,text){
@@ -3079,6 +3120,8 @@ async function nxRefreshUsage(){
     (d.windows||[]).forEach(function(w){var left=Math.max(0,Math.round((1-w.used/w.limit)*100));parts.push((w.name==='5h'?'5h':'week')+': '+left+'% left');});
     el.textContent=parts.length?'Usage — '+parts.join(' · '):'Usage — unlimited';
     if((d.windows||[]).some(function(w){return w.used>=w.limit;})&&org.chat_overage)el.textContent+=' · using credits';
+    var _pl=nxPlanId(org.plan||d.plan||'free'),_hot=(d.windows||[]).some(function(w){return w.used/w.limit>=0.8;});
+    if(_hot&&nxUpgradeTargets(_pl).length&&!org.chat_overage){var a=document.createElement('a');a.textContent=' · Upgrade';a.href='#';a.style.cssText='color:var(--accent,#00CFFF);font-weight:600';a.onclick=function(ev){ev.preventDefault();nxGoPlans();};el.appendChild(a);}
     el.title='Requests/min '+d.requests_per_minute+' · concurrent '+d.concurrent+' · max reply '+d.max_tokens+' tokens';
   }catch(_e){}
 }
