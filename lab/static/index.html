@@ -1023,6 +1023,8 @@ api = async function(method, path, body) {
     const err = await r.json().catch(() => ({error: r.statusText}));
     // Session expired or never existed — recover by showing the login screen
     // instead of leaving the app stuck displaying "Not authenticated" everywhere.
+    // A wrong password on the login form is also a 401: show the server's message, not "session expired".
+    if (path === '/auth/login') throw new Error(err.error || 'Sign in failed');
     if (r.status === 401 || err.code === 'UNAUTHENTICATED') {
       setState({ currentUser: null });
       const loginScreen = document.getElementById('login-screen');
