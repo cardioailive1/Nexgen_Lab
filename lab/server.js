@@ -8861,6 +8861,15 @@ async function handleStripeCreditPurchase(session) {
 app.use('/generated', (req, res) => {
   res.status(404).send('Not found — generated documents are only accessible via their signed download link.');
 });
+// Customer-facing hostnames (comma-separated, for example "nexgenaiconsole.com,www.nexgenaiconsole.com"). On these hosts the
+// root opens the customer Console and the internal staff Lab is never served; everything else works as before.
+const CONSOLE_HOSTS = new Set((process.env.CONSOLE_HOSTS || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean));
+const isConsoleHost = req => CONSOLE_HOSTS.size > 0 && CONSOLE_HOSTS.has(String(req.hostname || '').toLowerCase());
+app.use((req, res, next) => {
+  if (!isConsoleHost(req) || req.method !== 'GET') return next();
+  if (req.path === '/' || req.path === '/index.html') return res.redirect(302, '/console');
+  next();
+});
 app.use(express.static(path.join(__dirname, 'static'), { index: false }));
 // ── Serve NexGen product page ─────────────────────────────────────────────────
 // Product HTML lives in product/ at the repo root. The lab server copies it
@@ -8885,6 +8894,7 @@ app.get('/console', (req, res) => res.sendFile(path.join(__dirname, 'static', 'c
 app.get('*', (req, res) => {
   // A missing page (for example /nexchat.html) must not fall through to the internal Lab.
   if (/\.[a-z0-9]{2,5}$/i.test(req.path)) return res.status(404).send('Not found.');
+  if (isConsoleHost(req)) return res.redirect(302, '/console');   // the staff Lab is not served on the customer domain
   res.sendFile(path.join(__dirname, 'static', 'index.html'));
 });
 
