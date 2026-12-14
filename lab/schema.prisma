@@ -926,6 +926,8 @@ model Organization {
   trainingJobs CustomerTrainingJob[]
   modelEndpoints ModelEndpoint[]
   modelWeights   ModelWeights[]
+  registeredModels RegisteredModel[]
+  artifacts      Artifact[]
   hfTokenEnc     String?  @map("hf_token_enc")      // AES-256-GCM encrypted Hugging Face token; never returned by the API
   hfTokenLast4   String?  @map("hf_token_last4")
   agents      Agent[]
@@ -1367,6 +1369,7 @@ model ModelEndpoint {
   costPerHr      Float?   @map("cost_per_hr")              // RunPod's price; the customer is charged this x GPU_MARKUP
   billedUntil    DateTime? @map("billed_until")
   apiKey         String   @map("api_key")                  // the key vLLM requires; only the server ever holds it
+  modelVersionId String?  @map("model_version_id")      // the registry version this endpoint serves (null = deployed directly)
   weightsId      String?  @map("weights_id")           // uploaded model weights this endpoint serves (null = a Hugging Face repo)
   diskKept       Boolean  @default(false) @map("disk_kept")   // paused with the pod's disk kept for a quick resume
   storageBilledUntil DateTime? @map("storage_billed_until")
@@ -1400,4 +1403,68 @@ model ModelWeights {
 
   @@index([organizationId])
   @@map("model_weights")
+}
+
+// Model registry: a named model with numbered versions that move through draft -> tested -> production.
+model RegisteredModel {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  versions       ModelVersion[]
+
+  @@unique([organizationId, name])
+  @@map("registered_models")
+}
+
+model ModelVersion {
+  id             String   @id @default(cuid())
+  modelId        String   @map("model_id")
+  model          RegisteredModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  version        Int
+  origin         String                                   // "huggingface" | "upload" | "training"
+  modelRef       String?  @map("model_ref")               // Hugging Face id, or a label for the other origins
+  weightsId      String?  @map("weights_id")
+  trainingJobId  String?  @map("training_job_id")
+  stage          String   @default("draft")               // "draft" | "tested" | "production"
+  safetyStatus   String   @default("unchecked") @map("safety_status")   // unchecked | passed | failed | not_required
+  safetyCheckedAt DateTime? @map("safety_checked_at")
+  notes          String?
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([modelId, version])
+  @@map("model_versions")
+}
+
+// Content the assistant produced in a Console chat (a page, a document, an image, code) and the customer chose to keep.
+model Artifact {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title          String
+  type           String                                   // "html" | "markdown" | "svg" | "code"
+  language       String?
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  versions       ArtifactVersion[]
+
+  @@index([organizationId])
+  @@map("artifacts")
+}
+
+model ArtifactVersion {
+  id         String   @id @default(cuid())
+  artifactId String   @map("artifact_id")
+  artifact   Artifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  version    Int
+  content    String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@unique([artifactId, version])
+  @@map("artifact_versions")
 }

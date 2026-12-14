@@ -2,7 +2,7 @@
  * Needs globals from console.html and nx-workbench.js: nxApi, getBackendUrl, ex, toast. */
 (function () {
   'use strict';
-  var EP = { hf: { connected: false, last4: null }, weights: [], up: null, list: [], gpus: [], gpuErr: null, jobs: [], open: false, busy: false, timer: null, src: 'hf', msg: '', form: { name: '', ref: '', job: '', weights: '', gpu: '', len: '8192' } };
+  var EP = { hf: { connected: false, last4: null }, weights: [], up: null, list: [], gpus: [], gpuErr: null, jobs: [], models: [], open: false, busy: false, timer: null, src: 'hf', msg: '', form: { name: '', ref: '', job: '', weights: '', gpu: '', len: '8192' } };
   function root() { return document.getElementById('epRoot'); }
   function money(n) { return '$' + Number(n || 0).toFixed(2); }
   function gpuPrice(g) { return Number(g.price_per_hr || g.price_per_hr_secure || g.price_per_hr_community || 0); }
@@ -11,6 +11,7 @@
     try { EP.list = await nxApi('GET', '/model-endpoints'); EP.msg = ''; } catch (e) { EP.list = []; EP.msg = e.message; }
     try { EP.hf = await nxApi('GET', '/integrations/huggingface'); } catch (e) {}
     try { EP.weights = await nxApi('GET', '/model-weights'); } catch (e) { EP.weights = []; }
+    try { EP.models = await nxApi('GET', '/models'); } catch (e) { EP.models = []; }
     try { var jobs = await nxApi('GET', '/training-jobs'); EP.jobs = jobs.filter(function (j) { return j.checkpoint_uri; }); } catch (e) { EP.jobs = []; }
     render(); schedule();
   }
@@ -49,6 +50,12 @@
       (c ? '<button class="nb-x nb-danger" onclick="epHfRemove()">Remove token</button>' : '') + '</div>' +
       '<div style="color:#7A9CC4;font-size:11px;margin:6px 0 8px">Add a read-only Hugging Face token to deploy private or gated models (for example Llama). It is stored encrypted and only used to download the model onto your GPU.</div>' +
       '<div style="display:flex;gap:8px"><input id="epHfTok" type="password" autocomplete="off" placeholder="' + (c ? 'Paste a new token to replace it' : 'hf_…') + '" style="flex:1;background:#06101F;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;padding:7px 10px;font-size:12px"/><button class="nb-x nb-pri2" onclick="epHfSave()">Save token</button></div></div>';
+  }
+  // Registry versions that can be deployed (not ones that failed their safety check), as { id, label }.
+  function dv() {
+    var out = [];
+    (EP.models || []).forEach(function (m) { (m.versions || []).forEach(function (v) { if (v.safety_status !== 'failed') out.push({ id: v.id, label: m.name + ' v' + v.version + ' · ' + v.stage }); }); });
+    return out;
   }
   function weightsCard() {
     var rows = EP.weights.map(function (w) {
@@ -96,8 +103,10 @@
       '<label style="color:#7A9CC4;font-size:11px">Name</label><input id="epName" style="' + inp + ';margin-bottom:10px" placeholder="support-bot" value="' + ex(f.name) + '" oninput="EPX.form.name=this.value"/>' +
       '<div style="display:flex;gap:14px;margin-bottom:6px;color:#D0E8FF;font-size:12px"><label><input type="radio" name="epSrc" ' + (EP.src === 'hf' ? 'checked ' : '') + 'onchange="epSrc(\'hf\')"/> Hugging Face model</label>' +
       '<label style="' + (EP.weights.some(function (w) { return w.status === 'ready'; }) ? '' : 'opacity:.5') + '"><input type="radio" name="epSrc" ' + (EP.src === 'weights' ? 'checked ' : '') + (EP.weights.some(function (w) { return w.status === 'ready'; }) ? '' : 'disabled ') + 'onchange="epSrc(\'weights\')"/> My uploaded model</label>' +
-      '<label style="' + (EP.jobs.length ? '' : 'opacity:.5') + '"><input type="radio" name="epSrc" ' + (EP.src === 'job' ? 'checked ' : '') + (EP.jobs.length ? '' : 'disabled ') + 'onchange="epSrc(\'job\')"/> My fine-tuned model' + (EP.jobs.length ? '' : ' (none saved yet)') + '</label></div>' +
+      '<label style="' + (EP.jobs.length ? '' : 'opacity:.5') + '"><input type="radio" name="epSrc" ' + (EP.src === 'job' ? 'checked ' : '') + (EP.jobs.length ? '' : 'disabled ') + 'onchange="epSrc(\'job\')"/> My fine-tuned model' + (EP.jobs.length ? '' : ' (none saved yet)') + '</label>' +
+      '<label style="' + (dv().length ? '' : 'opacity:.5') + '"><input type="radio" name="epSrc" ' + (EP.src === 'version' ? 'checked ' : '') + (dv().length ? '' : 'disabled ') + 'onchange="epSrc(\'version\')"/> Registered model' + (dv().length ? '' : ' (none yet)') + '</label></div>' +
       (EP.src === 'hf' ? '<input id="epRef" style="' + inp + ';margin-bottom:10px" placeholder="meta-llama/Llama-3.1-8B-Instruct" value="' + ex(f.ref) + '" oninput="EPX.form.ref=this.value"/><div style="color:#4A6C84;font-size:11px;margin:-4px 0 10px">' + (EP.hf.connected ? 'Your Hugging Face token is used, so private and gated models work.' : 'Public models work as they are. For private or gated models, add your Hugging Face token above first.') + '</div>'
+        : EP.src === 'version' ? '<select id="epV" style="' + inp + ';margin-bottom:10px" onchange="EPX.form.version=this.value">' + dv().map(function (v) { return '<option value="' + ex(v.id) + '"' + (v.id === f.version ? ' selected' : '') + '>' + ex(v.label) + '</option>'; }).join('') + '</select>'
         : EP.src === 'weights' ? '<select id="epW" style="' + inp + ';margin-bottom:10px" onchange="EPX.form.weights=this.value">' + EP.weights.filter(function (w) { return w.status === 'ready'; }).map(function (w) { return '<option value="' + ex(w.id) + '"' + (w.id === f.weights ? ' selected' : '') + '>' + ex(w.name) + ' (' + fmtBytes(w.size_bytes) + ')</option>'; }).join('') + '</select>'
         : '<select id="epJob" style="' + inp + ';margin-bottom:10px" onchange="EPX.form.job=this.value">' + EP.jobs.map(function (j) { return '<option value="' + ex(j.id) + '"' + (j.id === f.job ? ' selected' : '') + '>' + ex(j.name) + '</option>'; }).join('') + '</select>') +
       '<div style="display:flex;gap:10px;margin-bottom:10px"><div style="flex:2"><label style="color:#7A9CC4;font-size:11px">GPU</label><select id="epGpu" style="' + inp + '" onchange="EPX.form.gpu=this.value;epRender()">' + gpuOpts + '</select></div>' +
@@ -107,19 +116,20 @@
 
   window.EPX = EP; window.epRender = render; window.epLoad = load;
   window.epToggle = function () { EP.open = !EP.open; render(); if (EP.open && !EP.gpus.length) loadGpus(); };
-  window.epSrc = function (s) { EP.src = s; if (s === 'weights' && !EP.form.weights) { var r = EP.weights.filter(function (w) { return w.status === 'ready'; })[0]; if (r) EP.form.weights = r.id; } if (s === 'job' && !EP.form.job && EP.jobs[0]) EP.form.job = EP.jobs[0].id; render(); };
+  window.epSrc = function (s) { EP.src = s; if (s === 'weights' && !EP.form.weights) { var r = EP.weights.filter(function (w) { return w.status === 'ready'; })[0]; if (r) EP.form.weights = r.id; } if (s === 'job' && !EP.form.job && EP.jobs[0]) EP.form.job = EP.jobs[0].id; if (s === 'version' && !EP.form.version && dv()[0]) EP.form.version = dv()[0].id; render(); };
   window.epCopy = function (id) { var e = EP.list.filter(function (x) { return x.id === id; })[0]; if (e && navigator.clipboard) navigator.clipboard.writeText(curl(e)).then(function () { toast('Copied', 'ok'); }); };
   window.epDeploy = async function () {
     var f = EP.form;
     if (!f.name.trim()) { toast('Give the endpoint a name', 'err'); return; }
     if (!f.gpu) { toast('Choose a GPU', 'err'); return; }
     var body = { name: f.name.trim(), gpu_type_id: f.gpu, max_model_len: Number(f.len) };
-    if (EP.src === 'weights') { body.weights_id = f.weights || (EP.weights.filter(function (w) { return w.status === 'ready'; })[0] || {}).id; if (!body.weights_id) { toast('Choose an uploaded model', 'err'); return; } }
+    if (EP.src === 'version') { body.version_id = f.version || (dv()[0] || {}).id; if (!body.version_id) { toast('Choose a registered model', 'err'); return; } }
+    else if (EP.src === 'weights') { body.weights_id = f.weights || (EP.weights.filter(function (w) { return w.status === 'ready'; })[0] || {}).id; if (!body.weights_id) { toast('Choose an uploaded model', 'err'); return; } }
     else if (EP.src === 'job') body.training_job_id = f.job || (EP.jobs[0] && EP.jobs[0].id); else { if (!f.ref.trim()) { toast('Enter a Hugging Face model id', 'err'); return; } body.model_ref = f.ref.trim(); }
     var g = EP.gpus.filter(function (x) { return x.id === f.gpu; })[0];
     if (!confirm('Deploy now? This starts a real ' + (g ? g.name : 'GPU') + ' at about ' + (g ? money(gpuPrice(g)) : 'the listed') + '/hr, charged to your credits until you pause or delete the endpoint.')) return;
     EP.busy = true; render();
-    try { await nxApi('POST', '/model-endpoints', body); toast('Endpoint deploying', 'ok'); EP.open = false; EP.form = { name: '', ref: '', job: '', weights: '', gpu: '', len: '8192' }; }
+    try { await nxApi('POST', '/model-endpoints', body); toast('Endpoint deploying', 'ok'); EP.open = false; EP.form = { name: '', ref: '', job: '', weights: '', version: '', gpu: '', len: '8192' }; }
     catch (e) { toast(e.message, 'err'); }
     EP.busy = false; load();
   };
@@ -183,4 +193,9 @@
     EP.up = null; load();
   };
   window.wbEndpointsInit = function () { load(); };
+  // Called by the Models tab: open the deploy form with a registry version selected.
+  window.epDeployVersion = function (versionId, name) {
+    EP.src = 'version'; EP.form.version = versionId; if (!EP.form.name && name) EP.form.name = name; EP.open = true;
+    load().then(function () { if (!EP.gpus.length) loadGpus(); });
+  };
 })();
