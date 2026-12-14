@@ -7375,7 +7375,7 @@ const toModelEndpoint = ep => ({
   id: ep.id, name: ep.name, slug: ep.slug, model_name: `ep:${ep.slug}`, model_ref: ep.modelRef, training_job_id: ep.trainingJobId,
   gpu_type_id: ep.gpuTypeId, max_model_len: ep.maxModelLen, status: ep.status, cost_per_hr: +epRate(ep).toFixed(4),
   last_error: ep.lastError, created_at: ep.createdAt, started_at: ep.startedAt,
-  weights_id: ep.weightsId || null, disk_kept: !!ep.diskKept, storage_cost_per_hr: +epStorageRate().toFixed(5),
+  model_version_id: ep.modelVersionId || null, weights_id: ep.weightsId || null, disk_kept: !!ep.diskKept, storage_cost_per_hr: +epStorageRate().toFixed(5),
   safety_status: ep.safetyStatus, safety_checked_at: ep.safetyCheckedAt, safety_report: ep.safetyReport || null,
 });
 async function chargeEndpointTime(ep, upTo) {
@@ -7525,15 +7525,24 @@ app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requ
     const slug = String(req.body.slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
     if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(slug)) return res.status(400).json({ error:'Choose a name with letters or numbers (at least 2 characters).' });
     let modelRef = String(req.body.model_ref || '').trim(), trainingJobId = null;
-    if (req.body.training_job_id) {
-      const job = await prisma.customerTrainingJob.findUnique({ where:{ id: String(req.body.training_job_id) } });
+    let bodyJobId = req.body.training_job_id, bodyWeightsId = req.body.weights_id, versionRow = null;
+    if (req.body.version_id) {
+      versionRow = await prisma.modelVersion.findUnique({ where:{ id: String(req.body.version_id) }, include:{ model:true } });
+      if (!versionRow || versionRow.model.organizationId !== req.params.orgId) return res.status(404).json({ error:'Model version not found' });
+      if (versionRow.safetyStatus === 'failed') return res.status(400).json({ error:'This model version failed its safety check and cannot be deployed.' });
+      if (versionRow.origin === 'training') bodyJobId = versionRow.trainingJobId;
+      else if (versionRow.origin === 'upload') bodyWeightsId = versionRow.weightsId;
+      else modelRef = versionRow.modelRef || '';
+    }
+    if (bodyJobId) {
+      const job = await prisma.customerTrainingJob.findUnique({ where:{ id: String(bodyJobId) } });
       if (!job || job.organizationId !== req.params.orgId) return res.status(404).json({ error:'Training job not found' });
       if (!job.checkpointUri) return res.status(400).json({ error:'That training job has no saved model yet.' });
       modelRef = job.checkpointUri; trainingJobId = job.id;
     }
     let weightsId = null;
-    if (req.body.weights_id) {
-      const w = await prisma.modelWeights.findUnique({ where:{ id: String(req.body.weights_id) } });
+    if (bodyWeightsId) {
+      const w = await prisma.modelWeights.findUnique({ where:{ id: String(bodyWeightsId) } });
       if (!w || w.organizationId !== req.params.orgId) return res.status(404).json({ error:'Uploaded model not found' });
       if (w.status !== 'ready') return res.status(400).json({ error:'That model has not finished uploading.' });
       weightsId = w.id; modelRef = 'upload:' + w.name;
@@ -7546,7 +7555,8 @@ app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requ
     const afford = await epCanAfford(req.params.orgId, gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
 
     let ep = await prisma.modelEndpoint.create({ data:{ organizationId: req.params.orgId, name, slug, modelRef, trainingJobId, weightsId, gpuTypeId, maxModelLen,
-      safetyStatus: trainingJobId ? 'unchecked' : 'not_required',
+      modelVersionId: versionRow ? versionRow.id : null,
+      safetyStatus: trainingJobId ? (versionRow && versionRow.safetyStatus === 'passed' ? 'passed' : 'unchecked') : 'not_required',
       costPerHr: afford.gt.securePrice || afford.gt.communityPrice || null, apiKey: 'ep_' + crypto.randomBytes(24).toString('hex'), createdByUserId: req.customerUser.id } });
     try { ep = await startEndpointPod(ep); }
     catch (e) { ep = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'failed', lastError: 'Could not start the GPU: ' + e.message } }); }
@@ -7585,8 +7595,189 @@ app.post('/api/organizations/:orgId/model-endpoints/:id/safety-check', authentic
     const failedCases = results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null }));
     const report = { gate_passed: summary.gate_passed, categories: summary.categories, graded_by: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', failed: failedCases };
     const upd = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ safetyStatus: summary.gate_passed ? 'passed' : 'failed', safetyReport: report, safetyCheckedAt: new Date() } });
+    if (ep.modelVersionId) {
+      await prisma.modelVersion.update({ where:{ id: ep.modelVersionId }, data:{ safetyStatus: summary.gate_passed ? 'passed' : 'failed', safetyCheckedAt: new Date(), ...(summary.gate_passed ? {} : { stage:'draft' }) } }).catch(() => {});
+    }
     await logActivity(req, 'endpoint.safety_check', ep.id, { org_id: req.params.orgId, passed: summary.gate_passed });
     res.json(toModelEndpoint(upd));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+
+// ═══════════════════════════════════════════════════════
+// MODEL REGISTRY — named models with versions and stages
+// ═══════════════════════════════════════════════════════
+const MODEL_STAGES = ['draft', 'tested', 'production'];
+const toModelVersion = (v, eps) => ({
+  id: v.id, model_id: v.modelId, version: v.version, origin: v.origin, model_ref: v.modelRef, weights_id: v.weightsId, training_job_id: v.trainingJobId,
+  stage: v.stage, safety_status: v.safetyStatus, safety_checked_at: v.safetyCheckedAt, notes: v.notes, created_at: v.createdAt,
+  endpoints: (eps || []).filter(e => e.modelVersionId === v.id).map(e => ({ id: e.id, name: e.name, model_name: 'ep:' + e.slug, status: e.status })),
+});
+async function nextVersionNumber(modelId) {
+  const last = await prisma.modelVersion.findFirst({ where:{ modelId }, orderBy:{ version:'desc' }, select:{ version:true } });
+  return (last ? last.version : 0) + 1;
+}
+async function createModelVersion(model, data) {
+  for (let i = 0; i < 3; i++) {
+    try { return await prisma.modelVersion.create({ data:{ modelId: model.id, version: await nextVersionNumber(model.id), ...data } }); }
+    catch (e) { if (e.code !== 'P2002' || i === 2) throw e; }
+  }
+}
+// A fine-tuning job that finishes gets filed in the registry by itself (best effort).
+async function registerTrainingVersion(job) {
+  if (await prisma.modelVersion.findFirst({ where:{ trainingJobId: job.id } })) return;
+  const name = String(job.name || 'fine-tuned model').slice(0, 60);
+  let model = await prisma.registeredModel.findUnique({ where:{ organizationId_name: { organizationId: job.organizationId, name } } });
+  if (!model) model = await prisma.registeredModel.create({ data:{ organizationId: job.organizationId, name, description: 'Created from a fine-tuning job' } });
+  await createModelVersion(model, { origin:'training', trainingJobId: job.id, modelRef: job.checkpointUri, safetyStatus:'unchecked', notes: 'Registered automatically when the training job finished.' });
+}
+async function modelAdmin(req, res) {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) { res.status(403).json({ error:'Only admins and owners can change the model registry.' }); return null; }
+  const m = await prisma.registeredModel.findUnique({ where:{ id: req.params.id } });
+  if (!m || m.organizationId !== req.params.orgId) { res.status(404).json({ error:'Model not found' }); return null; }
+  return m;
+}
+app.get('/api/organizations/:orgId/models', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const models = await prisma.registeredModel.findMany({ where:{ organizationId: req.params.orgId }, orderBy:{ createdAt:'desc' }, include:{ versions:{ orderBy:{ version:'desc' } } } });
+    const eps = await prisma.modelEndpoint.findMany({ where:{ organizationId: req.params.orgId, modelVersionId:{ not:null } }, select:{ id:true, name:true, slug:true, status:true, modelVersionId:true } });
+    res.json(models.map(m => ({ id: m.id, name: m.name, description: m.description, created_at: m.createdAt, versions: m.versions.map(v => toModelVersion(v, eps)) })));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+// Registers a version. Body: { name | model_id, origin, model_ref | weights_id | training_job_id, notes }
+app.post('/api/organizations/:orgId/models', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can change the model registry.' });
+  try {
+    const orgId = req.params.orgId, b = req.body || {};
+    let model;
+    if (b.model_id) {
+      model = await prisma.registeredModel.findUnique({ where:{ id: String(b.model_id) } });
+      if (!model || model.organizationId !== orgId) return res.status(404).json({ error:'Model not found' });
+    } else {
+      const name = String(b.name || '').trim().slice(0, 60);
+      if (!name) return res.status(400).json({ error:'Give the model a name.' });
+      model = await prisma.registeredModel.findUnique({ where:{ organizationId_name: { organizationId: orgId, name } } });
+      if (!model) model = await prisma.registeredModel.create({ data:{ organizationId: orgId, name, description: String(b.description || '').slice(0, 300) || null, createdByUserId: req.customerUser.id } });
+    }
+    const origin = String(b.origin || '');
+    const data = { origin, notes: String(b.notes || '').slice(0, 500) || null, createdByUserId: req.customerUser.id };
+    if (origin === 'huggingface') {
+      const ref = String(b.model_ref || '').trim();
+      if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref)) return res.status(400).json({ error:'Enter a Hugging Face model id like "org/model-name".' });
+      data.modelRef = ref; data.safetyStatus = 'not_required';
+    } else if (origin === 'upload') {
+      const w = await prisma.modelWeights.findUnique({ where:{ id: String(b.weights_id || '') } });
+      if (!w || w.organizationId !== orgId) return res.status(404).json({ error:'Uploaded model not found' });
+      if (w.status !== 'ready') return res.status(400).json({ error:'That model has not finished uploading.' });
+      data.weightsId = w.id; data.modelRef = 'upload:' + w.name;
+    } else if (origin === 'training') {
+      const job = await prisma.customerTrainingJob.findUnique({ where:{ id: String(b.training_job_id || '') } });
+      if (!job || job.organizationId !== orgId) return res.status(404).json({ error:'Training job not found' });
+      if (!job.checkpointUri) return res.status(400).json({ error:'That training job has no saved model yet.' });
+      data.trainingJobId = job.id; data.modelRef = job.checkpointUri;
+    } else return res.status(400).json({ error:'origin must be huggingface, upload or training.' });
+    const v = await createModelVersion(model, data);
+    await logActivity(req, 'model.version_registered', v.id, { org_id: orgId, model: model.name, version: v.version });
+    res.status(201).json(toModelVersion(v, []));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.patch('/api/organizations/:orgId/models/:id/versions/:vid', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const m = await modelAdmin(req, res); if (!m) return;
+    const v = await prisma.modelVersion.findUnique({ where:{ id: req.params.vid } });
+    if (!v || v.modelId !== m.id) return res.status(404).json({ error:'Version not found' });
+    const data = {};
+    if (req.body.notes !== undefined) data.notes = String(req.body.notes || '').slice(0, 500) || null;
+    if (req.body.stage !== undefined) {
+      const stage = String(req.body.stage);
+      if (!MODEL_STAGES.includes(stage)) return res.status(400).json({ error:'stage must be draft, tested or production.' });
+      if (stage === 'production' && v.safetyStatus !== 'passed' && v.safetyStatus !== 'not_required') return res.status(409).json({ error: v.safetyStatus === 'failed' ? 'This version failed its safety check, so it cannot go to production.' : 'Run the safety check on an endpoint serving this version before moving it to production.' });
+      data.stage = stage;
+    }
+    const upd = await prisma.modelVersion.update({ where:{ id: v.id }, data });
+    await logActivity(req, 'model.version_updated', v.id, { org_id: req.params.orgId, stage: upd.stage });
+    res.json(toModelVersion(upd, []));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+async function versionInUse(ids) { return ids.length ? prisma.modelEndpoint.count({ where:{ modelVersionId:{ in: ids } } }) : 0; }
+app.delete('/api/organizations/:orgId/models/:id/versions/:vid', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const m = await modelAdmin(req, res); if (!m) return;
+    const v = await prisma.modelVersion.findUnique({ where:{ id: req.params.vid } });
+    if (!v || v.modelId !== m.id) return res.status(404).json({ error:'Version not found' });
+    if (await versionInUse([v.id])) return res.status(409).json({ error:'An endpoint is serving this version. Delete the endpoint first.' });
+    await prisma.modelVersion.delete({ where:{ id: v.id } });
+    res.json({ deleted: v.id });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.delete('/api/organizations/:orgId/models/:id', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const m = await modelAdmin(req, res); if (!m) return;
+    const vs = await prisma.modelVersion.findMany({ where:{ modelId: m.id }, select:{ id:true } });
+    if (await versionInUse(vs.map(v => v.id))) return res.status(409).json({ error:'An endpoint is serving a version of this model. Delete the endpoint first.' });
+    await prisma.registeredModel.delete({ where:{ id: m.id } });
+    res.json({ deleted: m.id });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ═══════════════════════════════════════════════════════
+// ARTIFACTS — content from Console chat that the customer chose to keep
+// ═══════════════════════════════════════════════════════
+const ARTIFACT_TYPES = ['html', 'markdown', 'svg', 'code'];
+const ARTIFACT_MAX_BYTES = 500 * 1024;
+const toArtifact = (a, latest, versions) => ({
+  id: a.id, title: a.title, type: a.type, language: a.language, created_at: a.createdAt, updated_at: a.updatedAt,
+  version: latest ? latest.version : 0, content: latest ? latest.content : undefined,
+  ...(versions ? { versions: versions.map(v => ({ version: v.version, created_at: v.createdAt, content: v.content })) } : {}),
+});
+function cleanArtifactContent(c) {
+  const s = String(c == null ? '' : c);
+  if (!s.trim()) return { error:'The artifact is empty.' };
+  if (Buffer.byteLength(s) > ARTIFACT_MAX_BYTES) return { error:'That artifact is too large to save (limit 500 KB).' };
+  return { content: s };
+}
+app.get('/api/organizations/:orgId/artifacts', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const rows = await prisma.artifact.findMany({ where:{ organizationId: req.params.orgId }, orderBy:{ updatedAt:'desc' }, take: 200, include:{ versions:{ orderBy:{ version:'desc' }, take: 1, select:{ version:true, createdAt:true } } } });
+    res.json(rows.map(a => toArtifact(a, a.versions[0])));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.get('/api/organizations/:orgId/artifacts/:id', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const a = await prisma.artifact.findUnique({ where:{ id: req.params.id }, include:{ versions:{ orderBy:{ version:'asc' } } } });
+    if (!a || a.organizationId !== req.params.orgId) return res.status(404).json({ error:'Artifact not found' });
+    res.json(toArtifact(a, a.versions[a.versions.length - 1], a.versions));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+// Saves content as a new artifact, or as the next version of artifact_id (or of the artifact with the same title and type).
+app.post('/api/organizations/:orgId/artifacts', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const b = req.body || {}, orgId = req.params.orgId;
+    const type = String(b.type || '');
+    if (!ARTIFACT_TYPES.includes(type)) return res.status(400).json({ error:'type must be html, markdown, svg or code.' });
+    const c = cleanArtifactContent(b.content); if (c.error) return res.status(400).json({ error: c.error });
+    const title = String(b.title || '').trim().slice(0, 120) || 'Untitled';
+    let a = null;
+    if (b.artifact_id) { a = await prisma.artifact.findUnique({ where:{ id: String(b.artifact_id) } }); if (!a || a.organizationId !== orgId) return res.status(404).json({ error:'Artifact not found' }); }
+    else a = await prisma.artifact.findFirst({ where:{ organizationId: orgId, title, type } });
+    if (!a) {
+      if (await prisma.artifact.count({ where:{ organizationId: orgId } }) >= 500) return res.status(409).json({ error:'You have reached the limit of 500 saved artifacts. Delete some first.' });
+      a = await prisma.artifact.create({ data:{ organizationId: orgId, title, type, language: b.language ? String(b.language).slice(0, 30) : null, createdByUserId: req.customerUser.id } });
+    }
+    const last = await prisma.artifactVersion.findFirst({ where:{ artifactId: a.id }, orderBy:{ version:'desc' } });
+    if (last && last.content === c.content) return res.json(toArtifact(a, last));   // nothing new to save
+    const v = await prisma.artifactVersion.create({ data:{ artifactId: a.id, version: (last ? last.version : 0) + 1, content: c.content } });
+    await prisma.artifact.update({ where:{ id: a.id }, data:{ updatedAt: new Date() } });
+    res.status(last ? 200 : 201).json(toArtifact(a, v));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.delete('/api/organizations/:orgId/artifacts/:id', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const a = await prisma.artifact.findUnique({ where:{ id: req.params.id } });
+    if (!a || a.organizationId !== req.params.orgId) return res.status(404).json({ error:'Artifact not found' });
+    if (a.createdByUserId !== req.customerUser.id && !roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only the person who saved it, or an admin, can delete it.' });
+    await prisma.artifact.delete({ where:{ id: a.id } });
+    res.json({ deleted: a.id });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -7676,6 +7867,7 @@ app.post('/api/organizations/:orgId/training-jobs/:id/report', async (req, res) 
     if (checkpoint_uri) data.checkpointUri = checkpoint_uri;
 
     const updated = await prisma.customerTrainingJob.update({ where:{ id:req.params.id }, data });
+    if (updated.status === 'completed' && updated.checkpointUri) registerTrainingVersion(updated).catch(() => {});
     res.json(toCustomerTrainingJob(updated));
   } catch (err) { res.status(500).json({ error:err.message }); }
 });

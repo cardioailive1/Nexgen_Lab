@@ -659,6 +659,8 @@ textarea.ce-code::placeholder{color:var(--muted)}
 <script src="/code-runner.js"></script>
 <script src="/nx-workbench.js"></script>
 <script src="/nx-endpoints.js"></script>
+<script src="/nx-models.js"></script>
+<script src="/nx-artifacts.js"></script>
 <script>
 /* NexGen helpers — must be defined before any script that calls them */
 function getNexGenKey()  { return localStorage.getItem('nexgen_api_key')||''; }
@@ -841,6 +843,7 @@ function openNexgenCfg(){
       <div class="sg"><div class="sg-lbl">Options</div>
         <div class="togrow"><span class="toglbl">Stream responses</span><button class="tog on" id="togStr" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Markdown rendering</span><button class="tog on" id="togMD" onclick="this.classList.toggle('on')"></button></div>
+        <div class="togrow"><span class="toglbl" title="The model puts pages, documents and code in a side panel you can preview, copy, download and save">Artifacts</span><button class="tog on" id="togArt" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Show token count</span><button class="tog on" id="togTok" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Auto-save chats</span><button class="tog on" id="togSave" onclick="this.classList.toggle('on')"></button></div>
       </div>
@@ -1087,6 +1090,7 @@ function openNexgenCfg(){
       <button class="wb-btn" id="wbBtnNotebook" onclick="wbSection('notebook',this)">&#128211; Notebook</button>
       <button class="wb-btn" id="wbBtnShell" onclick="wbSection('shell',this)">&#9000; Terminal</button>
       <button class="wb-btn" id="wbBtnJupyter" onclick="wbSection('jupyter',this)">&#129514; JupyterLab (GPU)</button>
+      <button class="wb-btn" id="wbBtnModels" onclick="wbSection('models',this)">&#128230; Models</button>
       <button class="wb-btn" id="wbBtnEndpoints" onclick="wbSection('endpoints',this)">&#128640; Endpoints</button>
       <div style="flex:1"></div>
       <button class="wb-btn" onclick="wbRun()">&#9654; Run All</button>
@@ -1236,6 +1240,19 @@ function openNexgenCfg(){
             </div>
           </div>
           <div id="jlRoot"></div>
+        </div>
+      </div>
+
+      <!-- MODELS SECTION -->
+      <div class="ng-section" id="wb-models">
+        <div class="ng-page">
+          <div class="ng-page-header">
+            <div>
+              <div class="ng-page-title">&#128230; Models</div>
+              <div class="ng-page-sub">Your model registry. Keep versions of each model, move them from draft to tested to production, and deploy any version to an endpoint.</div>
+            </div>
+          </div>
+          <div id="mdRoot"></div>
         </div>
       </div>
 
@@ -1816,7 +1833,7 @@ function mkMsg(m,idx){
   var body=isU
     ?'<div class="mcontent">'+ex(m.content)+'</div>'
     :(m.think?'<div class="think-trace" onclick="this.classList.toggle(\'open\')"><div class="tt-hd"><span class="tt-lbl">&#129504; THINKING TRACE</span><span class="tt-arr">&#9658;</span></div><div class="tt-body">'+ex(m.think)+'</div></div>':'')
-      +'<div class="mcontent">'+(useMD?mdR(m.content):ex(m.content))+'</div>';
+      +'<div class="mcontent">'+(useMD?nxBody(m.content,true):ex(m.content))+'</div>';
   if(m.img)body='<img src="'+m.img+'" style="max-width:220px;border-radius:6px;border:1px solid var(--b);margin-bottom:5px;display:block"/>'+body;
   return '<div class="msg'+(isU?' u':'')+'" id="m'+idx+'">'
     +'<div class="av '+(isU?'u':'a')+'">'+(isU?'U':'&#129516;')+'</div>'
@@ -1946,6 +1963,8 @@ async function callAPI(tab,text,img,key){
   if(mode==='json')body.system=(sys?sys+'\n\n':'')+'Respond ONLY with valid JSON, no markdown.';
   if(mode==='thinking'){body.thinking={type:'enabled',budget_tokens:8000};body.temperature=1;delete body.top_p;}
   if(stop.length)body.stop_sequences=stop;
+  var _artEl=document.getElementById('togArt');
+  if(_artEl&&_artEl.classList.contains('on')&&window.NX_ART_PROMPT&&mode!=='json')body.system=(body.system?body.system+'\n\n':'')+NX_ART_PROMPT;
 
   var url=getBackendUrl()+'/v1/console/chat/completions';
   var hdrs={'Content-Type':'application/json'};
@@ -2046,13 +2065,13 @@ function streamUpd(el,text){
   var useMD=document.getElementById('togMD').classList.contains('on');
   // While streaming, replace HTML code fences with a loading indicator
   var displayText = text;
-  if (hasHTML(text)) {
+  if (hasHTML(text) && !(window.nxHasArt && nxHasArt(text))) {
     var fence = text.indexOf('```html');
     if (fence !== -1) {
       displayText = text.substring(0, fence) + '\n\n*⏳ Building website...*';
     }
   }
-  c.innerHTML=(useMD?mdR(displayText):ex(displayText))+'<span class="scur"></span>';
+  c.innerHTML=(useMD?nxBody(displayText,true,true):ex(displayText))+'<span class="scur"></span>';
   document.getElementById('msgs').scrollTop=99999;
   var info=document.getElementById('infoEl');
   if(info){var t=getT(_cur);info.textContent='Streaming '+Math.round(text.length/4)+' tok...';}
@@ -2065,7 +2084,7 @@ function finalMsg(el,text,model,ms,tok,thinking){
   var useMD=document.getElementById('togMD').classList.contains('on');
   var th=thinking?'<div class="think-trace" onclick="this.classList.toggle(\'open\')"><div class="tt-hd"><span class="tt-lbl">&#129504; THINKING TRACE</span><span class="tt-arr">&#9658;</span></div><div class="tt-body">'+ex(thinking)+'</div></div>':'';
   b.innerHTML='<div class="mmeta"><span class="role">NexGen</span><span class="mdl">'+model+'</span>'+(showTok?'<span class="tm">'+ms+'ms &middot; '+tok+' tok</span>':'')+'</div>'
-    +th+'<div class="mcontent">'+(useMD?mdR(text):ex(text))+'</div>'
+    +th+'<div class="mcontent">'+(useMD?nxBody(text,true):ex(text))+'</div>'
     +'<div class="macts"><button class="mact" onclick="copyTxt(this.closest(\'.msg\').querySelector(\'.mcontent\').innerText)">&#x2398; Copy</button><button class="mact" onclick="retry()">&#x21BA; Retry</button><button class="mact" onclick="forkAt('+idx+')">&#x2387; Fork</button></div>';
   addCopyBtns();document.getElementById('msgs').scrollTop=99999;
 }
@@ -4581,6 +4600,7 @@ wbSection = function(key, btn) {
     if (key === 'shell' && window.wbShellInit) wbShellInit();
     if (key === 'jupyter' && window.wbJupyterInit) wbJupyterInit();
     if (key === 'endpoints' && window.wbEndpointsInit) wbEndpointsInit();
+    if (key === 'models' && window.wbModelsInit) wbModelsInit();
     return;
   }
   // Restore standard panels for tests/evals/finetune/batch
@@ -5529,6 +5549,7 @@ function nxrMountInto(mbody, text) {
 // ── Hook into finalMsg ────────────────────────────────────────────────
 var _baseFinalMsg = finalMsg;
 finalMsg = function(el, text, model, ms, tok, thinking) {
+  if (window.nxHasArt && nxHasArt(text)) { _baseFinalMsg(el, text, model, ms, tok, thinking); return; }   // artifacts get their own side panel
   var htmlCode = hasHTML(text) ? extractHTML(text) : null;
   var renderText = htmlCode ? stripHTMLFromDisplay(text) : text;
   _baseFinalMsg(el, renderText, model, ms, tok, thinking);
@@ -5555,7 +5576,7 @@ var _baseRMsgs = rMsgs;
 rMsgs = function(msgs) {
   // Strip HTML from display before rendering
   var clean = (msgs||[]).map(function(m) {
-    if (m.role !== 'assistant' || !hasHTML(m.content||'')) return m;
+    if (m.role !== 'assistant' || !hasHTML(m.content||'') || (window.nxHasArt && nxHasArt(m.content))) return m;
     return { id:m.id, role:m.role, model:m.model, ms:m.ms, tok:m.tok, think:m.think,
              content: stripHTMLFromDisplay(m.content), _raw: m.content };
   });
@@ -5563,6 +5584,7 @@ rMsgs = function(msgs) {
   (msgs||[]).forEach(function(m, idx) {
     if (m.role !== 'assistant') return;
     var raw = m._raw || m.content || '';
+    if (window.nxHasArt && nxHasArt(raw)) return;
     if (window.NexGenRunner && nxrBlocks(raw).length) {
       var rEl = document.getElementById('m' + idx);
       var rBody = rEl && rEl.querySelector('.mbody');
