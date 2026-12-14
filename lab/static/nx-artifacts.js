@@ -4,13 +4,14 @@
  * Needs globals from console.html: mdR, ex, copyTxt, toast, getT, _cur, nxApi. */
 (function () {
   'use strict';
-  var TYPES = { html: 1, markdown: 1, svg: 1, code: 1 };
+  var TYPES = { html: 1, markdown: 1, svg: 1, code: 1, infographic: 1 };
   var REG = {};          // id -> { id, type, title, lang, content }
   var S = null;          // the open panel's state
 
   window.NX_ART_PROMPT = 'When the user asks for something substantial they will keep, run or reuse (a web page or app, a document, an SVG image, a script or a longer piece of code), put that content inside one artifact block and keep your chat reply short:\n' +
     '<artifact type="html" title="Short title">...content...</artifact>\n' +
-    'type is html (one self-contained page with inline CSS and JS; no external requests except scripts from cdnjs.cloudflare.com or cdn.jsdelivr.net), markdown (a document), svg, or code (add language="python" etc.). ' +
+    'type is html (one self-contained page with inline CSS and JS; no external requests except scripts from cdnjs.cloudflare.com or cdn.jsdelivr.net), markdown (a document or slide deck: # title, then ## for each section or slide, with bullets; the person can download it as Word or PowerPoint), svg, code (add language="python" etc.), or infographic ' +
+    '(content is JSON only, like {"stats":[{"label":"Uptime","value":"99.9%"}]} with 1 to 12 stats, each with an optional "color" such as "#22D3A5"). ' +
     'Do not wrap the content in a code fence inside the block. To change an artifact, send the complete updated content in a new block with the same title. Do not use artifact blocks for short answers or snippets.';
 
   function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
@@ -36,7 +37,7 @@
     }
     return { text: out, arts: arts };
   }
-  var ICON = { html: '🌐', markdown: '📄', svg: '🖼️', code: '⌨️' };
+  var ICON = { html: '🌐', markdown: '📄', svg: '🖼️', code: '⌨️', infographic: '📊' };
   function card(a) {
     return '<div class="nxart-card" onclick="nxArtOpen(\'' + a.id + '\')"><span class="nxart-ic">' + ICON[a.type] + '</span><span class="nxart-meta"><b>' + ex(a.title) + '</b><small>' + a.type + (a.lang ? ' · ' + ex(a.lang) : '') + ' · click to open</small></span></div>';
   }
@@ -59,8 +60,18 @@
     var d = document.createElement('div'); d.id = 'nxArt'; document.body.appendChild(d);
   }
   function csp() { return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src data: blob: https:; media-src data: blob:\">"; }
+  // An infographic artifact is JSON; this turns it into the SVG text (or throws a readable error).
+  function infoSvg(a) {
+    var j; try { j = JSON.parse(a.content); } catch (e) { throw new Error('The infographic data is not valid JSON.'); }
+    if (!j || !Array.isArray(j.stats) || !j.stats.length) throw new Error('The infographic needs a "stats" list.');
+    return window.NxInfographic.build(a.title, j.stats);
+  }
   function srcdoc(a) {
     var c = a.content;
+    if (a.type === 'infographic') {
+      try { c = infoSvg(a); } catch (e) { return '<!doctype html><body style="font-family:sans-serif;padding:24px;color:#b91c1c">' + ex(e.message) + '</body>'; }
+      return '<!doctype html>' + csp() + '<meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0A1628"><div style="max-width:100%;overflow:auto">' + c + '</div>';
+    }
     if (a.type === 'svg') return '<!doctype html>' + csp() + '<meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff">' + c;
     return '<!doctype html>' + csp() + c.replace(/^\s*<!doctype[^>]*>/i, '');
   }
@@ -88,14 +99,14 @@
         (S.saved.length ? S.saved.map(function (x) { return '<div onclick="nxArtOpenSaved(\'' + x.id + '\')"><span>' + ICON[x.type] + '</span><b style="flex:1">' + ex(x.title) + '</b><small style="color:var(--dim)">v' + x.version + '</small><button onclick="event.stopPropagation();nxArtDel(\'' + x.id + '\')">Delete</button></div>'; }).join('') : '<div style="cursor:default;color:var(--dim)">' + (S.err ? ex(S.err) : 'Nothing saved yet. Open an artifact and choose Save to organization.') + '</div>') + '</div>';
       return;
     }
-    var a = cur(), canPrev = a.type === 'html' || a.type === 'svg' || a.type === 'markdown';
+    var a = cur(), canPrev = a.type === 'html' || a.type === 'svg' || a.type === 'markdown' || a.type === 'infographic';
     var body = S.tab === 'preview' && canPrev
       ? (a.type === 'markdown' ? '<div class="md">' + mdR(a.content) + '</div>' : '<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="' + ex(a.title) + '"></iframe>')
       : '<pre></pre>';
     el.innerHTML = '<div class="ah"><span class="at">' + ex(a.title) + '</span>' +
       (S.versions.length > 1 ? '<select onchange="nxArtVer(this.value)">' + S.versions.map(function (v, i) { return '<option value="' + i + '"' + (i === S.idx ? ' selected' : '') + '>v' + (i + 1) + (i === S.versions.length - 1 ? ' (latest)' : '') + '</option>'; }).join('') + '</select>' : '') +
       (canPrev ? '<button class="' + (S.tab === 'preview' ? 'on' : '') + '" onclick="nxArtTab(\'preview\')">Preview</button><button class="' + (S.tab === 'code' ? 'on' : '') + '" onclick="nxArtTab(\'code\')">Code</button>' : '') +
-      '<button onclick="nxArtCopy()">Copy</button><button onclick="nxArtDownload()">Download</button><button id="nxArtSave" onclick="nxArtSave()">Save to organization</button><button onclick="nxArtSaved()">Saved</button><button onclick="nxArtClose()">✕</button></div><div class="ab">' + body + '</div>';
+      '<button onclick="nxArtCopy()">Copy</button>' + dlSelect(a) + '<button id="nxArtSave" onclick="nxArtSave()">Save to organization</button><button onclick="nxArtSaved()">Saved</button><button onclick="nxArtClose()">✕</button></div><div class="ab">' + body + '</div>';
     var ab = el.querySelector('.ab');
     var fr = ab.querySelector('iframe'); if (fr) fr.srcdoc = srcdoc(a);
     var pre = ab.querySelector('pre'); if (pre) pre.textContent = a.content;
@@ -105,13 +116,52 @@
   window.nxArtTab = function (t) { S.tab = t; draw(); };
   window.nxArtBack = function () { S.mode = 'view'; if (!S.versions.length) { nxArtClose(); return; } draw(); };
   window.nxArtCopy = function () { var a = cur(); if (navigator.clipboard) navigator.clipboard.writeText(a.content).then(function () { toast('Copied', 'ok'); }); };
-  var EXT = { html: 'html', markdown: 'md', svg: 'svg' }, LEXT = { python: 'py', javascript: 'js', typescript: 'ts', bash: 'sh', shell: 'sh', java: 'java', go: 'go', rust: 'rs', c: 'c', cpp: 'cpp', sql: 'sql', json: 'json', yaml: 'yml', css: 'css' };
-  window.nxArtDownload = function () {
-    var a = cur(), ext = EXT[a.type] || LEXT[String(a.lang).toLowerCase()] || 'txt';
-    var mime = a.type === 'html' ? 'text/html' : a.type === 'svg' ? 'image/svg+xml' : 'text/plain';
-    var blob = new Blob([a.content], { type: mime + ';charset=utf-8' }), url = URL.createObjectURL(blob), l = document.createElement('a');
-    l.href = url; l.download = (a.title.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'artifact') + '.' + ext; document.body.appendChild(l); l.click(); l.remove();
+  var LEXT = { python: 'py', javascript: 'js', typescript: 'ts', bash: 'sh', shell: 'sh', java: 'java', go: 'go', rust: 'rs', c: 'c', cpp: 'cpp', sql: 'sql', json: 'json', yaml: 'yml', css: 'css' };
+  function fileBase(a) { return a.title.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'artifact'; }
+  function saveBlob(blob, name) {
+    var url = URL.createObjectURL(blob), l = document.createElement('a');
+    l.href = url; l.download = name; document.body.appendChild(l); l.click(); l.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+  // The "Download as" choices for each kind of artifact.
+  function dlOptions(a) {
+    if (a.type === 'markdown') return [['md', 'Markdown (.md)'], ['docx', 'Word (.docx)'], ['pptx', 'PowerPoint (.pptx)']];
+    if (a.type === 'infographic') return [['svg', 'SVG image (.svg)'], ['png', 'PNG image (.png)'], ['json', 'Data (.json)']];
+    if (a.type === 'svg') return [['svg', 'SVG image (.svg)'], ['png', 'PNG image (.png)']];
+    if (a.type === 'html') return [['html', 'Web page (.html)']];
+    return [['code', 'File']];
+  }
+  function dlSelect(a) {
+    return '<select onchange="nxArtDownload(this.value);this.selectedIndex=0"><option value="">Download…</option>' + dlOptions(a).map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>';
+  }
+  function svgToPng(svg, name) {
+    var m = /width="(\d+)"[^>]*height="(\d+)"/.exec(svg) || [0, 800, 600], w = +m[1], h = +m[2], img = new Image();
+    var url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    img.onload = function () {
+      var c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); c.toBlob(function (b) { if (b) saveBlob(b, name); else toast('Could not make the PNG', 'err'); }, 'image/png');
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); toast('Could not make the PNG from this image', 'err'); };
+    img.src = url;
+  }
+  async function exportOffice(a, fmt) {
+    var tok = await getSupabaseAccessToken(), org = getActiveOrg();
+    if (!tok || !org) { toast('Sign in and pick an organization first', 'err'); return; }
+    toast('Building the ' + (fmt === 'docx' ? 'Word' : 'PowerPoint') + ' file…', 'ok');
+    var r = await fetch(getBackendUrl() + '/api/organizations/' + encodeURIComponent(org.id) + '/artifacts/export', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ format: fmt, title: a.title, content: a.content }) });
+    if (!r.ok) { var d = null; try { d = await r.json(); } catch (e) {} toast((d && d.error) || 'Could not build the file', 'err'); return; }
+    saveBlob(await r.blob(), fileBase(a) + '.' + fmt);
+  }
+  window.nxArtDownload = function (fmt) {
+    var a = cur(); if (!fmt) return;
+    try {
+      if (fmt === 'docx' || fmt === 'pptx') { exportOffice(a, fmt).catch(function (e) { toast(e.message, 'err'); }); return; }
+      if (fmt === 'png') { svgToPng(a.type === 'infographic' ? infoSvg(a) : a.content, fileBase(a) + '.png'); return; }
+      if (a.type === 'infographic' && fmt === 'svg') { saveBlob(new Blob([infoSvg(a)], { type: 'image/svg+xml;charset=utf-8' }), fileBase(a) + '.svg'); return; }
+      var ext = fmt === 'code' ? (LEXT[String(a.lang).toLowerCase()] || 'txt') : fmt;
+      var mime = ext === 'html' ? 'text/html' : ext === 'svg' ? 'image/svg+xml' : ext === 'json' ? 'application/json' : 'text/plain';
+      saveBlob(new Blob([a.content], { type: mime + ';charset=utf-8' }), fileBase(a) + '.' + ext);
+    } catch (e) { toast(e.message, 'err'); }
   };
   window.nxArtSave = async function () {
     var a = cur(), b = document.getElementById('nxArtSave');
