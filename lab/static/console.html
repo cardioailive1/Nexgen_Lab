@@ -3283,6 +3283,7 @@ function renderOrgView() {
       + field('orgInfoBilling', 'Billing email', org.billing_email, 'billing@company.com', 200)
     + '</div>'
     + field('orgInfoDesc', 'About', org.description, 'What does your organization do?', 500)
+    + '<div class="os-f"><label>Plan emails</label><div class="os-v"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="orgUpgradeEmails"'+(org.upgrade_emails!==false?' checked':'')+(canManage?'':' disabled')+'/> Email the billing contact about free-trial reminders and plan upgrades</label></div></div>'
     + (canManage ? '' : '<div class="os-msg" style="margin-top:12px">Only admins and owners can edit organization details.</div>');
 
   var modelsHtml = '<div class="os-chips">' + ['flash','pro','ultra'].map(function(t){
@@ -3417,6 +3418,7 @@ async function saveOrgInfo() {
                              billing_email:g('orgInfoBilling'), description:g('orgInfoDesc'),
                              address_line1:g('orgInfoAddr1'), address_line2:g('orgInfoAddr2'), city:g('orgInfoCity'), state:g('orgInfoState'), postal_code:g('orgInfoPostal'),
                              screening_mode:(document.getElementById('orgScreen')?document.getElementById('orgScreen').value:'standard'),
+                             upgrade_emails:!!(document.getElementById('orgUpgradeEmails')&&document.getElementById('orgUpgradeEmails').checked),
                              redact_pii:!!(document.getElementById('orgRedact')&&document.getElementById('orgRedact').checked),
                              retention_days:(document.getElementById('orgRetention')?document.getElementById('orgRetention').value:'') }),
     });

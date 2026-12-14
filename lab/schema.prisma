@@ -904,6 +904,7 @@ model Organization {
   autoReloadThreshold Float   @default(5)     @map("auto_reload_threshold")
   redactPii     Boolean  @default(false) @map("redact_pii")       // mask emails, phones, card/SSN/patient ids in stored conversations
   retentionDays Int?     @map("retention_days")                   // null = keep; 0 = do not store conversations; N = delete after N days
+  upgradeEmails Boolean @default(true) @map("upgrade_emails")   // trial reminders and upgrade notices to the billing email / owners
   creditBalance Float  @default(0) @map("credit_balance")   // in USD — consumed per-token on every chat completion call at real per-tier rates
   createdByUserId String @map("created_by_user_id")   // Supabase user ID of the creator
   createdAt   DateTime @default(now()) @map("created_at")
@@ -927,6 +928,7 @@ model Organization {
   modelEndpoints ModelEndpoint[]
   modelWeights   ModelWeights[]
   registeredModels RegisteredModel[]
+  upgradeNotices UpgradeNotice[]
   artifacts      Artifact[]
   hfTokenEnc     String?  @map("hf_token_enc")      // AES-256-GCM encrypted Hugging Face token; never returned by the API
   hfTokenLast4   String?  @map("hf_token_last4")
@@ -1467,4 +1469,17 @@ model ArtifactVersion {
 
   @@unique([artifactId, version])
   @@map("artifact_versions")
+}
+
+// One row per upgrade email sent, so each kind goes out at most once per period (trial_7, trial_3, trial_1, trial_expired, limit_hit).
+model UpgradeNotice {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kind           String
+  periodKey      String   @map("period_key")
+  sentAt         DateTime @default(now()) @map("sent_at")
+
+  @@unique([organizationId, kind, periodKey])
+  @@map("upgrade_notices")
 }

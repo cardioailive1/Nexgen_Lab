@@ -6833,7 +6833,7 @@ function slugify(name) {
 const toOrg = (o, role) => ({
   id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
   website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
-  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, auto_reload: !!o.autoReload, auto_reload_amount: o.autoReloadAmount ?? 50, auto_reload_threshold: o.autoReloadThreshold ?? 5, chat_overage: !!o.chatOverage, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
+  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, auto_reload: !!o.autoReload, auto_reload_amount: o.autoReloadAmount ?? 50, auto_reload_threshold: o.autoReloadThreshold ?? 5, chat_overage: !!o.chatOverage, upgrade_emails: o.upgradeEmails !== false, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
   address_line1:o.addressLine1||'', address_line2:o.addressLine2||'', city:o.city||'', state:o.state||'', postal_code:o.postalCode||'',
 });
 
@@ -6923,6 +6923,7 @@ app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembershi
   if (req.body.auto_reload_amount !== undefined) { const n = Number(req.body.auto_reload_amount); if (!(n >= 5 && n <= 5000)) return res.status(400).json({ error:'Top-up amount must be between $5 and $5,000.' }); data.autoReloadAmount = n; }
   if (req.body.auto_reload_threshold !== undefined) { const n = Number(req.body.auto_reload_threshold); if (!(n >= 1 && n <= 5000)) return res.status(400).json({ error:'Threshold must be between $1 and $5,000.' }); data.autoReloadThreshold = n; }
   if (req.body.chat_overage !== undefined) data.chatOverage = req.body.chat_overage === true;
+  if (req.body.upgrade_emails !== undefined) data.upgradeEmails = req.body.upgrade_emails === true;
   if (req.body.retention_days !== undefined) {
     if (req.body.retention_days === null || req.body.retention_days === '') data.retentionDays = null;
     else { const n = Math.floor(Number(req.body.retention_days)); if (!(n >= 0 && n <= 3650)) return res.status(400).json({ error:'retention days must be between 0 and 3650.' }); data.retentionDays = n; }
@@ -6963,6 +6964,77 @@ async function freeTrialInfo(org, now = Date.now()) {
   const info = { days: FREE_TRIAL_DAYS, started_at: start.toISOString(), ends_at: ends.toISOString(), days_left: Math.max(0, Math.ceil((ends.getTime() - now) / 86400e3)), expired: now >= ends.getTime() };
   _trialCache.set(org.id, { at: now, info });
   return info;
+}
+
+// ── Upgrade emails: trial reminders and "you hit your limit" notices, sent to the billing email (or the owners) at most once per period.
+const mailer = require('./mailer');
+const escHtml = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+function consoleUrl() {
+  const host = [...CONSOLE_HOSTS][0];
+  return host ? `https://${host}/console` : `${(process.env.APP_URL || 'https://nexgenfrontierlab.com').replace(/\/+$/, '')}/console`;
+}
+async function orgEmailRecipients(org) {
+  if (org.billingEmail) return [org.billingEmail];
+  const owners = await prisma.organizationMember.findMany({ where:{ organizationId: org.id, role:'owner' }, select:{ supabaseEmail:true } });
+  return [...new Set(owners.map(o => o.supabaseEmail).filter(Boolean))];
+}
+// Returns { subject, headline, lines[], cta } for a kind and plan, or null when there is nothing to say.
+function upgradeNoticeContent(kind, org, trial) {
+  const pro = org.plan === 'pro';
+  const offer = pro
+    ? ['Ultra gives 10x the Pro usage with no 5-hour limit, $200 of API credit every month, the highest rate limits and a priority queue.']
+    : ['Pro: about 10x the Free usage, the NexGen Pro model, longer replies, agents, memory and documents, API access.',
+       'Ultra: the biggest allowance (about 40M Flash tokens a week), the Pro and Ultra models, $200 of API credit every month and a priority queue.'];
+  const target = pro ? 'Ultra' : 'Pro or Ultra';
+  const n = trial ? trial.days_left : 0;
+  if (kind === 'trial_7' || kind === 'trial_3' || kind === 'trial_1') {
+    return { subject: `${n} day${n === 1 ? '' : 's'} left in your NexGen free trial`, headline: `Your free trial ends in ${n} day${n === 1 ? '' : 's'}`,
+      lines: [`${org.name} is on the NexGen Free plan. After the trial, chat stops until you upgrade.`, ...offer], cta: `Upgrade to ${target}` };
+  }
+  if (kind === 'trial_expired') {
+    return { subject: 'Your NexGen free trial has ended', headline: 'Your free trial has ended',
+      lines: [`Chat for ${org.name} is paused until you upgrade. Your organization, keys, memory and documents are all still there.`, ...offer], cta: `Upgrade to ${target}` };
+  }
+  if (kind === 'limit_hit') {
+    return { subject: `${org.name} reached its NexGen usage limit`, headline: 'You reached your usage limit',
+      lines: [`Someone in ${org.name} hit the ${org.plan === 'pro' ? 'Pro' : 'Free'} plan's usage allowance. It resets on its own, or you can upgrade now to keep going.`, ...offer], cta: `Upgrade to ${target}` };
+  }
+  return null;
+}
+async function sendUpgradeNotice(org, kind, periodKey, trial) {
+  try {
+    if (process.env.UPGRADE_EMAILS === 'off' || !mailer.configured() || org.upgradeEmails === false) return { sent: false };
+    const content = upgradeNoticeContent(kind, org, trial); if (!content) return { sent: false };
+    const to = await orgEmailRecipients(org); if (!to.length) return { sent: false };
+    let notice;
+    try { notice = await prisma.upgradeNotice.create({ data:{ organizationId: org.id, kind, periodKey } }); }
+    catch (e) { if (e.code === 'P2002') return { sent: false, duplicate: true }; throw e; }   // already sent for this period
+    const url = consoleUrl();
+    const html = `<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;color:#10243C">
+      <h2 style="margin:0 0 12px">${escHtml(content.headline)}</h2>
+      ${content.lines.map(l => `<p style="margin:0 0 10px;line-height:1.5">${escHtml(l)}</p>`).join('')}
+      <p style="margin:18px 0"><a href="${url}" style="background:#00A8D6;color:#fff;text-decoration:none;padding:10px 18px;border-radius:6px;display:inline-block">${escHtml(content.cta)}</a></p>
+      <p style="margin:0 0 6px;font-size:13px;color:#4A6C84">Open the Usage tab in the Console to see the plans. To upgrade now, reply to this email or write to sales@corverxis.com.</p>
+      <p style="margin:18px 0 0;font-size:12px;color:#7A8FA6">You get this account notice because you are the billing contact for ${escHtml(org.name)} on NexGen by Corverxis Technologies. Turn it off any time under Organization in the Console, or reply "stop".</p></div>`;
+    const text = `${content.headline}\n\n${content.lines.join('\n\n')}\n\n${content.cta}: ${url}\nTo upgrade now, reply to this email or write to sales@corverxis.com.\n\nYou get this notice as the billing contact for ${org.name}. Turn it off under Organization in the Console, or reply "stop".`;
+    const r = await mailer.sendMail({ to, subject: content.subject, html, text, replyTo: 'sales@corverxis.com' });
+    if (!r.ok) { await prisma.upgradeNotice.delete({ where:{ id: notice.id } }).catch(() => {}); console.error('[mail] upgrade notice failed:', r.error); return { sent: false }; }
+    return { sent: true, to };
+  } catch (e) { console.error('[mail] upgrade notice error:', e.message); return { sent: false }; }
+}
+const isoWeekKey = (d = new Date()) => { const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7)); const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return `${t.getUTCFullYear()}-W${Math.ceil(((t - y0) / 86400e3 + 1) / 7)}`; };
+// Hourly: email Free orgs as their trial runs down. Only the milestone that matches today is sent, and each at most once.
+async function upgradeEmailTick() {
+  if (process.env.UPGRADE_EMAILS === 'off' || !mailer.configured() || FREE_TRIAL_DAYS <= 0) return;
+  try {
+    const orgs = await prisma.organization.findMany({ where:{ plan:'free', upgradeEmails:true }, take: 5000 });
+    for (const org of orgs) {
+      const trial = await freeTrialInfo(org);
+      if (!trial) continue;
+      const kind = trial.expired ? 'trial_expired' : trial.days_left <= 1 ? 'trial_1' : trial.days_left <= 3 ? 'trial_3' : trial.days_left <= 7 ? 'trial_7' : null;
+      if (kind) await sendUpgradeNotice(org, kind, trial.started_at.slice(0, 10), trial);
+    }
+  } catch (e) { console.error('[mail] upgradeEmailTick:', e.message); }
 }
 
 // ── GET /api/organizations/:orgId/usage-limits — the plan's limits and the Console usage windows
@@ -8793,6 +8865,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       } else if (full) {
         const secs = Math.max(1, Math.ceil((new Date(full.resetsAt) - Date.now()) / 1000));
         res.setHeader('Retry-After', String(secs));
+        if (orgForBalance.plan === 'free' || orgForBalance.plan === 'pro') sendUpgradeNotice(orgForBalance, 'limit_hit', isoWeekKey(), null);   // at most one per week; never blocks the response
         return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. To keep going now, add credits and turn on "Use credits when I reach my limit" in Usage, or upgrade your plan.`, usage: wins, code:'usage_limit', plan: orgForBalance.plan, window: full.name, resets_at: full.resetsAt });
       }
     }
@@ -9132,6 +9205,7 @@ async function main() {
     } catch (e) { console.error('retention purge failed:', e.message); }
   };
   setTimeout(purgeOldTurns, 60e3); setInterval(purgeOldTurns, 3600e3).unref();
+  setTimeout(upgradeEmailTick, 120e3); setInterval(upgradeEmailTick, 3600e3).unref();   // trial reminder emails
   setTimeout(gpuBillingTick, 30e3); setInterval(gpuBillingTick, 60e3).unref();   // charge running GPUs, stop them when credit runs out
   console.log('PostgreSQL connected');
 
