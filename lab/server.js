@@ -6546,6 +6546,23 @@ async function provisionRunpodPod({ name, gpuTypeId, imageName, envVars, contain
   return result.podFindAndDeployOnDemand;
 }
 
+// Pod creation through RunPod's REST API: needed when the start command must run in a shell (it can override the image entrypoint).
+async function provisionRunpodPodRest({ name, gpuTypeId, imageName, env, containerDiskInGb, volumeInGb, ports, dockerEntrypoint, dockerStartCmd }) {
+  const apiKey = process.env.RUNPOD_API_KEY;
+  if (!apiKey) throw new Error('RUNPOD_API_KEY is not configured on this server.');
+  const body = { name, imageName, gpuTypeIds: [gpuTypeId], gpuCount: 1, containerDiskInGb, volumeInGb, volumeMountPath: '/workspace', ports, env, dockerEntrypoint, dockerStartCmd };
+  let lastErr = '';
+  for (const cloud of ['SECURE', 'COMMUNITY']) {
+    const r = await fetch('https://rest.runpod.io/v1/pods', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${apiKey}` }, body: JSON.stringify({ ...body, cloudType: cloud }), signal: AbortSignal.timeout(60000) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.id) return { id: j.id, costPerHr: j.costPerHr };
+    lastErr = (j && (j.error || j.message)) || `HTTP ${r.status}`;
+    if (r.status === 400 || r.status === 401) break;   // not a capacity problem: do not retry on the other cloud
+  }
+  throw new Error('RunPod: ' + (typeof lastErr === 'string' ? lastErr : JSON.stringify(lastErr)));
+}
+async function stopRunpodPod(podId) { await runpodGraphQL(`mutation StopPod($podId: String!) { podStop(input: { podId: $podId }) { id desiredStatus } }`, { podId }); }
+async function resumeRunpodPod(podId) { const r = await runpodGraphQL(`mutation ResumePod($podId: String!) { podResume(input: { podId: $podId, gpuCount: 1 }) { id desiredStatus costPerHr } }`, { podId }); return r.podResume; }
 async function terminateRunpodPod(podId) {
   const mutation = `mutation TerminatePod($podId: String!) { podTerminate(input: { podId: $podId }) }`;
   await runpodGraphQL(mutation, { podId });
@@ -7304,10 +7321,16 @@ const EP_PORT = 8000;
 const EP_START_TIMEOUT_MS = 25 * 60e3;
 const epRate = ep => (ep.costPerHr || 0) * GPU_MARKUP;
 const epUrl = ep => `https://${ep.runpodPodId}-${EP_PORT}.proxy.runpod.net`;
+const modelWeights = require('./model-weights');
+const mw = modelWeights(app, { prisma, authenticateCustomer, requireOrgMembership, roleAtLeast, getS3Client, isS3Configured, logActivity });
+const EP_VOLUME_GB = 60;
+const EP_STORAGE_PER_GB_MONTH = () => Number(process.env.ENDPOINT_STORAGE_USD_PER_GB_MONTH) || 0.25;   // billed while a paused endpoint keeps its disk
+const epStorageRate = () => EP_VOLUME_GB * EP_STORAGE_PER_GB_MONTH() / (30 * 24);   // USD per hour
 const toModelEndpoint = ep => ({
   id: ep.id, name: ep.name, slug: ep.slug, model_name: `ep:${ep.slug}`, model_ref: ep.modelRef, training_job_id: ep.trainingJobId,
   gpu_type_id: ep.gpuTypeId, max_model_len: ep.maxModelLen, status: ep.status, cost_per_hr: +epRate(ep).toFixed(4),
   last_error: ep.lastError, created_at: ep.createdAt, started_at: ep.startedAt,
+  weights_id: ep.weightsId || null, disk_kept: !!ep.diskKept, storage_cost_per_hr: +epStorageRate().toFixed(5),
   safety_status: ep.safetyStatus, safety_checked_at: ep.safetyCheckedAt, safety_report: ep.safetyReport || null,
 });
 async function chargeEndpointTime(ep, upTo) {
@@ -7330,11 +7353,65 @@ async function stopEndpointPod(ep, status, lastError) {
   return prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status, runpodPodId: null, billedUntil: null, lastError: lastError || null } });
 }
 async function startEndpointPod(ep) {
-  const startArgs = `--model ${ep.modelRef} --served-model-name ${ep.slug} --api-key ${ep.apiKey} --max-model-len ${ep.maxModelLen} --host 0.0.0.0 --port ${EP_PORT}`;
-  const pod = await provisionRunpodPod({ name: `endpoint-${ep.organizationId}-${ep.id}`, gpuTypeId: ep.gpuTypeId, imageName: 'vllm/vllm-openai:latest',
-    containerDiskInGb: 40, volumeInGb: 60, ports: `${EP_PORT}/http`, dockerArgs: startArgs, envVars: { VLLM_API_KEY: ep.apiKey } });
+  const name = `endpoint-${ep.organizationId}-${ep.id}`;
+  const hfToken = await mw.getOrgHfToken(ep.organizationId);
+  let pod;
+  if (ep.weightsId) {
+    const w = await prisma.modelWeights.findUnique({ where:{ id: ep.weightsId } });
+    if (!w || w.organizationId !== ep.organizationId || w.status !== 'ready') throw new Error('The uploaded model is missing or not finished uploading.');
+    const manifestUrl = await mw.weightsManifestUrl(w);
+    pod = await provisionRunpodPodRest({ name, gpuTypeId: ep.gpuTypeId, imageName: 'vllm/vllm-openai:latest', containerDiskInGb: 40, volumeInGb: EP_VOLUME_GB, ports: [`${EP_PORT}/http`],
+      dockerEntrypoint: ['bash', '-c'], dockerStartCmd: [modelWeights.WEIGHTS_START_SCRIPT],
+      env: { VLLM_API_KEY: ep.apiKey, SERVED_NAME: ep.slug, MAX_LEN: String(ep.maxModelLen), WEIGHTS_MANIFEST_URL: manifestUrl } });
+  } else {
+    const startArgs = `--model ${ep.modelRef} --served-model-name ${ep.slug} --api-key ${ep.apiKey} --max-model-len ${ep.maxModelLen} --host 0.0.0.0 --port ${EP_PORT}`;
+    pod = await provisionRunpodPod({ name, gpuTypeId: ep.gpuTypeId, imageName: 'vllm/vllm-openai:latest',
+      containerDiskInGb: 40, volumeInGb: EP_VOLUME_GB, ports: `${EP_PORT}/http`, dockerArgs: startArgs,
+      envVars: { VLLM_API_KEY: ep.apiKey, HF_HOME: '/workspace/hf', ...(hfToken ? { HF_TOKEN: hfToken } : {}) } });   // the cache lives on the disk, so a resume does not download again
+  }
   const now = new Date();
-  return prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'starting', runpodPodId: pod.id, costPerHr: pod.costPerHr || ep.costPerHr, startedAt: now, billedUntil: now, lastError: null } });
+  return prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'starting', runpodPodId: pod.id, costPerHr: pod.costPerHr || ep.costPerHr, startedAt: now, billedUntil: now, diskKept: false, storageBilledUntil: null, lastError: null } });
+}
+// Storage for a paused endpoint that kept its disk.
+async function chargeEndpointStorage(ep, upTo) {
+  const from = ep.storageBilledUntil; if (!from) return 0;
+  const cost = +(Math.max(0, (upTo - from) / 3600e3) * epStorageRate()).toFixed(6);
+  if (cost <= 0) return 0;
+  const claimed = await prisma.modelEndpoint.updateMany({ where:{ id: ep.id, storageBilledUntil: from }, data:{ storageBilledUntil: upTo } });
+  if (!claimed.count) return 0;
+  await prisma.$transaction([
+    prisma.organization.update({ where:{ id: ep.organizationId }, data:{ creditBalance:{ decrement: cost } } }),
+    prisma.creditTransaction.create({ data:{ organizationId: ep.organizationId, type:'usage', amountUsd: -cost, description: `Endpoint ${ep.name} · disk kept while paused` } }),
+  ]);
+  return cost;
+}
+// Pause: bills the GPU time, then stops the pod. With keepDisk the model stays on the pod's disk so resume is quick (a small storage fee applies).
+async function pauseEndpoint(ep, keepDisk) {
+  if (ep.runpodPodId && keepDisk) {
+    await chargeEndpointTime(ep, new Date());
+    try {
+      await stopRunpodPod(ep.runpodPodId);
+      const now = new Date();
+      return await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'paused', diskKept: true, storageBilledUntil: now, billedUntil: null, lastError: null } });
+    } catch (e) { console.warn('[endpoint] stop with disk failed, terminating instead:', e.message); }
+  }
+  return stopEndpointPod(ep, 'paused');
+}
+// Resume: restart the stopped pod if its disk is still there, otherwise create a new one.
+async function resumeEndpoint(ep) {
+  if (ep.diskKept && ep.runpodPodId) {
+    await chargeEndpointStorage(ep, new Date());
+    try {
+      const r = await resumeRunpodPod(ep.runpodPodId);
+      const now = new Date();
+      return await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'starting', diskKept: false, storageBilledUntil: null, startedAt: now, billedUntil: now, costPerHr: (r && r.costPerHr) || ep.costPerHr, lastError: null } });
+    } catch (e) {   // the GPU is gone (capacity) or the pod was removed: drop it and start fresh
+      console.warn('[endpoint] resume failed, creating a new pod:', e.message);
+      try { await terminateRunpodPod(ep.runpodPodId); } catch (_) {}
+      ep = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ runpodPodId: null, diskKept: false, storageBilledUntil: null } });
+    }
+  }
+  return startEndpointPod(ep);
 }
 // Look at a starting endpoint and move it to running (or failed) as appropriate.
 async function refreshEndpoint(ep) {
@@ -7342,10 +7419,22 @@ async function refreshEndpoint(ep) {
   let ok = false;
   try { const r = await fetch(`${epUrl(ep)}/health`, { signal: AbortSignal.timeout(6000) }); ok = r.ok; } catch (_) {}
   if (ok) return prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ status:'running' } });
-  if (Date.now() - (ep.startedAt || ep.createdAt).getTime() > EP_START_TIMEOUT_MS) return stopEndpointPod(ep, 'failed', 'The model did not start within 25 minutes (wrong model id, not enough GPU memory, or a gated model). The GPU was stopped.');
+  if (Date.now() - (ep.startedAt || ep.createdAt).getTime() > EP_START_TIMEOUT_MS) return stopEndpointPod(ep, 'failed', 'The model did not start within 25 minutes (wrong model id, not enough GPU memory, or a private or gated model that needs your Hugging Face token). The GPU was stopped.');
   return ep;
 }
+async function endpointStorageTick() {
+  const eps = await prisma.modelEndpoint.findMany({ where:{ status:'paused', diskKept: true, runpodPodId:{ not: null }, storageBilledUntil:{ not: null } } });
+  for (const ep of eps) {
+    if (Date.now() - ep.storageBilledUntil.getTime() >= GPU_BILL_EVERY_MS) await chargeEndpointStorage(ep, new Date());
+    const org = await prisma.organization.findUnique({ where:{ id: ep.organizationId }, select:{ creditBalance:true } });
+    if (!org || org.creditBalance < epStorageRate() * (GPU_BILL_EVERY_MS / 3600e3)) {
+      try { await terminateRunpodPod(ep.runpodPodId); } catch (_) {}
+      await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ runpodPodId: null, diskKept: false, storageBilledUntil: null, lastError: 'The saved disk was deleted because your credit ran out. Resuming will download the model again.' } });
+    }
+  }
+}
 async function endpointBillingTick() {
+  await endpointStorageTick().catch(e => console.error('endpoint storage tick:', e.message));
   const eps = await prisma.modelEndpoint.findMany({ where:{ runpodPodId:{ not: null }, status:{ in:['starting','running'] } } });
   for (let ep of eps) {
     ep = await refreshEndpoint(ep); if (!ep.runpodPodId) continue;
@@ -7397,14 +7486,21 @@ app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requ
       if (!job.checkpointUri) return res.status(400).json({ error:'That training job has no saved model yet.' });
       modelRef = job.checkpointUri; trainingJobId = job.id;
     }
-    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(modelRef)) return res.status(400).json({ error:'Model must be a public Hugging Face model id like "org/model-name".' });
+    let weightsId = null;
+    if (req.body.weights_id) {
+      const w = await prisma.modelWeights.findUnique({ where:{ id: String(req.body.weights_id) } });
+      if (!w || w.organizationId !== req.params.orgId) return res.status(404).json({ error:'Uploaded model not found' });
+      if (w.status !== 'ready') return res.status(400).json({ error:'That model has not finished uploading.' });
+      weightsId = w.id; modelRef = 'upload:' + w.name;
+    }
+    if (!weightsId && !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(modelRef)) return res.status(400).json({ error:'Choose a Hugging Face model id like "org/model-name", or an uploaded model.' });
     const gpuTypeId = String(req.body.gpu_type_id || '');
     if (!gpuTypeId) return res.status(400).json({ error:'gpu_type_id is required' });
     const maxModelLen = [2048, 4096, 8192, 16384, 32768].includes(Number(req.body.max_model_len)) ? Number(req.body.max_model_len) : 8192;
     if (await prisma.modelEndpoint.findUnique({ where:{ organizationId_slug: { organizationId: req.params.orgId, slug } } })) return res.status(409).json({ error:`You already have an endpoint named "${slug}".` });
     const afford = await epCanAfford(req.params.orgId, gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
 
-    let ep = await prisma.modelEndpoint.create({ data:{ organizationId: req.params.orgId, name, slug, modelRef, trainingJobId, gpuTypeId, maxModelLen,
+    let ep = await prisma.modelEndpoint.create({ data:{ organizationId: req.params.orgId, name, slug, modelRef, trainingJobId, weightsId, gpuTypeId, maxModelLen,
       safetyStatus: trainingJobId ? 'unchecked' : 'not_required',
       costPerHr: afford.gt.securePrice || afford.gt.communityPrice || null, apiKey: 'ep_' + crypto.randomBytes(24).toString('hex'), createdByUserId: req.customerUser.id } });
     try { ep = await startEndpointPod(ep); }
@@ -7453,16 +7549,16 @@ app.post('/api/organizations/:orgId/model-endpoints/:id/pause', authenticateCust
   try {
     const ep = await epAdmin(req, res); if (!ep) return;
     if (ep.status === 'paused') return res.json(toModelEndpoint(ep));
-    res.json(toModelEndpoint(await stopEndpointPod(ep, 'paused')));   // bills the time used, then stops the GPU
+    res.json(toModelEndpoint(await pauseEndpoint(ep, req.body.keep_disk !== false)));   // bills the time used, then stops the GPU
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.post('/api/organizations/:orgId/model-endpoints/:id/resume', authenticateCustomer, requireOrgMembership, async (req, res) => {
   try {
     const ep = await epAdmin(req, res); if (!ep) return;
-    if (ep.runpodPodId) return res.status(409).json({ error:'This endpoint is already running.' });
+    if (ep.runpodPodId && !ep.diskKept) return res.status(409).json({ error:'This endpoint is already running.' });
     const afford = await epCanAfford(req.params.orgId, ep.gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
-    try { res.json(toModelEndpoint(await startEndpointPod(ep))); }
+    try { res.json(toModelEndpoint(await resumeEndpoint(ep))); }
     catch (e) { res.status(502).json({ error:'Could not start the GPU: ' + e.message }); }
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -7470,7 +7566,10 @@ app.post('/api/organizations/:orgId/model-endpoints/:id/resume', authenticateCus
 app.delete('/api/organizations/:orgId/model-endpoints/:id', authenticateCustomer, requireOrgMembership, async (req, res) => {
   try {
     const ep = await epAdmin(req, res); if (!ep) return;
-    if (ep.runpodPodId) await stopEndpointPod(ep, 'paused');
+    if (ep.runpodPodId) {
+      if (ep.diskKept) { await chargeEndpointStorage(ep, new Date()).catch(() => {}); try { await terminateRunpodPod(ep.runpodPodId); } catch (e) { if (!/not found|does not exist|no pod/i.test(e.message)) throw e; } }
+      else await stopEndpointPod(ep, 'paused');
+    }
     await prisma.modelEndpoint.delete({ where:{ id: ep.id } });
     res.json({ deleted: ep.id });
   } catch (err) { res.status(500).json({ error: err.message }); }

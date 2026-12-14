@@ -925,6 +925,9 @@ model Organization {
   datasets    CustomerDataset[]
   trainingJobs CustomerTrainingJob[]
   modelEndpoints ModelEndpoint[]
+  modelWeights   ModelWeights[]
+  hfTokenEnc     String?  @map("hf_token_enc")      // AES-256-GCM encrypted Hugging Face token; never returned by the API
+  hfTokenLast4   String?  @map("hf_token_last4")
   agents      Agent[]
   deployments Deployment[]
   sessions    CustomerSession[]
@@ -1364,6 +1367,9 @@ model ModelEndpoint {
   costPerHr      Float?   @map("cost_per_hr")              // RunPod's price; the customer is charged this x GPU_MARKUP
   billedUntil    DateTime? @map("billed_until")
   apiKey         String   @map("api_key")                  // the key vLLM requires; only the server ever holds it
+  weightsId      String?  @map("weights_id")           // uploaded model weights this endpoint serves (null = a Hugging Face repo)
+  diskKept       Boolean  @default(false) @map("disk_kept")   // paused with the pod's disk kept for a quick resume
+  storageBilledUntil DateTime? @map("storage_billed_until")
   safetyStatus   String   @default("not_required") @map("safety_status")   // fine-tuned models: unchecked | running | passed | failed; public models: not_required
   safetyReport   Json?    @map("safety_report")
   safetyCheckedAt DateTime? @map("safety_checked_at")
@@ -1375,4 +1381,23 @@ model ModelEndpoint {
   @@unique([organizationId, slug])
   @@index([organizationId])
   @@map("model_endpoints")
+}
+
+// Model weights a customer uploaded straight to the platform's S3-compatible bucket, to serve from an endpoint.
+model ModelWeights {
+  id              String   @id
+  organizationId  String   @map("organization_id")
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name            String
+  status          String   @default("uploading")   // uploading | ready | failed
+  files           Json     @default("[]")           // [{ path, size }]
+  totalBytes      Float    @default(0) @map("total_bytes")
+  storagePrefix   String   @map("storage_prefix")
+  lastError       String?  @map("last_error")
+  createdByUserId String   @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  completedAt     DateTime? @map("completed_at")
+
+  @@index([organizationId])
+  @@map("model_weights")
 }
