@@ -1993,7 +1993,7 @@ try{
       if(resp.status===401)em=usingSession?'Your sign-in expired. Please sign in again.':'Invalid API key. Click Connect API to update it.';
       if(resp.status===402)em='You are out of credit. Open the Usage tab to add credit or upgrade your plan.';
       if(resp.status===429){if(!em||/^HTTP /.test(em))em='Rate limit hit. Wait a moment and retry.';setTimeout(nxRefreshUsage,300);}
-      var _upg=(e&&e.code&&/^(usage_limit|rate_limit|tier_not_allowed|no_credit)$/.test(e.code))?{code:e.code,plan:e.plan,window:e.window,resets_at:e.resets_at}:null;
+      var _upg=(e&&e.code&&/^(trial_expired|usage_limit|rate_limit|tier_not_allowed|no_credit)$/.test(e.code))?{code:e.code,plan:e.plan,window:e.window,resets_at:e.resets_at}:null;
       if(!_upg&&resp.status===402)_upg={code:'no_credit'};
       hideThink();addErr(tab,em,_upg);return;
     }
@@ -2110,7 +2110,7 @@ var NX_UPGRADE_WHY={
 function nxUpgradeCard(u){
   if(!u)return'';
   var cur=nxPlanId(u.plan||(getActiveOrg()||{}).plan||'free'),targets=nxUpgradeTargets(cur);
-  var head=u.code==='usage_limit'?'You have used your '+(u.window==='5h'?'5-hour':'weekly')+' allowance on the '+cur.charAt(0).toUpperCase()+cur.slice(1)+' plan.'
+  var head=u.code==='trial_expired'?'Your free trial has ended.':u.code==='usage_limit'?'You have used your '+(u.window==='5h'?'5-hour':'weekly')+' allowance on the '+cur.charAt(0).toUpperCase()+cur.slice(1)+' plan.'
     :u.code==='rate_limit'?'You are sending requests faster than the '+cur.charAt(0).toUpperCase()+cur.slice(1)+' plan allows.'
     :u.code==='tier_not_allowed'?'That model is not included in the '+cur.charAt(0).toUpperCase()+cur.slice(1)+' plan.'
     :'This organization is out of credit.';
@@ -2126,6 +2126,30 @@ function nxUpgradeCard(u){
     :u.code==='usage_limit'?'<div style="font-size:11px;color:var(--dim);margin-top:6px">'+(u.resets_at?'Your allowance resets '+ex(new Date(u.resets_at).toLocaleString())+'. ':'')+'You can also add credits and turn on "Use credits when I reach my limit" in the Usage tab.</div>':'';
   return '<div style="margin-top:10px"><div style="font-size:12px;margin-bottom:8px">'+head+(rows?' Upgrade to keep going:':'')+'</div>'
     +(rows?'<div style="display:flex;gap:10px;flex-wrap:wrap">'+rows+'</div>':'<div style="font-size:12px;color:var(--dim)">Contact sales@corverxis.com for higher limits.</div>')+extra+'</div>';
+}
+// ── Promotional banner for Free users: rotates a few messages, counts down the free trial, and can be dismissed for the day
+// (not once the trial has ended).
+function nxRenderPromo(trial,plan){
+  var host=document.getElementById('msgs'),old=document.getElementById('nxPromo');
+  if(old)old.remove();
+  if(!host||plan!=='free')return;
+  var left=trial?trial.days_left:null,expired=!!(trial&&trial.expired),today=new Date().toISOString().slice(0,10);
+  try{if(!expired&&localStorage.getItem('nx_promo_off')===today)return;}catch(_e){}
+  var msgs=[
+    '<b>Go further with Pro.</b> About 10x the usage, plus the NexGen Pro model and longer replies.',
+    '<b>Build with agents, memory and documents.</b> Pro includes them, plus API access and email support.',
+    '<b>Need the most?</b> Ultra gives the biggest allowance and priority queue.'
+  ];
+  var text,tone='rgba(0,207,255,.35)';
+  if(expired){text='<b>Your free trial has ended.</b> Upgrade to Pro or Ultra to keep chatting.';tone='rgba(248,113,113,.6)';}
+  else if(left!=null&&left<=3){text='<b>'+left+' day'+(left===1?'':'s')+' left in your free trial.</b> Upgrade to Pro or Ultra so nothing stops.';tone='rgba(251,191,36,.6)';}
+  else if(left!=null&&left<=7){text='<b>'+left+' days left in your free trial.</b> '+msgs[0];tone='rgba(251,191,36,.45)';}
+  else text=msgs[new Date().getDate()%msgs.length]+(left!=null?' <span style="color:var(--dim)">('+left+' days left in your free trial.)</span>':'');
+  var el=document.createElement('div');el.id='nxPromo';
+  el.style.cssText='margin:8px 14px;padding:9px 12px;border:1px solid '+tone+';border-radius:8px;background:rgba(255,255,255,.03);font-size:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap';
+  el.innerHTML='<span style="flex:1;min-width:200px">'+text+'</span><button class="mact" onclick="nxGoPlans()" style="border-color:var(--accent,#00CFFF);color:var(--accent,#00CFFF)">See plans</button>'
+    +(expired?'':'<button class="mact" title="Hide for today" onclick="try{localStorage.setItem(\'nx_promo_off\',new Date().toISOString().slice(0,10))}catch(e){}this.parentNode.remove()">&#10005;</button>');
+  host.parentNode.insertBefore(el,host);
 }
 function nxGoPlans(){
   var b=document.querySelector('.main-tab[onclick*="\'usage\'"]');
@@ -3020,6 +3044,7 @@ async function loadOrgs() {
     // Default to the first org when nothing is selected, or when the remembered org is not one of this user's orgs.
     if (_orgs.length > 0 && (!_activeOrgId || !_orgs.some(function(o){ return o.id === _activeOrgId; }))) setActiveOrg(_orgs[0].id);
     syncModelChoices();
+    if(typeof nxRefreshUsage==='function')setTimeout(nxRefreshUsage,200);
     loadAgentsAndDeployments().catch(function(){});
   } catch(e) { _orgs = []; }
 }
@@ -3120,6 +3145,7 @@ async function nxRefreshUsage(){
     (d.windows||[]).forEach(function(w){var left=Math.max(0,Math.round((1-w.used/w.limit)*100));parts.push((w.name==='5h'?'5h':'week')+': '+left+'% left');});
     el.textContent=parts.length?'Usage — '+parts.join(' · '):'Usage — unlimited';
     if((d.windows||[]).some(function(w){return w.used>=w.limit;})&&org.chat_overage)el.textContent+=' · using credits';
+    nxRenderPromo(d.trial,nxPlanId(org.plan||d.plan||'free'));
     var _pl=nxPlanId(org.plan||d.plan||'free'),_hot=(d.windows||[]).some(function(w){return w.used/w.limit>=0.8;});
     if(_hot&&nxUpgradeTargets(_pl).length&&!org.chat_overage){var a=document.createElement('a');a.textContent=' · Upgrade';a.href='#';a.style.cssText='color:var(--accent,#00CFFF);font-weight:600';a.onclick=function(ev){ev.preventDefault();nxGoPlans();};el.appendChild(a);}
     el.title='Requests/min '+d.requests_per_minute+' · concurrent '+d.concurrent+' · max reply '+d.max_tokens+' tokens';
@@ -3818,7 +3844,7 @@ async function purchaseCredits() {
 // ── Plans (same structure as /pricing). Self-serve checkout is added with Stripe; until then upgrades go through sales.
 // Usage figures below mirror lab/limits.js (points: Flash 1, Pro 3, Ultra 8 per 1,000 tokens). Update both together.
 var NX_PLANS = [
-  { id:'free', name:'Free', price:'$0', per:'', color:'#7A9CC4', tag:'Try NexGen Flash', items:['NexGen Flash','Console usage: about 40K Flash tokens per 5 hours, 200K per week','10 requests per minute, replies up to 1,024 tokens','Community support'] },
+  { id:'free', name:'Free', price:'$0', per:'', color:'#7A9CC4', tag:'Try NexGen Flash', items:['NexGen Flash','14-day free trial, then upgrade to keep going','Console usage: about 40K Flash tokens per 5 hours, 200K per week','10 requests per minute, replies up to 1,024 tokens','Community support'] },
   { id:'pro',  name:'Pro',  price:'$20', per:'/mo', sub:'$18/mo billed annually', color:'#8B5CF6', tag:'Everyday work with Flash and Pro', items:['NexGen Flash + Pro','Console usage 1×: about 400K Flash or 133K Pro tokens per 5 hours, 4M / 1.3M per week','30 requests per minute, replies up to 4,096 tokens','API access, pay with credits','Agents, memory and documents','Email support'] },
   { id:'max',  name:'Max',  price:'$100', per:'/mo', color:'#00CFFF', tag:'5× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 5× Pro: about 2M Flash or 670K Pro tokens per 5 hours, 20M / 6.7M per week','$100 API credit included each month','Higher rate limits','Priority support'] },
   { id:'ultra',name:'Ultra',price:'$200', per:'/mo', color:'#FBBF24', tag:'10× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 10× Pro, weekly limit only: about 40M Flash or 13M Pro tokens per week','$200 API credit included each month','Highest rate limits','Priority queue and support'] }
