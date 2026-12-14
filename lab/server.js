@@ -6943,6 +6943,28 @@ app.delete('/api/organizations/:orgId', authenticateCustomer, requireOrgMembersh
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// ── Free trial: the Free plan lasts FREE_TRIAL_DAYS (default 14; 0 turns the limit off), then the person is asked to upgrade.
+// The clock starts at the owner's FIRST organization, so creating another org does not restart it. Organizations that already
+// existed when this shipped get the full period counted from FREE_TRIAL_EPOCH (default 2026-12-14), so no one is cut off the day it goes live.
+const FREE_TRIAL_DAYS = (() => { const n = parseInt(process.env.FREE_TRIAL_DAYS, 10); return Number.isFinite(n) && n >= 0 ? n : 14; })();
+const FREE_TRIAL_EPOCH = (() => { const d = new Date(process.env.FREE_TRIAL_EPOCH || '2026-12-14T00:00:00Z'); return isNaN(d) ? new Date('2026-12-14T00:00:00Z') : d; })();
+const _trialCache = new Map();   // orgId -> { at, info }
+async function freeTrialInfo(org, now = Date.now()) {
+  if (!org || org.plan !== 'free' || FREE_TRIAL_DAYS <= 0) return null;
+  const hit = _trialCache.get(org.id);
+  if (hit && now - hit.at < 60e3) return hit.info;
+  let startedAt = org.createdAt;
+  try {
+    const first = await prisma.organization.findFirst({ where:{ createdByUserId: org.createdByUserId }, orderBy:{ createdAt:'asc' }, select:{ createdAt:true } });
+    if (first && first.createdAt < startedAt) startedAt = first.createdAt;
+  } catch (_) {}
+  const start = new Date(Math.max(new Date(startedAt).getTime(), FREE_TRIAL_EPOCH.getTime()));
+  const ends = new Date(start.getTime() + FREE_TRIAL_DAYS * 86400e3);
+  const info = { days: FREE_TRIAL_DAYS, started_at: start.toISOString(), ends_at: ends.toISOString(), days_left: Math.max(0, Math.ceil((ends.getTime() - now) / 86400e3)), expired: now >= ends.getTime() };
+  _trialCache.set(org.id, { at: now, info });
+  return info;
+}
+
 // ── GET /api/organizations/:orgId/usage-limits — the plan's limits and the Console usage windows
 app.get('/api/organizations/:orgId/usage-limits', authenticateCustomer, requireOrgMembership, async (req, res) => {
   try {
@@ -6950,7 +6972,7 @@ app.get('/api/organizations/:orgId/usage-limits', authenticateCustomer, requireO
     if (!org) return res.status(404).json({ error:'Organization not found' });
     const L = limits.limitsFor(org.plan);
     res.json({ plan: org.plan, requests_per_minute: L.rpm, concurrent: L.concurrent, max_tokens: L.maxTokens, tiers: L.tiers,
-      windows: await limits.usageWindows(prisma, org.id, org.plan) });
+      windows: await limits.usageWindows(prisma, org.id, org.plan), trial: await freeTrialInfo(org) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -8708,7 +8730,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (wanted) {
         // The caller picked a model: allowed when the plan includes that tier.
         if (!allowedTiersForPlan(plan).includes(wanted)) {
-          return res.status(403).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not included in your current plan. Upgrade your plan to use it, or choose a different model.` });
+          return res.status(403).json({ error: `NexGen ${wanted[0].toUpperCase() + wanted.slice(1)} is not included in your current plan. Upgrade your plan to use it, or choose a different model.`, code:'tier_not_allowed', plan });
         }
         resolved = resolveInferenceUrl(wanted);
         if (!resolved.error && resolved.servedByTier !== wanted) {
@@ -8754,10 +8776,14 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     const planLimits = limits.limitsFor(orgForBalance.plan);
     // API calls spend credits; signed-in Console chat runs on the plan's 5-hour and weekly usage windows instead.
     if (!keyRow.virtual && orgForBalance.creditBalance <= 0) {
-      return res.status(402).json({ error:'This organization has no remaining credit balance. Add credits to continue making calls.' });
+      return res.status(402).json({ error:'This organization has no remaining credit balance. Add credits to continue making calls.', code:'no_credit', plan: orgForBalance.plan });
+    }
+    const trial = await freeTrialInfo(orgForBalance);
+    if (trial && trial.expired) {
+      return res.status(403).json({ error: `Your ${trial.days}-day free trial has ended. Upgrade to Pro or Ultra to keep using NexGen.`, code:'trial_expired', plan: orgForBalance.plan, trial });
     }
     const rate = limits.checkRate(keyRow.organizationId, orgForBalance.plan);
-    if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return res.status(429).json({ error: rate.why + ` Try again in ${rate.retryAfter}s.` }); }
+    if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return res.status(429).json({ error: rate.why + ` Try again in ${rate.retryAfter}s.`, code:'rate_limit', plan: orgForBalance.plan }); }
     let chatOverage = false;
     if (keyRow.virtual && !resolved.dedicated) {
       const wins = await limits.usageWindows(prisma, keyRow.organizationId, orgForBalance.plan);
@@ -8767,7 +8793,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       } else if (full) {
         const secs = Math.max(1, Math.ceil((new Date(full.resetsAt) - Date.now()) / 1000));
         res.setHeader('Retry-After', String(secs));
-        return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. To keep going now, add credits and turn on "Use credits when I reach my limit" in Usage, or upgrade your plan.`, usage: wins });
+        return res.status(429).json({ error: `You've used your ${full.name === '5h' ? '5-hour' : 'weekly'} usage allowance. It resets ${full.resetsAt}. To keep going now, add credits and turn on "Use credits when I reach my limit" in Usage, or upgrade your plan.`, usage: wins, code:'usage_limit', plan: orgForBalance.plan, window: full.name, resets_at: full.resetsAt });
       }
     }
     if (requestBody.max_tokens === undefined || requestBody.max_tokens > planLimits.maxTokens) requestBody.max_tokens = planLimits.maxTokens;
