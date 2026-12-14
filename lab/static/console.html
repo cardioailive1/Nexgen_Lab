@@ -5716,6 +5716,8 @@ function docDLhtml(id){
       <div style="font-family:var(--mono,monospace);font-size:8px;color:#4A6C84;letter-spacing:2px;text-transform:uppercase;margin-bottom:5px">Password</div>
       <input id="cPass" type="password" placeholder="Your password" style="width:100%;background:#0B1725;border:1px solid rgba(0,207,255,.15);border-radius:7px;padding:10px 13px;font-family:var(--mono,monospace);font-size:12px;color:#F0F4F8;outline:none;margin-bottom:14px;box-sizing:border-box"/>
       <button id="cBtnIn" onclick="consoleSignIn()" style="width:100%;padding:11px;background:var(--accent,#00CFFF);color:#04080E;border:none;border-radius:8px;font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;cursor:pointer;margin-bottom:10px">Sign In &#x2192;</button>
+      <div style="display:flex;align-items:center;gap:10px;margin:2px 0 12px"><div style="flex:1;height:1px;background:rgba(0,207,255,.12)"></div><span style="font-family:var(--mono,monospace);font-size:8.5px;color:#4A6C84;letter-spacing:1px">OR</span><div style="flex:1;height:1px;background:rgba(0,207,255,.12)"></div></div>
+      <button id="cBtnGoogleIn" type="button" onclick="consoleGoogle()" style="width:100%;padding:10px;background:#fff;color:#1F1F1F;border:none;border-radius:8px;font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;cursor:pointer;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:9px"><svg width="16" height="16" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 010-9.4l-7.9-6.1a24 24 0 000 21.6l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
       <div style="text-align:center;font-family:var(--mono,monospace);font-size:9px;color:#4A6C84">
         <span onclick="consoleForgotPassword()" style="color:var(--accent,#00CFFF);cursor:pointer;text-decoration:underline;text-underline-offset:3px">Forgot password?</span>
         &nbsp;&middot;&nbsp;<span onclick="consoleAuthTab('up')" style="color:var(--accent,#00CFFF);cursor:pointer">Create account</span>
@@ -5738,6 +5740,9 @@ function docDLhtml(id){
         <div class="cplan-opt" onclick="selectConsolePlan('enterprise',this)" style="background:transparent;border:1px solid rgba(0,207,255,.15);border-radius:7px;padding:8px 4px;text-align:center;cursor:pointer;transition:all .15s"><div style="font-family:var(--mono,monospace);font-size:7px;color:#4A6C84;text-transform:uppercase">ENT.</div><div style="font-size:11px;font-weight:700;color:#8BAFC8;margin-top:2px">Custom</div></div>
       </div>
       <button id="cBtnUp" onclick="consoleSignUp()" style="width:100%;padding:11px;background:var(--accent,#00CFFF);color:#04080E;border:none;border-radius:8px;font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;cursor:pointer;margin-bottom:10px">Create Account &#x2192;</button>
+      <div style="display:flex;align-items:center;gap:10px;margin:2px 0 12px"><div style="flex:1;height:1px;background:rgba(0,207,255,.12)"></div><span style="font-family:var(--mono,monospace);font-size:8.5px;color:#4A6C84;letter-spacing:1px">OR</span><div style="flex:1;height:1px;background:rgba(0,207,255,.12)"></div></div>
+      <button id="cBtnGoogleUp" type="button" onclick="consoleGoogle()" style="width:100%;padding:10px;background:#fff;color:#1F1F1F;border:none;border-radius:8px;font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;cursor:pointer;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:9px"><svg width="16" height="16" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 010-9.4l-7.9-6.1a24 24 0 000 21.6l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
+      <div style="text-align:center;font-family:var(--mono,monospace);font-size:9px;color:#4A6C84;margin-bottom:6px">Google accounts start on the Free plan.</div>
       <div style="text-align:center;font-family:var(--mono,monospace);font-size:9px;color:#4A6C84">Free: no card &nbsp;&middot;&nbsp; Enterprise: <a href="mailto:support@corverxis.com" style="color:var(--accent,#00CFFF);text-decoration:none">contact sales</a></div>
       <div style="margin-top:8px;text-align:center;font-family:var(--mono,monospace);font-size:8.5px;color:#4A6C84">Already have an account? <span onclick="consoleAuthTab('in')" style="color:var(--accent,#00CFFF);cursor:pointer">Sign in</span></div>
     </div>
@@ -5950,6 +5955,19 @@ function docDLhtml(id){
     if(r.error){cErr('cErrIn',r.error.message.includes('Invalid')?'Incorrect email or password.':r.error.message);return;}
     nxMFACheck(r.data.session, function(){ closeConsoleAuth(); });
   };
+
+  // Sign in / up with Google (Supabase OAuth). Brand-new Google accounts have no plan in their profile, so they start on Free.
+  window.consoleGoogle = async function(){
+    cErr('cErrIn',''); cErr('cErrUp','');
+    var r = await getSB().auth.signInWithOAuth({ provider:'google', options:{ redirectTo: window.location.origin + window.location.pathname } });
+    if(r.error){ var m = /provider is not enabled|Unsupported provider/i.test(r.error.message) ? 'Google sign-in is not available yet.' : r.error.message; cErr('cErrIn',m); cErr('cErrUp',m); }
+  };
+  // Google (or Supabase) sends back an error in the address when sign-in is cancelled or refused: show it on the form.
+  (function(){
+    var q = new URLSearchParams((window.location.hash||'').replace(/^#/,'') + '&' + (window.location.search||'').replace(/^\?/,''));
+    var ed = q.get('error_description') || (q.get('error') ? 'Sign-in failed' : '');
+    if(ed){ setTimeout(function(){ showConsoleAuth('in'); cErr('cErrIn', ed.replace(/\+/g,' ')); history.replaceState(null,'',window.location.pathname); }, 600); }
+  })();
 
   window.consoleSignUp = async function(){
     cErr('cErrUp','');
