@@ -108,13 +108,15 @@ async function runWebSearch(args, deps) {
   if (!q) throw new ToolError('query is required.');
   const key = process.env.BRAVE_API_KEY;
   if (!key) throw new ToolError('Web search is not configured on this server.', 503);
-  const r = await ((deps && deps.http) || safeHttp)({ method: 'GET', url: 'https://api.search.brave.com/res/v1/web/search?count=5&q=' + encodeURIComponent(q), headers: { 'X-Subscription-Token': key, Accept: 'application/json' }, lookupImpl: deps && deps.lookupImpl });
+  const fr = String((args && args.freshness) || '').trim();
+  const fresh = /^(pd|pw|pm|py|\d{4}-\d{2}-\d{2}to\d{4}-\d{2}-\d{2})$/.test(fr) ? '&freshness=' + fr : '';
+  const r = await ((deps && deps.http) || safeHttp)({ method: 'GET', url: 'https://api.search.brave.com/res/v1/web/search?count=5&q=' + encodeURIComponent(q) + fresh, headers: { 'X-Subscription-Token': key, Accept: 'application/json' }, lookupImpl: deps && deps.lookupImpl });
   if (r.status !== 200) throw new ToolError('The search service returned an error (' + r.status + ').', 502);
   let j; try { j = JSON.parse(r.text); } catch (_) { throw new ToolError('The search service returned an unreadable reply.', 502); }
   return { results: ((j.web && j.web.results) || []).slice(0, 5).map(x => ({ title: x.title, url: x.url, snippet: String(x.description || '').replace(/<[^>]+>/g, '') })) };
 }
 
-const WEB_SEARCH_DEF = { type: 'function', function: { name: 'web_search', description: 'Search the web for current information. Returns the top results with title, URL and a snippet.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } };
+const WEB_SEARCH_DEF = { type: 'function', function: { name: 'web_search', description: 'Search the web for current information. Returns the top results with title, URL and a snippet.', parameters: { type: 'object', properties: { query: { type: 'string', description: 'Search words. Add site:arxiv.org to search one site.' }, freshness: { type: 'string', description: 'Optional date filter: pd (past day), pw, pm, py, or a range like 2026-11-01to2026-12-15.' } }, required: ['query'] } } };
 const toolDef = t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } });
 
 // Runs the model with the agent's tools. Tool calls are executed here and the model continues; a call to one of the
