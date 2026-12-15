@@ -930,6 +930,8 @@ model Organization {
   registeredModels RegisteredModel[]
   upgradeNotices UpgradeNotice[]
   artifacts      Artifact[]
+  knowledgeBases KnowledgeBase[]
+  agentTools     AgentTool[]
   hfTokenEnc     String?  @map("hf_token_enc")      // AES-256-GCM encrypted Hugging Face token; never returned by the API
   hfTokenLast4   String?  @map("hf_token_last4")
   agents      Agent[]
@@ -1057,6 +1059,10 @@ model Agent {
   systemPrompt   String   @map("system_prompt")
   baseTier       String   @default("flash") @map("base_tier")   // "flash" | "pro" | "ultra"
   trainingJobId  String?  @map("training_job_id")   // if set, this agent is meant to use that job's fine-tuned checkpoint
+  knowledgeBaseIds Json @default("[]") @map("knowledge_base_ids")   // knowledge bases this agent searches before it answers
+  toolIds        Json     @default("[]") @map("tool_ids")            // the org's AgentTool records this agent may call
+  webSearch      Boolean  @default(false) @map("web_search")      // may search the web (needs BRAVE_API_KEY on the server)
+  endpointSlug   String?  @map("endpoint_slug")   // serve this agent from one of the org's dedicated model endpoints (Workbench > Endpoints) instead of a base tier
   customInferenceUrl String? @map("custom_inference_url")   // required for a trainingJobId-based agent to actually be callable — checkpoint_uri alone is a storage location, not a live server; the org must deploy serve.py themselves and register the resulting URL here
   githubConnectionId String? @map("github_connection_id")   // if set, this agent can use the org's GitHub connection (server-side tools)
   githubRepos    Json?    @map("github_repos")               // optional narrower list of "owner/repo" or "owner/*"; empty = whole connection allowlist
@@ -1482,4 +1488,70 @@ model UpgradeNotice {
 
   @@unique([organizationId, kind, periodKey])
   @@map("upgrade_notices")
+}
+
+// Documents the customer uploaded for agents to search. Text is split into chunks; the chat route finds the best
+// chunks for each question (Postgres full-text search) and gives them to the model as context.
+model KnowledgeBase {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  docs           KnowledgeDoc[]
+
+  @@index([organizationId])
+  @@map("knowledge_bases")
+}
+
+model KnowledgeDoc {
+  id             String   @id @default(cuid())
+  knowledgeBaseId String  @map("knowledge_base_id")
+  knowledgeBase  KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+  organizationId String   @map("organization_id")
+  name           String
+  chars          Int
+  chunkCount     Int      @map("chunk_count")
+  createdAt      DateTime @default(now()) @map("created_at")
+  chunks         KnowledgeChunk[]
+
+  @@index([knowledgeBaseId])
+  @@index([organizationId])
+  @@map("knowledge_docs")
+}
+
+model KnowledgeChunk {   // the vector column (embedding) is added at startup when pgvector is available
+  id             String   @id @default(cuid())
+  docId          String   @map("doc_id")
+  doc            KnowledgeDoc @relation(fields: [docId], references: [id], onDelete: Cascade)
+  knowledgeBaseId String  @map("knowledge_base_id")
+  organizationId String   @map("organization_id")
+  idx            Int
+  text           String   @db.Text
+
+  @@index([knowledgeBaseId])
+  @@index([docId])
+  @@map("knowledge_chunks")
+}
+
+// An HTTP API the customer lets agents call. The URL is fixed; the model only supplies the arguments.
+model AgentTool {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String
+  method         String   @default("GET")
+  url            String
+  headersEnc     String?  @map("headers_enc")      // JSON of request headers (API keys), encrypted; never shown again
+  headerNames    Json     @default("[]") @map("header_names")
+  parameters     Json     @default("{}")           // JSON schema of the arguments
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("agent_tools")
 }

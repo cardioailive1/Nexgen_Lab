@@ -8,7 +8,7 @@
   var RANK = { flash: 1, pro: 2, ultra: 3 };
 
   // One chat call. Never throws: returns { ok, status, text, ms, tok, error, code }.
-  window.nxWbCall = async function (model, prompt, system, maxTokens) {
+  window.nxWbCall = async function (model, prompt, system, maxTokens, deployment) {
     var t0 = Date.now(), key = getNexGenKey(), hdrs = { 'Content-Type': 'application/json' };
     try {
       if (key) hdrs.Authorization = 'Bearer ' + key;
@@ -18,7 +18,7 @@
         hdrs.Authorization = 'Bearer ' + tok; hdrs['x-nexgen-org'] = org.id;
       }
       var resp = await fetch(getBackendUrl() + '/v1/console/chat/completions', { method: 'POST', headers: hdrs,
-        body: JSON.stringify({ model: model, max_tokens: maxTokens || 1024, system: system || 'You are NexGen by Corverxis Technologies.', messages: [{ role: 'user', content: prompt }] }) });
+        body: JSON.stringify(deployment ? { deployment: deployment, max_tokens: maxTokens || 1024, messages: [{ role: 'user', content: prompt }] } : { model: model, max_tokens: maxTokens || 1024, system: system || 'You are NexGen by Corverxis Technologies.', messages: [{ role: 'user', content: prompt }] }) });
       var d = await resp.json().catch(function () { return {}; });
       var text = nxText(d), ms = Date.now() - t0;
       var tokens = (d.usage && (d.usage.output_tokens || d.usage.completion_tokens)) || Math.round(text.length / 4);
@@ -46,7 +46,7 @@
   window.wbGo = function (key) { go(key, { tests: 'wbBtnTests', evals: 'wbBtnEvals', finetune: 'wbBtnFT', train: 'wbBtnTrain', models: 'wbBtnModels', endpoints: 'wbBtnEndpoints' }[key]); };
 
   // ───────────────────── Evaluations ─────────────────────
-  var EV = { extra: '', picked: { flash: true }, judge: true, running: false, progress: '', results: null, err: '' };
+  var EV = { extra: '', picked: { flash: true }, agents: {}, judge: true, running: false, progress: '', results: null, err: '' };
   var INP = 'background:var(--bg,#06101F);color:var(--text,#D0E8FF);border:1px solid var(--b,#1B3050);border-radius:6px;padding:8px 10px;font-size:12px;width:100%;box-sizing:border-box;font-family:inherit';
   function cases() {
     var out = (_wbItems || []).map(function (i) { return { title: i.title, prompt: i.prompt, expected: i.expected || '' }; });
@@ -56,9 +56,21 @@
     });
     return out.filter(function (c) { return c.prompt; });
   }
+  function liveAgents() {
+    var out = [];
+    (window._deployments || []).forEach(function (d) {
+      if (d.status !== 'active') return;
+      var a = (window._agents || []).filter(function (x) { return x.id === d.agent_id; })[0];
+      out.push(['agent:' + d.slug, 'agent:' + d.slug, (a ? a.name : d.slug) + ' (agent)', d.slug]);
+    });
+    return out;
+  }
+  function targets() {
+    return MODELS.filter(function (m) { return EV.picked[m[0]] && modelAllowed(m[0]); }).concat(liveAgents().filter(function (g) { return EV.agents[g[3]]; }));
+  }
   function evRender() {
     var el = document.getElementById('evRoot'); if (!el) return;
-    var cs = cases(), picked = MODELS.filter(function (m) { return EV.picked[m[0]] && modelAllowed(m[0]); });
+    var cs = cases(), picked = targets();
     var calls = cs.length * picked.length * (EV.judge ? 2 : 1);
     var h = '<div class="ng-card"><div class="ng-card-body">' +
       '<div style="font-size:12px;color:var(--dim);margin-bottom:10px">Runs every test in your Prompt Tests suite (' + (_wbItems || []).length + ') against each model you pick, so you can compare them side by side. Add more cases below, one per line as <code>prompt ||| what a good answer contains</code>.</div>' +
@@ -66,6 +78,7 @@
       '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px;color:var(--text)">' +
         MODELS.map(function (m) { var ok = modelAllowed(m[0]); return '<label style="' + (ok ? '' : 'opacity:.45') + '"><input type="checkbox" ' + (EV.picked[m[0]] && ok ? 'checked ' : '') + (ok ? '' : 'disabled ') + 'onchange="EVX.picked.' + m[0] + '=this.checked;evSummary()"/> ' + m[2] + (ok ? '' : (m[0] === 'ultra' ? ' (coming soon)' : ' (upgrade)')) + '</label>'; }).join('') +
         '<label style="margin-left:auto"><input type="checkbox" ' + (EV.judge ? 'checked ' : '') + 'onchange="EVX.judge=this.checked;evSummary()"/> Grade answers with AI (needs an expected answer)</label></div>' +
+      (liveAgents().length ? '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-size:12px;color:var(--text)"><span style="color:var(--dim)">Your agents:</span>' + liveAgents().map(function (g) { return '<label><input type="checkbox" ' + (EV.agents[g[3]] ? 'checked ' : '') + 'onchange="EVX.agents[\'' + g[3] + '\']=this.checked;evSummary()"/> ' + ex(g[2]) + '</label>'; }).join('') + '</div>' : '') +
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="ng-btn ng-btn-primary" id="evRun" ' + (EV.running ? 'disabled' : '') + ' onclick="evRun()">&#9654; Run evaluation</button>' +
       '<span id="evSummary" style="font-size:11px;color:var(--dim)">' + cs.length + ' cases &times; ' + picked.length + ' model' + (picked.length === 1 ? '' : 's') + ' = about ' + calls + ' requests, counted against your usage</span>' +
       '<span style="font-size:12px;color:var(--accent,#00CFFF)">' + ex(EV.progress) + '</span></div>' +
@@ -75,7 +88,7 @@
     el.innerHTML = h;
   }
   window.evSummary = function () {
-    var cs = cases(), picked = MODELS.filter(function (m) { return EV.picked[m[0]] && modelAllowed(m[0]); });
+    var cs = cases(), picked = targets();
     var s = document.getElementById('evSummary');
     if (s) s.innerHTML = cs.length + ' cases &times; ' + picked.length + ' model' + (picked.length === 1 ? '' : 's') + ' = about ' + cs.length * picked.length * (EV.judge ? 2 : 1) + ' requests, counted against your usage';
   };
@@ -98,18 +111,18 @@
   }
   window.EVX = EV;
   window.evRun = async function () {
-    var cs = cases(), picked = MODELS.filter(function (m) { return EV.picked[m[0]] && modelAllowed(m[0]); });
+    var cs = cases(), picked = targets();
     EV.err = '';
     if (!cs.length) { EV.err = 'Add at least one test case first.'; evRender(); return; }
-    if (!picked.length) { EV.err = 'Pick at least one model.'; evRender(); return; }
+    if (!picked.length) { EV.err = 'Pick at least one model or agent.'; evRender(); return; }
     EV.running = true; EV.results = null; var done = 0, total = cs.length * picked.length;
     var out = { models: picked.map(function (m) { return { id: m[1], name: m[2], pass: 0, total: 0, ms: 0, tok: 0, ok: 0, errors: 0 }; }), cases: cs.map(function (c) { return { title: c.title, prompt: c.prompt, expected: c.expected, byModel: {} }; }) };
-    var judgeModel = (picked[0] || MODELS[0])[1], stop = false;
+    var judgeModel = (MODELS.filter(function (m) { return modelAllowed(m[0]); })[0] || MODELS[0])[1], stop = false;
     for (var mi = 0; mi < picked.length && !stop; mi++) {
       for (var ci = 0; ci < cs.length && !stop; ci++) {
         EV.progress = 'Running ' + (++done) + ' of ' + total + '…'; var pb = document.getElementById('evRun'); if (pb) pb.disabled = true;
         var st = document.querySelector('#evRoot span[style*="accent"]'); if (st) st.textContent = EV.progress;
-        var M = out.models[mi], c = cs[ci], r = await nxWbCall(M.id, c.prompt), rec = { text: r.text || '', ms: r.ms, tok: r.tok };
+        var M = out.models[mi], c = cs[ci], r = await nxWbCall(M.id, c.prompt, null, null, picked[mi][3]), rec = { text: r.text || '', ms: r.ms, tok: r.tok };
         M.total++;
         if (!r.ok) {
           rec.error = r.error; M.errors++;
@@ -139,6 +152,7 @@
     var o = getActiveOrg(); if (!modelAllowed('flash')) EV.picked.flash = false;
     if (!Object.keys(EV.picked).some(function (k) { return EV.picked[k] && modelAllowed(k); })) EV.picked = { flash: true };
     evRender();
+    if (window.loadAgentsAndDeployments) loadAgentsAndDeployments().then(evRender).catch(function () {});
   };
 
   // ───────────────────── Fine-Tune ─────────────────────
