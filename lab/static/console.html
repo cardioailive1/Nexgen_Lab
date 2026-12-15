@@ -4963,6 +4963,7 @@ function copyTrainCurl(url) {
 }
 
 function trainNewJob() {
+  var _o=getActiveOrg(); if(!_o||!_o.plan||_o.plan==='free'){toast('Fine-tuning needs a paid plan.','err');if(window.nxGoPlans)nxGoPlans();return;}
   var f = document.getElementById('trainNewForm');
   if (f) f.style.display = f.style.display === 'none' ? '' : 'none';
   loadTrainDatasets();
