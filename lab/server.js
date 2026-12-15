@@ -3073,6 +3073,19 @@ app.get('/v1/models', requireApiKey, async (req, res) => {
 });
 
 // ── POST /v1/chat/completions — OpenAI-compatible chat ───────────────────────
+
+// The older /v1 routes (staff nxg- keys) have no organization, so they get Standard screening on the request:
+// anything the pattern pass flags is judged, and everything is classified when the moderation classifier is on.
+async function screenLegacyInput(content) {
+  const text = messageText(content);
+  if (!text) return null;
+  const flagged = safety.riskFlag(text);
+  if (!flagged && !moderationOn()) return null;
+  const v = await screenVerdict(text, 'user_request', flagged);
+  if (v && v.verdict === 'block') { console.warn(`[screen] blocked legacy request category=${v.category}`); return { status: 400, error:{ message:'This request can\'t be processed because it may violate the usage policy.', type:'policy_violation', category: v.category } }; }
+  if (!v && flagged) return { status: 503, error:{ message:'Safety screening is temporarily unavailable. Please try again shortly.', type:'service_error' } };
+  return null;
+}
 app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
   const { model='nexgen-flash-v1', messages=[], system, max_tokens=1024,
           temperature=0.7, stream=false, conversation_id=null, external_user_id=null } = req.body;
@@ -3102,6 +3115,7 @@ app.post('/v1/chat/completions', requireApiKey, async (req, res) => {
   let chatMsgs    = messages.filter(m => m.role !== 'system');
   const requestId = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
   const lastUserMsg = [...chatMsgs].reverse().find(m => m.role === 'user')?.content || '';
+  { const blocked = await screenLegacyInput(lastUserMsg); if (blocked) return res.status(blocked.status).json({ error: blocked.error }); }
 
   // ── Working memory: prune/summarize if the conversation has grown long ─────
   chatMsgs = await pruneWorkingMemory(chatMsgs, conversation_id, ownerKey);
@@ -3324,6 +3338,7 @@ app.post('/v1/chat/stream', requireApiKey, async (req, res) => {
   if (!messages.length) return res.status(422).json({ error:{ message:'messages required', type:'invalid_request_error' } });
   if (!anthropic)       return res.status(503).json({ error:{ message:'ANTHROPIC_API_KEY not set', type:'service_error' } });
 
+  { const blocked = await screenLegacyInput([...messages].reverse().find(m => m.role === 'user')?.content); if (blocked) return res.status(blocked.status).json({ error: blocked.error }); }
   const sysPrompt  = system || 'You are NexGen, a helpful AI assistant by Corverxis Technologies.';
   const chatMsgs   = messages.filter(m => m.role !== 'system');
   const requestId  = `chatstream-${crypto.randomBytes(10).toString('hex')}`;
@@ -3362,6 +3377,7 @@ app.post('/v1/chat/stream', requireApiKey, async (req, res) => {
 app.post('/v1/completions', requireApiKey, async (req, res) => {
   const { model='nexgen-flash-v1', prompt='', max_tokens=512, temperature=0.7 } = req.body;
   if (!prompt) return res.status(422).json({ error:{ message:'prompt is required', type:'invalid_request_error' } });
+  { const blocked = await screenLegacyInput(prompt); if (blocked) return res.status(blocked.status).json({ error: blocked.error }); }
   if (!anthropic) return res.status(503).json({ error:{ message:'ANTHROPIC_API_KEY not set', type:'service_error' } });
 
   const start = Date.now();
@@ -6835,7 +6851,7 @@ function slugify(name) {
 const toOrg = (o, role) => ({
   id:o.id, name:o.name, slug:o.slug, plan:o.plan, credit_balance:o.creditBalance, created_at:o.createdAt, my_role: role||null,
   website:o.website||'', industry:o.industry||'', country:o.country||'', billing_email:o.billingEmail||'', description:o.description||'',
-  screening_mode: o.screeningMode || 'standard', redact_pii: !!o.redactPii, auto_reload: !!o.autoReload, auto_reload_amount: o.autoReloadAmount ?? 50, auto_reload_threshold: o.autoReloadThreshold ?? 5, chat_overage: !!o.chatOverage, upgrade_emails: o.upgradeEmails !== false, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
+  screening_mode: o.screeningMode === 'strict' ? 'strict' : 'standard', redact_pii: !!o.redactPii, auto_reload: !!o.autoReload, auto_reload_amount: o.autoReloadAmount ?? 50, auto_reload_threshold: o.autoReloadThreshold ?? 5, chat_overage: !!o.chatOverage, upgrade_emails: o.upgradeEmails !== false, retention_days: o.retentionDays === undefined ? null : o.retentionDays,
   address_line1:o.addressLine1||'', address_line2:o.addressLine2||'', city:o.city||'', state:o.state||'', postal_code:o.postalCode||'',
 });
 
@@ -6919,7 +6935,7 @@ app.patch('/api/organizations/:orgId', authenticateCustomer, requireOrgMembershi
   const profile = cleanOrgProfile(req.body);
   if (profile.error) return res.status(400).json({ error: profile.error });
   Object.assign(data, profile.data);
-  if (req.body.screening_mode !== undefined) { if (!['off','standard','strict'].includes(req.body.screening_mode)) return res.status(400).json({ error:'screening mode must be off, standard or strict.' }); data.screeningMode = req.body.screening_mode; }
+  if (req.body.screening_mode !== undefined) { if (!['standard','strict'].includes(req.body.screening_mode)) return res.status(400).json({ error:'screening mode must be standard or strict. Screening cannot be turned off.' }); data.screeningMode = req.body.screening_mode; }
   if (req.body.redact_pii !== undefined) data.redactPii = req.body.redact_pii === true;
   if (req.body.auto_reload !== undefined) data.autoReload = req.body.auto_reload === true;
   if (req.body.auto_reload_amount !== undefined) { const n = Number(req.body.auto_reload_amount); if (!(n >= 5 && n <= 5000)) return res.status(400).json({ error:'Top-up amount must be between $5 and $5,000.' }); data.autoReloadAmount = n; }
@@ -9113,7 +9129,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // THIS specific query, not a blind dump of every entry the org has.
     const latestUserMsg = Array.isArray(requestBody.messages) ? requestBody.messages[requestBody.messages.length-1] : null;
     // ── Screening (Pro-as-judge). off = none; standard = judge only requests/replies the pattern pass flags; strict = judge everything.
-    const screenMode = ['off', 'strict'].includes(orgForBalance.screeningMode) ? orgForBalance.screeningMode : 'standard';
+    const screenMode = orgForBalance.screeningMode === 'strict' ? 'strict' : 'standard';   // screening cannot be switched off; an old 'off' setting counts as standard
     const userText = messageText(latestUserMsg?.content);
     let inputFlagged = false;
     if (screenMode !== 'off' && userText) {
