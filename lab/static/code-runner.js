@@ -159,7 +159,7 @@
       'catch(e){var m=String(e&&e.message||e);var t=m.trim().split("\\n");var k=-1;' +
       'for(var i=0;i<t.length;i++){if(t[i].indexOf(\'File "<exec>"\')!==-1){k=i;break}}' +      // hide Pyodide-internal frames
       'var head=(k>0&&t[0].indexOf("Traceback")===0)?[t[0]]:[];' +
-      'var shown=k>=0?head.concat(t.slice(k)):t.slice(-6);__send("error",shown.join("\\n"));__send("done","")}})();';
+      'function hint(m){m=String(m);if(m.indexOf("Failed to fetch")>=0||m.indexOf("SSL is not supported")>=0||m.indexOf("NetworkError")>=0)return "\\n\\nHint: Python here runs in a locked-down browser sandbox with no internet access, so downloads and API calls are blocked (this is a security rule, not a bug in your code). Run code that calls outside servers in a terminal, or paste the data in as text.";if(m.indexOf("asyncio.run() cannot be called")>=0)return "\\n\\nHint: an event loop is already running here. Replace asyncio.run(main()) with: await main()";return ""}'+ 'var shown=k>=0?head.concat(t.slice(k)):t.slice(-6);__send("error",shown.join("\\n")+hint(m));__send("done","")}})();';
     return workerDoc(id, WORKER_PRELUDE + '\n' + body, CSP_PY);
   }
 
@@ -228,7 +228,7 @@
   function mountCode(host, st, opts) {
     var langName = st.lang === 'python' ? 'Python' : 'JavaScript';
     var root = el('div', 'nxr'), bar = el('div', 'nxr-bar');
-    bar.appendChild(el('span', 'nxr-title', langName + ' - runs in your browser'));
+    bar.appendChild(el('span', 'nxr-title', langName + ' - runs in your browser' + (/python/i.test(langName) ? ' (no internet)' : '')));
     var ta = el('textarea', 'nxr-code'); ta.value = st.code; ta.spellcheck = false;
     ta.addEventListener('input', function () { st.code = ta.value; autoGrow(ta); });
     var out = el('pre', 'nxr-out'), status = el('div', 'nxr-status'), frame = null, timer = null, errors = [], running = false;
