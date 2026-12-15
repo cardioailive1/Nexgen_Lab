@@ -6791,6 +6791,33 @@ async function callInferenceUrl(url, requestBody, apiKeyOverride) {
   return { ok: resp.ok, status: resp.status, data };
 }
 
+// ── Context fitting: the shared NexGen models have a fixed window (8,192 tokens for input plus reply). Long chats, big system
+// prompts and knowledge passages used to fail with a raw "maximum context length" error. We drop the oldest turns instead.
+const NEXGEN_CONTEXT_TOKENS = Number(process.env.NEXGEN_CONTEXT_TOKENS) || 8192;
+function estimateTokens(x) {
+  if (x == null) return 0;
+  if (typeof x === 'string') return Math.ceil(x.length / 3) + 4;           // conservative: code and non-English text run near 3 characters a token
+  if (Array.isArray(x)) return x.reduce((n, p) => n + (p && (p.type === 'image' || p.type === 'image_url') ? 1200 : estimateTokens(p && (p.text !== undefined ? p.text : p.content))), 0);
+  if (typeof x === 'object') return estimateTokens(x.content !== undefined ? x.content : x.text);
+  return 0;
+}
+// Returns { ok, dropped, maxTokens } and edits body.messages / body.max_tokens in place. ok=false when even the last message cannot fit.
+function fitContext(body, { limit = NEXGEN_CONTEXT_TOKENS, reserve = 0 } = {}) {
+  const msgs = Array.isArray(body.messages) ? body.messages.slice() : [];
+  const sysTok = estimateTokens(body.system) + reserve + 64;
+  let want = Math.min(Number(body.max_tokens) || 1024, 4096);
+  const total = () => sysTok + msgs.reduce((n, m) => n + estimateTokens(m) + 6, 0);
+  let dropped = 0;
+  const floor = Math.min(want, 1024);   // keep room for a useful reply; shrink the reply cap before dropping older turns beyond that
+  while (msgs.length > 1 && total() + floor > limit) { msgs.shift(); dropped++; }
+  while (msgs.length > 1 && (msgs[0].role !== 'user' || msgs[0].tool_calls)) { msgs.shift(); dropped++; }   // never start on a reply or an orphaned tool result
+  if (total() + want > limit) want = Math.max(256, limit - total());
+  const ok = total() + Math.min(want, 256) <= limit;
+  body.messages = msgs;
+  if (body.max_tokens === undefined || want < Number(body.max_tokens)) body.max_tokens = want;
+  return { ok, dropped, maxTokens: want };
+}
+
 function resolveInferenceUrl(plan) {
   const urlByTier = {
     flash: process.env.NEXGEN_FLASH_INFERENCE_URL || null,
@@ -9265,6 +9292,15 @@ app.post('/v1/console/chat/completions', async (req, res) => {
         return res.status(403).json({ error: 'Web search is available on paid plans. Upgrade your plan to use it.', code: 'tier_not_allowed', plan: 'free' });
       } else if (chatWebSearch) agentWebSearch = true;
       if (agentWebSearch) requestBody.system = ((requestBody.system || '') + '\n\nYou can search the web with the web_search tool. Use it for current or recent information, and cite the source URLs you used. Today is ' + new Date().toISOString().slice(0, 10) + '.').trim();
+    }
+
+    // ── Fit the conversation into the model's window (shared tiers only; a dedicated endpoint or custom URL has its own limit).
+    if (resolved && !resolved.dedicated && resolved.servedByTier) {
+      const fit = fitContext(requestBody, { reserve: (agentToolRows.length || agentWebSearch) ? 700 : 0 });
+      if (!fit.ok) {
+        return res.status(400).json({ error: `This message is too long for the model's ${NEXGEN_CONTEXT_TOKENS.toLocaleString('en-US')}-token window once the system prompt and any reference material are included. Shorten it, or start a new chat.`, code: 'context_too_long' });
+      }
+      if (fit.dropped) console.log(`[context] dropped ${fit.dropped} oldest message(s) org=${keyRow.organizationId}`);
     }
 
     // ── Tool calling / JSON output (same on every tier): tools, tool_choice and response_format are
