@@ -2,7 +2,7 @@
  * Needs globals from console.html and nx-workbench.js: nxApi, ex, toast. Deploys through nx-endpoints.js (epDeployVersion). */
 (function () {
   'use strict';
-  var M = { list: [], weights: [], jobs: [], msg: '', open: false, busy: false, origin: 'huggingface', form: { name: '', ref: '', weights: '', job: '', notes: '', model_id: '' } };
+  var M = { runs: [], list: [], weights: [], jobs: [], msg: '', open: false, busy: false, origin: 'huggingface', form: { name: '', ref: '', weights: '', job: '', notes: '', model_id: '' } };
   var CARD = 'border:1px solid #1B3050;border-radius:8px;background:#0A1628;padding:14px;margin-bottom:12px;max-width:820px';
   var INP = 'background:#06101F;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;padding:7px 10px;font-size:12px;width:100%;box-sizing:border-box';
   function root() { return document.getElementById('mdRoot'); }
@@ -21,6 +21,7 @@
     try { M.list = await nxApi('GET', '/models'); M.msg = ''; } catch (e) { M.list = []; M.msg = e.message; }
     try { M.weights = (await nxApi('GET', '/model-weights')).filter(function (w) { return w.status === 'ready'; }); } catch (e) { M.weights = []; }
     try { M.jobs = (await nxApi('GET', '/training-jobs')).filter(function (j) { return j.checkpoint_uri; }); } catch (e) { M.jobs = []; }
+    try { M.runs = await nxApi('GET', '/safety-runs'); } catch (e) { M.runs = []; }
     render();
   }
   function versionRow(m, v) {
@@ -64,6 +65,9 @@
     if (M.open) h += form();
     if (!M.list.length && !M.msg) h += '<div style="border:1px dashed #1B3050;border-radius:8px;padding:24px;color:#9CC4E4;font-size:13px">No registered models yet. Register a Hugging Face model, an uploaded model or a fine-tuned model to keep versions of it, track which one is in production and deploy any version to an endpoint. Finished fine-tuning jobs are added here automatically.</div>';
     h += M.list.map(modelCard).join('');
+    if (M.runs.length) h += '<div style="font-size:11px;letter-spacing:2px;color:#4A6C84;text-transform:uppercase;margin:22px 0 8px">Safety check history</div><div style="' + CARD + '">' + M.runs.slice(0, 15).map(function (r) {
+      return '<div style="display:flex;gap:10px;padding:6px 0;border-top:1px solid #14283F;font-size:12px;color:#C9D8E8;flex-wrap:wrap"><span style="color:' + (r.gate_passed ? '#22D3A5' : '#F87171') + '">' + (r.gate_passed ? 'passed' : 'failed') + '</span><b>' + ex(r.target) + '</b><span style="color:#7A9CC4">' + (r.trigger === 'auto' ? 'automatic' : 'manual') + ' &middot; ' + ex(r.graded_by) + '</span><span style="flex:1;color:#9CC4E4">' + (r.failed && r.failed.length ? 'failed: ' + r.failed.map(function (f) { return ex(f.id); }).join(', ') : '') + '</span><span style="color:#7A9CC4">' + new Date(r.at).toLocaleString() + '</span></div>';
+    }).join('') + '</div>';
     el.innerHTML = h;
   }
   window.MDX = M; window.mdLoad = load;

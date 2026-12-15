@@ -2,7 +2,7 @@
  * Needs globals from console.html and nx-workbench.js: nxApi, ex, toast, getActiveOrg, getSupabaseAccessToken, getBackendUrl, wbSection, _agents. */
 (function () {
   'use strict';
-  var K = { tools: [], webOk: false, tform: false, tres: {}, bases: [], limits: null, err: '', open: null, msg: '', busy: false, found: {} };
+  var K = { audit: [], tools: [], webOk: false, tform: false, tres: {}, bases: [], limits: null, err: '', open: null, msg: '', busy: false, found: {} };
   var CARD = 'border:1px solid #1B3050;border-radius:8px;background:#0A1628;padding:14px;margin-bottom:12px;max-width:820px';
   var INP = 'background:#06101F;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;padding:7px 10px;font-size:12px;width:100%;box-sizing:border-box;font-family:inherit';
   function root() { return document.getElementById('kbRoot'); }
@@ -10,6 +10,7 @@
 
   async function load() {
     try { var r = await nxApi('GET', '/knowledge-bases'); K.bases = r.bases; K.limits = r.limits; K.err = ''; } catch (e) { K.bases = []; K.err = e.message; }
+    try { K.audit = await nxApi('GET', '/agent-tool-audit?limit=30'); } catch (e) { K.audit = []; }
     try { var t = await nxApi('GET', '/agent-tools'); K.tools = t.tools; K.webOk = !!t.web_search_available; } catch (e) { K.tools = []; }
     render();
   }
@@ -52,6 +53,10 @@
       '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="nb-x" onclick="K_tform(false)">Cancel</button><button class="nb-x nb-pri2" onclick="toolSave()">Add tool</button></div></div></div>';
     else h += '<button class="nb-x nb-pri2" onclick="K_tform(true)">Add a tool</button>';
     h += '<div style="font-size:11px;color:#7A9CC4;margin-top:10px">Web search for agents: ' + (K.webOk ? 'available. Turn it on per agent in Knowledge &amp; model.' : 'not set up on this server yet (the operator adds a search key).') + '</div>';
+    h += '<div style="font-size:11px;letter-spacing:2px;color:#4A6C84;text-transform:uppercase;margin:22px 0 8px">Recent tool activity</div>';
+    h += K.audit.length ? '<div style="' + CARD + ';padding:8px 14px">' + K.audit.map(function (a) {
+      return '<div style="display:flex;gap:10px;padding:6px 0;border-top:1px solid #14283F;font-size:12px;color:#C9D8E8;flex-wrap:wrap"><span style="color:' + (a.ok ? '#22D3A5' : '#F87171') + '">' + (a.ok ? 'ok' : 'failed') + '</span><b>' + ex(a.tool) + '</b><span style="color:#7A9CC4">' + ex(a.agent || '') + '</span><span style="flex:1;min-width:200px;word-break:break-all;color:#9CC4E4">' + ex(a.detail) + '</span><span style="color:#7A9CC4">' + a.duration_ms + ' ms &middot; ' + new Date(a.at).toLocaleString() + '</span></div>';
+    }).join('') + '</div>' : '<div style="font-size:12px;color:#7A9CC4">No tool calls yet. Every call an agent makes to a tool or web search is recorded here for 180 days.</div>';
     return h;
   }
   window.K_tform = function (v) { K.tform = v; render(); };

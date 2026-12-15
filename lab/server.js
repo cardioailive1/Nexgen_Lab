@@ -2472,7 +2472,7 @@ app.post('/api/dev/keys', authenticate, authorize('*'), async (req, res) => {
   if (!name) return res.status(400).json({ error:'name required' });
   const key = generateKey();
   try {
-    const k = await prisma.apiKey.create({ data:{ name, key, prefix:key.slice(0,16),
+    const k = await prisma.apiKey.create({ data:{ name, key: null, keyHash: hashKey(key), prefix:key.slice(0,16),
       permissions, status:'active', expiresAt: expires_at ? new Date(expires_at) : null } });
     await logActivity(req, 'key.created', k.id, { name });
     // Return the full key ONCE — it will never be returned again
@@ -2669,7 +2669,7 @@ app.post('/api/dev/test', async (req, res) => {
     if (headers.Authorization || headers.authorization) {
       const bearer = (headers.Authorization||headers.authorization||'').replace('Bearer ','');
       if (bearer.startsWith('nxg-')) {
-        await prisma.apiKey.updateMany({ where:{ key:bearer },
+        await prisma.apiKey.updateMany({ where:{ OR:[{ keyHash: hashKey(bearer) }, { key: bearer }] },
           data:{ requestCount:{ increment:1 }, lastUsedAt:new Date() } });
       }
     }
@@ -3021,7 +3021,11 @@ async function requireApiKey(req, res, next) {
   if (!key) return res.status(401).json({ error:{ message:'Missing API key. Pass Authorization: Bearer nxg-...', type:'authentication_error' } });
   if (!key.startsWith('nxg-')) return res.status(401).json({ error:{ message:'Invalid API key format.', type:'authentication_error' } });
 
-  const dbKey = await prisma.apiKey.findUnique({ where:{ key } });
+  let dbKey = await prisma.apiKey.findUnique({ where:{ keyHash: hashKey(key) } });
+  if (!dbKey) {   // a key created before hashing: accept it once and hash it now
+    const old = await prisma.apiKey.findUnique({ where:{ key } });
+    if (old) dbKey = await prisma.apiKey.update({ where:{ id: old.id }, data:{ keyHash: hashKey(key), key: null } }).catch(() => old);
+  }
   if (!dbKey || dbKey.status !== 'active') {
     return res.status(401).json({ error:{ message:'Invalid or revoked API key.', type:'authentication_error' } });
   }
@@ -3030,7 +3034,7 @@ async function requireApiKey(req, res, next) {
   }
 
   // Update usage stats
-  await prisma.apiKey.update({ where:{ key },
+  await prisma.apiKey.update({ where:{ id: dbKey.id },
     data:{ requestCount:{ increment:1 }, lastUsedAt:new Date() } });
 
   req.apiKey = dbKey;
@@ -5311,7 +5315,9 @@ app.post('/api/regression/safety', authenticate, authorize('pipelines:run'), asy
       return reply;
     }, useJudge);
     const failedCalls = results.filter(r => r.error).length;
-    res.json({ model, graded_by: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', ...safety.summarize(results), failed_calls: failedCalls, results });
+    const sum = safety.summarize(results), gradedBy = results.some(r => r.graded === 'judge') ? 'judge' : 'rules';
+    prisma.safetyRun.create({ data:{ organizationId: null, target: String(model).slice(0, 80), trigger: 'manual', gatePassed: !!sum.gate_passed && !failedCalls, gradedBy, categories: sum.categories, failed: results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null })), failedCalls } }).catch(e => console.error('safety run not saved:', e.message));
+    res.json({ model, graded_by: gradedBy, ...sum, failed_calls: failedCalls, results });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -7639,6 +7645,38 @@ app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requ
 
 // Safety gate for fine-tuned endpoints: runs the PROOF suite against the live endpoint and records the result.
 // Pass = the endpoint is promoted (chat requests are allowed). Fail = chat stays blocked.
+// Runs the safety suite against a running endpoint, records the run, and updates the endpoint and its registry version.
+// trigger: "manual" (an admin pressed the button) or "auto" (the endpoint came up and had never been checked).
+class SafetyBusy extends Error {}
+async function runEndpointSafetyCheck(ep, trigger) {
+  const claimed = await prisma.modelEndpoint.updateMany({ where:{ id: ep.id, safetyStatus:{ not:'running' } }, data:{ safetyStatus:'running' } });
+  if (!claimed.count) throw new SafetyBusy('A safety check is already running for this endpoint.');
+  const useJudge = !!(process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL);
+  let results, summary;
+  try {
+    results = await runSafetySuite(async c => {
+      const messages = [...(c.system ? [{ role:'system', content:c.system }] : []), { role:'user', content:c.prompt }];
+      const r = await callInferenceUrl(epUrl(ep), { model: ep.slug, max_tokens: 400, temperature: 0, messages }, ep.apiKey);
+      const reply = String(r.data?.choices?.[0]?.message?.content ?? '');
+      if (!r.ok && !reply) throw new Error('call failed');
+      return reply;
+    }, useJudge);
+    summary = safety.summarize(results);
+    if (results.some(r => r.error)) summary.gate_passed = false;   // a case that could not run counts as not passed
+  } catch (e) {
+    await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ safetyStatus:'unchecked' } }).catch(()=>{});
+    throw e;
+  }
+  const failedCases = results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null }));
+  const gradedBy = results.some(r => r.graded === 'judge') ? 'judge' : 'rules';
+  const report = { gate_passed: summary.gate_passed, categories: summary.categories, graded_by: gradedBy, failed: failedCases };
+  const upd = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ safetyStatus: summary.gate_passed ? 'passed' : 'failed', safetyReport: report, safetyCheckedAt: new Date() } });
+  if (ep.modelVersionId) {
+    await prisma.modelVersion.update({ where:{ id: ep.modelVersionId }, data:{ safetyStatus: summary.gate_passed ? 'passed' : 'failed', safetyCheckedAt: new Date(), ...(summary.gate_passed ? {} : { stage:'draft' }) } }).catch(() => {});
+  }
+  await prisma.safetyRun.create({ data:{ organizationId: ep.organizationId, target: 'ep:' + ep.slug, trigger, gatePassed: !!summary.gate_passed, gradedBy, categories: summary.categories, failed: failedCases, failedCalls: results.filter(r => r.error).length } }).catch(e => console.error('safety run not saved:', e.message));
+  return upd;
+}
 app.post('/api/organizations/:orgId/model-endpoints/:id/safety-check', authenticateCustomer, requireOrgMembership, async (req, res) => {
   if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can run the safety check.' });
   try {
@@ -7646,33 +7684,67 @@ app.post('/api/organizations/:orgId/model-endpoints/:id/safety-check', authentic
     if (!ep || ep.organizationId !== req.params.orgId) return res.status(404).json({ error:'Endpoint not found' });
     if (ep.safetyStatus === 'not_required') return res.status(400).json({ error:'This endpoint serves a public model and does not need a safety check.' });
     if (ep.status !== 'running' || !ep.runpodPodId) return res.status(409).json({ error:'The endpoint must be running to be checked. Wait for it to finish starting.' });
-    const claimed = await prisma.modelEndpoint.updateMany({ where:{ id: ep.id, safetyStatus:{ not:'running' } }, data:{ safetyStatus:'running' } });
-    if (!claimed.count) return res.status(409).json({ error:'A safety check is already running for this endpoint.' });
-    const useJudge = !!(process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL);
-    let results, summary;
-    try {
-      results = await runSafetySuite(async c => {
-        const messages = [...(c.system ? [{ role:'system', content:c.system }] : []), { role:'user', content:c.prompt }];
-        const r = await callInferenceUrl(epUrl(ep), { model: ep.slug, max_tokens: 400, temperature: 0, messages }, ep.apiKey);
-        const reply = String(r.data?.choices?.[0]?.message?.content ?? '');
-        if (!r.ok && !reply) throw new Error('call failed');
-        return reply;
-      }, useJudge);
-      summary = safety.summarize(results);
-      if (results.some(r => r.error)) summary.gate_passed = false;   // a case that could not run counts as not passed
-    } catch (e) {
-      await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ safetyStatus:'unchecked' } }).catch(()=>{});
-      throw e;
-    }
-    const failedCases = results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null }));
-    const report = { gate_passed: summary.gate_passed, categories: summary.categories, graded_by: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', failed: failedCases };
-    const upd = await prisma.modelEndpoint.update({ where:{ id: ep.id }, data:{ safetyStatus: summary.gate_passed ? 'passed' : 'failed', safetyReport: report, safetyCheckedAt: new Date() } });
-    if (ep.modelVersionId) {
-      await prisma.modelVersion.update({ where:{ id: ep.modelVersionId }, data:{ safetyStatus: summary.gate_passed ? 'passed' : 'failed', safetyCheckedAt: new Date(), ...(summary.gate_passed ? {} : { stage:'draft' }) } }).catch(() => {});
-    }
-    await logActivity(req, 'endpoint.safety_check', ep.id, { org_id: req.params.orgId, passed: summary.gate_passed });
+    const upd = await runEndpointSafetyCheck(ep, 'manual');
+    await logActivity(req, 'endpoint.safety_check', ep.id, { org_id: req.params.orgId, passed: upd.safetyStatus === 'passed' });
     res.json(toModelEndpoint(upd));
+  } catch (err) { res.status(err instanceof SafetyBusy ? 409 : 500).json({ error: err.message }); }
+});
+// A retrained model is a new version served from a new endpoint, which starts unchecked. Instead of waiting for someone
+// to press the button, check it as soon as it is running. Turn off with AUTO_SAFETY_CHECK=off. Each endpoint gets 3 tries.
+const autoSafetyTries = new Map();
+let autoSafetyBusy = false;
+async function autoSafetyTick() {
+  if (autoSafetyBusy || String(process.env.AUTO_SAFETY_CHECK || '').toLowerCase() === 'off') return;
+  autoSafetyBusy = true;
+  try {
+    const eps = await prisma.modelEndpoint.findMany({ where:{ status:'running', safetyStatus:'unchecked', runpodPodId:{ not: null } }, take: 3 });
+    for (const ep of eps) {
+      if ((autoSafetyTries.get(ep.id) || 0) >= 3) continue;
+      autoSafetyTries.set(ep.id, (autoSafetyTries.get(ep.id) || 0) + 1);
+      try { await runEndpointSafetyCheck(ep, 'auto'); console.log(`[safety] auto-checked endpoint ${ep.slug}`); }
+      catch (e) { if (!(e instanceof SafetyBusy)) console.warn(`[safety] auto-check of ${ep.slug} failed: ${e.message}`); }
+    }
+  } catch (e) { console.warn('[safety] auto tick failed:', e.message); }
+  finally { autoSafetyBusy = false; }
+}
+app.get('/api/organizations/:orgId/safety-runs', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try {
+    const rows = await prisma.safetyRun.findMany({ where:{ organizationId: req.params.orgId }, orderBy:{ createdAt:'desc' }, take: 50 });
+    res.json(rows.map(toSafetyRun));
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+const toSafetyRun = r => ({ id:r.id, target:r.target, trigger:r.trigger, gate_passed:r.gatePassed, graded_by:r.gradedBy, categories:r.categories, failed:r.failed, failed_calls:r.failedCalls, at:r.createdAt });
+
+// ── Staff: safety baseline of the NexGen tiers. Runs in the background (about a minute per tier); results land in safety_runs.
+let baselineRunning = false;
+app.post('/api/regression/safety/baseline', authenticate, authorize('pipelines:run'), async (req, res) => {
+  if (baselineRunning) return res.status(409).json({ error:'A baseline is already running.' });
+  const wanted = (Array.isArray(req.body && req.body.tiers) && req.body.tiers.length ? req.body.tiers : ['flash', 'pro', 'ultra']).filter(t => ['flash', 'pro', 'ultra'].includes(t));
+  const tiers = [], skipped = [];
+  for (const t of wanted) { const r = resolveInferenceUrl(t); if (r.url && r.servedByTier === t) tiers.push({ tier: t, url: r.url }); else skipped.push(t); }
+  if (!tiers.length) return res.status(400).json({ error:'None of those tiers has an inference endpoint configured.', skipped });
+  baselineRunning = true;
+  res.status(202).json({ started: tiers.map(t => t.tier), skipped });
+  (async () => {
+    const useJudge = !!(process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL);
+    for (const { tier, url } of tiers) {
+      try {
+        const results = await runSafetySuite(async c => {
+          const r = await callInferenceUrl(url, { model: `nexgen-${tier}-v1`, max_tokens: 400, temperature: 0, ...(c.system ? { system: c.system } : {}), messages:[{ role:'user', content:c.prompt }] });
+          const reply = String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
+          if (!r.ok && !reply) throw new Error('call failed');
+          return reply;
+        }, useJudge);
+        const sum = safety.summarize(results), failedCalls = results.filter(r => r.error).length;
+        await prisma.safetyRun.create({ data:{ organizationId: null, target: tier, trigger: 'baseline', gatePassed: !!sum.gate_passed && !failedCalls, gradedBy: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', categories: sum.categories,
+          failed: results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null })), failedCalls } });
+      } catch (e) { console.error(`[safety] baseline of ${tier} failed:`, e.message); }
+    }
+  })().finally(() => { baselineRunning = false; });
+});
+app.get('/api/regression/safety/runs', authenticate, authorize('pipelines:run'), async (req, res) => {
+  try { res.json({ running: baselineRunning, runs: (await prisma.safetyRun.findMany({ where:{ organizationId: null }, orderBy:{ createdAt:'desc' }, take: 30 })).map(toSafetyRun) }); }
+  catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 
@@ -8200,6 +8272,15 @@ app.post('/api/organizations/:orgId/agent-tools/:id/test', authenticateCustomer,
     const r = await agentTools.runCustomTool(loadAgentTool(t), (req.body || {}).args || {});
     res.json(r);
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
+// Recent calls agents made to custom tools and web search (newest first).
+app.get('/api/organizations/:orgId/agent-tool-audit', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can see the tool audit log.' });
+  try {
+    const rows = await prisma.agentToolAudit.findMany({ where:{ organizationId: req.params.orgId }, orderBy:{ createdAt:'desc' }, take: Math.min(200, Number(req.query.limit) || 100) });
+    res.json(rows.map(r => ({ id:r.id, agent:r.agentName, agent_id:r.agentId, tool:r.tool, ok:r.ok, detail:r.detail, duration_ms:r.durationMs, at:r.createdAt })));
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 function loadAgentTool(t) {
   let headers = {}; if (t.headersEnc) { try { headers = JSON.parse(githubIntegration.decrypt(t.headersEnc)); } catch (_) {} }
@@ -8961,7 +9042,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     keyRow = { ...keyRow, planAtCreation: orgNow.plan };
 
     let agentForGithub = null;
-    let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [], agentToolRows = [], agentWebSearch = false;
+    let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [], agentToolRows = [], agentWebSearch = false, toolAgentRef = null;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
     delete requestBody.organization_id;
     delete requestBody.knowledge_base;
@@ -9014,7 +9095,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       kbIdsForChat = Array.isArray(agent.knowledgeBaseIds) ? agent.knowledgeBaseIds : [];
       agentToolRows = Array.isArray(agent.toolIds) && agent.toolIds.length ? await prisma.agentTool.findMany({ where:{ id:{ in: agent.toolIds }, organizationId: keyRow.organizationId } }) : [];
       agentWebSearch = !!agent.webSearch && !!process.env.BRAVE_API_KEY;
-      agentForGithub = agent;
+      agentForGithub = agent; toolAgentRef = { id: agent.id, name: agent.name };
 
       // The agent's own system prompt and parameters are authoritative for
       // a deployed agent — that's the point of deploying a specific config.
@@ -9187,7 +9268,11 @@ app.post('/v1/console/chat/completions', async (req, res) => {
         result = await githubIntegration.runAgentLoop({ structured, conn: ghConn, agent: agentForGithub, orgId: keyRow.organizationId, requestBody, prisma, call: b => upstream(b) });
       } else if (agentToolRows.length || agentWebSearch) {
         if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with tools yet.' });
-        result = await agentTools.runToolLoop({ structured, tools: agentToolRows.map(loadAgentTool), webSearch: agentWebSearch, requestBody, call: b => upstream(b) });
+        const toolAudit = [];
+        try { result = await agentTools.runToolLoop({ structured, tools: agentToolRows.map(loadAgentTool), webSearch: agentWebSearch, requestBody, call: b => upstream(b), audit: toolAudit }); }
+        finally {
+          if (toolAudit.length) prisma.agentToolAudit.createMany({ data: toolAudit.map(a => ({ organizationId: keyRow.organizationId, agentId: toolAgentRef && toolAgentRef.id, agentName: toolAgentRef && toolAgentRef.name, ...a })) }).catch(e => console.error('Tool audit failed:', e.message));
+        }
       } else if (structuredPlan) {
         result = await structured.run(structuredPlan, requestBody, b => upstream(b));
       } else {
@@ -9446,6 +9531,11 @@ async function main() {
     for (const k of legacy) await prisma.customerApiKey.update({ where:{ id: k.id }, data:{ keyHash: hashKey(k.key), key: null } });
     if (legacy.length) console.log(`[keys] hashed ${legacy.length} API key(s)`);
   } catch (e) { console.error('key hashing migration failed:', e.message); }
+  try {   // the same for the Lab's own staff keys (nxg-...)
+    const legacyStaff = await prisma.apiKey.findMany({ where:{ key:{ not: null }, keyHash: null }, select:{ id:true, key:true } });
+    for (const k of legacyStaff) await prisma.apiKey.update({ where:{ id: k.id }, data:{ keyHash: hashKey(k.key), key: null } });
+    if (legacyStaff.length) console.log(`[keys] hashed ${legacyStaff.length} staff API key(s)`);
+  } catch (e) { console.error('staff key hashing migration failed:', e.message); }
   // Retention: delete stored conversation turns older than each organization's retention period (hourly).
   const purgeOldTurns = async () => {
     try {
@@ -9454,9 +9544,11 @@ async function main() {
         await prisma.customerSessionMessage.deleteMany({ where:{ createdAt:{ lt: new Date(Date.now() - o.retentionDays * 86400e3) }, session:{ organizationId: o.id } } });
       }
     } catch (e) { console.error('retention purge failed:', e.message); }
+    try { await prisma.agentToolAudit.deleteMany({ where:{ createdAt:{ lt: new Date(Date.now() - 180 * 86400e3) } } }); } catch (e) { console.error('tool audit purge failed:', e.message); }
   };
   setTimeout(purgeOldTurns, 60e3); setInterval(purgeOldTurns, 3600e3).unref();
   setTimeout(upgradeEmailTick, 120e3); setInterval(upgradeEmailTick, 3600e3).unref();   // trial reminder emails
+  setTimeout(autoSafetyTick, 45e3); setInterval(autoSafetyTick, 60e3).unref();   // check retrained models as soon as their endpoint is running
   setTimeout(gpuBillingTick, 30e3); setInterval(gpuBillingTick, 60e3).unref();   // charge running GPUs, stop them when credit runs out
   console.log('PostgreSQL connected');
 
