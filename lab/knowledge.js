@@ -40,4 +40,14 @@ function chunkText(text, size = 1200, overlap = 150) {
   return out.filter(Boolean);
 }
 
-module.exports = { KB_LIMITS, kbLimitsFor, MAX_DOC_CHARS, isTextName, toPlainText, chunkText, TEXT_EXT };
+// PDF text, by page. Scanned PDFs (images only) return no text. Parsing is capped so a hostile file cannot hold the server.
+async function pdfToText(buf) {
+  if (!Buffer.isBuffer(buf) || buf.slice(0, 5).toString() !== '%PDF-') return { error: 'That file is not a valid PDF.' };
+  let parse; try { parse = require('pdf-parse/lib/pdf-parse.js'); } catch (e) { return { error: 'PDF reading is not available on this server.' }; }
+  try {
+    const r = await Promise.race([parse(buf, { max: 300 }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 30000))]);
+    return { text: r.text || '', pages: r.numpages };
+  } catch (e) { return { error: e.message === 'timeout' ? 'That PDF took too long to read. Try a smaller file.' : 'Could not read that PDF (it may be encrypted or damaged).' }; }
+}
+
+module.exports = { pdfToText, KB_LIMITS, kbLimitsFor, MAX_DOC_CHARS, isTextName, toPlainText, chunkText, TEXT_EXT };

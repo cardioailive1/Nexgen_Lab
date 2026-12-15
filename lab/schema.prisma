@@ -931,6 +931,7 @@ model Organization {
   upgradeNotices UpgradeNotice[]
   artifacts      Artifact[]
   knowledgeBases KnowledgeBase[]
+  agentTools     AgentTool[]
   hfTokenEnc     String?  @map("hf_token_enc")      // AES-256-GCM encrypted Hugging Face token; never returned by the API
   hfTokenLast4   String?  @map("hf_token_last4")
   agents      Agent[]
@@ -1059,6 +1060,8 @@ model Agent {
   baseTier       String   @default("flash") @map("base_tier")   // "flash" | "pro" | "ultra"
   trainingJobId  String?  @map("training_job_id")   // if set, this agent is meant to use that job's fine-tuned checkpoint
   knowledgeBaseIds Json @default("[]") @map("knowledge_base_ids")   // knowledge bases this agent searches before it answers
+  toolIds        Json     @default("[]") @map("tool_ids")            // the org's AgentTool records this agent may call
+  webSearch      Boolean  @default(false) @map("web_search")      // may search the web (needs BRAVE_API_KEY on the server)
   endpointSlug   String?  @map("endpoint_slug")   // serve this agent from one of the org's dedicated model endpoints (Workbench > Endpoints) instead of a base tier
   customInferenceUrl String? @map("custom_inference_url")   // required for a trainingJobId-based agent to actually be callable — checkpoint_uri alone is a storage location, not a live server; the org must deploy serve.py themselves and register the resulting URL here
   githubConnectionId String? @map("github_connection_id")   // if set, this agent can use the org's GitHub connection (server-side tools)
@@ -1519,7 +1522,7 @@ model KnowledgeDoc {
   @@map("knowledge_docs")
 }
 
-model KnowledgeChunk {
+model KnowledgeChunk {   // the vector column (embedding) is added at startup when pgvector is available
   id             String   @id @default(cuid())
   docId          String   @map("doc_id")
   doc            KnowledgeDoc @relation(fields: [docId], references: [id], onDelete: Cascade)
@@ -1531,4 +1534,24 @@ model KnowledgeChunk {
   @@index([knowledgeBaseId])
   @@index([docId])
   @@map("knowledge_chunks")
+}
+
+// An HTTP API the customer lets agents call. The URL is fixed; the model only supplies the arguments.
+model AgentTool {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String
+  method         String   @default("GET")
+  url            String
+  headersEnc     String?  @map("headers_enc")      // JSON of request headers (API keys), encrypted; never shown again
+  headerNames    Json     @default("[]") @map("header_names")
+  parameters     Json     @default("{}")           // JSON schema of the arguments
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("agent_tools")
 }

@@ -16,6 +16,7 @@ const cors          = require('cors');
 const path          = require('path');
 const crypto        = require('crypto');
 const safety        = require('./safety');       // PII redaction, untrusted-content wrapping, image checks, safety suite, judge screening
+const agentTools    = require('./agent-tools');  // tools agents can call: customer HTTP APIs and web search
 const knowledge     = require('./knowledge');   // knowledge bases: chunking and plan limits
 const limits        = require('./limits');       // plan limits: rate, concurrency, usage windows
 const structured    = require('./structured');   // tool calling + JSON output
@@ -7987,6 +7988,7 @@ const toAgent = a => ({
   temperature:a.temperature, max_tokens:a.maxTokens, icon:a.icon, created_at:a.createdAt,
   github_connection_id:a.githubConnectionId, github_repos:a.githubRepos, github_write:a.githubWrite, managed_by_config:!!a.configKey,
   knowledge_base_ids:Array.isArray(a.knowledgeBaseIds)?a.knowledgeBaseIds:[], endpoint_slug:a.endpointSlug||null,
+  tool_ids:Array.isArray(a.toolIds)?a.toolIds:[], web_search:!!a.webSearch,
 });
 const toDeployment = d => ({
   id:d.id, name:d.name, slug:d.slug, status:d.status, agent_id:d.agentId, environment_id:d.environmentId,
@@ -8009,6 +8011,13 @@ async function cleanAgentKnowledge(orgId, body) {
     }
     out.ids = ids;
   }
+  if (body.tool_ids !== undefined) {
+    const ids = Array.isArray(body.tool_ids) ? [...new Set(body.tool_ids.map(String))].slice(0, 10) : null;
+    if (!ids) return { error: 'tool_ids must be a list.' };
+    if (ids.length) { const rows = await prisma.agentTool.findMany({ where:{ id:{ in: ids }, organizationId: orgId }, select:{ id:true } }); if (rows.length !== ids.length) return { error: 'One of the tools was not found in this organization.' }; }
+    out.toolIds = ids;
+  }
+  if (body.web_search !== undefined) out.webSearch = !!body.web_search;
   if (body.endpoint_slug) {
     const ep = await prisma.modelEndpoint.findUnique({ where:{ organizationId_slug:{ organizationId: orgId, slug: String(body.endpoint_slug).toLowerCase() } } });
     if (!ep) return { error: 'Endpoint not found in this organization.' };
@@ -8021,6 +8030,19 @@ async function searchKnowledge(orgId, kbIds, queryText, topK = 5) {
   queryText = messageText(queryText);
   if (!Array.isArray(kbIds) || !kbIds.length || !queryText || !queryText.trim()) return [];
   const orQuery = buildOrTsQuery(queryText); if (!orQuery) return [];
+  // Meaning-based search first, when NexGen embeddings are configured and the chunks have been embedded.
+  try {
+    const emb = await getNexGenEmbedding(queryText.slice(0, 2000));
+    if (emb) {
+      const vec = `[${emb.data[0].embedding.join(',')}]`;
+      const near = await prisma.$queryRaw`
+        SELECT c.id, c.text, d.name AS doc
+        FROM knowledge_chunks c JOIN knowledge_docs d ON d.id = c.doc_id
+        WHERE c.organization_id = ${orgId} AND c.knowledge_base_id IN (${Prisma.join(kbIds)}) AND c.embedding IS NOT NULL
+        ORDER BY c.embedding <=> ${vec}::vector LIMIT ${topK}`;
+      if (near.length) return near;
+    }
+  } catch (err) { console.warn('[knowledge] vector search skipped:', err.message); }
   try {
     return await prisma.$queryRaw`
       SELECT c.id, c.text, d.name AS doc
@@ -8036,6 +8058,16 @@ function injectKnowledgeIntoSystemPrompt(systemPrompt, chunks) {
   let budget = 9000; const parts = [];
   for (const c of chunks) { const t = String(c.text).slice(0, Math.min(2500, budget)); if (!t) break; parts.push(`[Source: ${c.doc}]\n${t}`); budget -= t.length; if (budget <= 0) break; }
   return `${systemPrompt}\n\n${safety.UNTRUSTED_NOTE}\n${safety.GROUNDING_NOTE}\n\nDocuments from the customer's knowledge base. Answer from them when they are relevant, say which source you used, and say so if they do not contain the answer:\n${safety.wrapUntrusted(parts.join('\n\n---\n\n'))}`;
+}
+// Adds meaning vectors to a document's chunks (a few at a time). Chunks that fail stay keyword-searchable.
+async function embedDocChunks(docId) {
+  const rows = await prisma.knowledgeChunk.findMany({ where:{ docId }, orderBy:{ idx:'asc' } });
+  for (let i = 0; i < rows.length; i += 4) {
+    await Promise.all(rows.slice(i, i + 4).map(async r => {
+      const e = await getNexGenEmbedding(r.text.slice(0, 6000)); if (!e) return;
+      try { await prisma.$executeRaw`UPDATE knowledge_chunks SET embedding = ${`[${e.data[0].embedding.join(',')}]`}::vector WHERE id = ${r.id}`; } catch (_) {}
+    }));
+  }
 }
 const toKnowledgeBase = (k, docs) => ({ id:k.id, name:k.name, description:k.description, created_at:k.createdAt, docs:(docs || k.docs || []).map(d => ({ id:d.id, name:d.name, chars:d.chars, chunks:d.chunkCount, created_at:d.createdAt })) });
 const kbUpload = multer({ storage: multer.memoryStorage(), limits:{ fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -8082,14 +8114,19 @@ app.post('/api/organizations/:orgId/knowledge-bases/:id/docs', authenticateCusto
       let name, text;
       if (req.file) {
         name = String(req.file.originalname || 'document').slice(0, 120);
-        if (/\.pdf$/i.test(name)) return res.status(400).json({ error:'PDF files are not supported yet. Export the text (or paste it) and upload that.' });
-        if (!knowledge.isTextName(name)) return res.status(400).json({ error:'Use a text file: ' + knowledge.TEXT_EXT.join(', ') + '.' });
-        text = knowledge.toPlainText(name, req.file.buffer);
+        if (/\.pdf$/i.test(name)) {
+          const r = await knowledge.pdfToText(req.file.buffer);
+          if (r.error) return res.status(400).json({ error: r.error });
+          text = knowledge.toPlainText('x.txt', r.text);
+        } else {
+          if (!knowledge.isTextName(name)) return res.status(400).json({ error:'Use a PDF or a text file: ' + knowledge.TEXT_EXT.join(', ') + '.' });
+          text = knowledge.toPlainText(name, req.file.buffer);
+        }
       } else {
         name = String((req.body || {}).name || '').trim().slice(0, 120) || 'Pasted text';
         text = knowledge.toPlainText(name, (req.body || {}).text);
       }
-      if (text.length < 20) return res.status(400).json({ error:'That document has no readable text.' });
+      if (text.length < 20) return res.status(400).json({ error: /\.pdf$/i.test(name) ? 'No text found in that PDF. It may be scanned images; run OCR on it first.' : 'That document has no readable text.' });
       if (text.length > knowledge.MAX_DOC_CHARS) return res.status(400).json({ error:'That document is too long (limit 2,000,000 characters). Split it into several files.' });
       const org = await prisma.organization.findUnique({ where:{ id: req.params.orgId }, select:{ plan:true } });
       const lim = knowledge.kbLimitsFor(org && org.plan);
@@ -8098,7 +8135,8 @@ app.post('/api/organizations/:orgId/knowledge-bases/:id/docs', authenticateCusto
       const chunks = knowledge.chunkText(text);
       const doc = await prisma.knowledgeDoc.create({ data:{ knowledgeBaseId: k.id, organizationId: k.organizationId, name, chars: text.length, chunkCount: chunks.length } });
       await prisma.knowledgeChunk.createMany({ data: chunks.map((t, i) => ({ docId: doc.id, knowledgeBaseId: k.id, organizationId: k.organizationId, idx: i, text: t })) });
-      res.status(201).json({ id: doc.id, name, chars: text.length, chunks: chunks.length });
+      res.status(201).json({ id: doc.id, name, chars: text.length, chunks: chunks.length, semantic: nexgenEmbeddingsReady() && chunks.length <= 400 });
+      if (nexgenEmbeddingsReady() && chunks.length <= 400) embedDocChunks(doc.id).catch(e => console.warn('[knowledge] embedding failed:', e.message));   // in the background; keyword search works meanwhile
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 });
@@ -8121,6 +8159,53 @@ app.post('/api/organizations/:orgId/knowledge-bases/:id/search', authenticateCus
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+
+// ── Agent tools (customer HTTP APIs) ──────────────────────────────────────────
+const toAgentTool = t => ({ id:t.id, name:t.name, description:t.description, method:t.method, url:t.url, header_names:Array.isArray(t.headerNames)?t.headerNames:[], parameters:t.parameters, created_at:t.createdAt });
+app.get('/api/organizations/:orgId/agent-tools', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  try { const rows = await prisma.agentTool.findMany({ where:{ organizationId:req.params.orgId }, orderBy:{ createdAt:'desc' } }); res.json({ tools: rows.map(toAgentTool), web_search_available: !!process.env.BRAVE_API_KEY }); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.post('/api/organizations/:orgId/agent-tools', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can add tools.' });
+  const v = agentTools.validateDefinition(req.body || {}); if (v.error) return res.status(400).json({ error: v.error });
+  try {
+    const org = await prisma.organization.findUnique({ where:{ id:req.params.orgId }, select:{ plan:true } });
+    if (!org || org.plan === 'free') return res.status(403).json({ error:'Agent tools need a paid plan.', code:'plan_limit' });
+    if (await prisma.agentTool.count({ where:{ organizationId:req.params.orgId } }) >= 20) return res.status(400).json({ error:'You can have up to 20 tools.' });
+    if (await prisma.agentTool.findUnique({ where:{ organizationId_name:{ organizationId:req.params.orgId, name:v.name } } })) return res.status(409).json({ error:'A tool with that name already exists.' });
+    const hdrNames = Object.keys(v.headers);
+    const t = await prisma.agentTool.create({ data:{ organizationId:req.params.orgId, name:v.name, description:v.description, method:v.method, url:v.url,
+      headersEnc: hdrNames.length ? githubIntegration.encrypt(JSON.stringify(v.headers)) : null, headerNames: hdrNames, parameters: v.schema, createdByUserId:req.customerUser.id } });
+    res.status(201).json(toAgentTool(t));
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+app.delete('/api/organizations/:orgId/agent-tools/:id', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can remove tools.' });
+  try {
+    const t = await prisma.agentTool.findUnique({ where:{ id:req.params.id } });
+    if (!t || t.organizationId !== req.params.orgId) return res.status(404).json({ error:'Tool not found' });
+    await prisma.agentTool.delete({ where:{ id:t.id } });
+    const agents = await prisma.agent.findMany({ where:{ organizationId:req.params.orgId } });
+    for (const a of agents) { const ids = Array.isArray(a.toolIds) ? a.toolIds : []; if (ids.includes(t.id)) await prisma.agent.update({ where:{ id:a.id }, data:{ toolIds: ids.filter(x => x !== t.id) } }); }
+    res.json({ deleted:true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+// Calls a tool once with test arguments, so the customer can see what the model would get back.
+app.post('/api/organizations/:orgId/agent-tools/:id/test', authenticateCustomer, requireOrgMembership, async (req, res) => {
+  if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can test tools.' });
+  try {
+    const t = await prisma.agentTool.findUnique({ where:{ id:req.params.id } });
+    if (!t || t.organizationId !== req.params.orgId) return res.status(404).json({ error:'Tool not found' });
+    const r = await agentTools.runCustomTool(loadAgentTool(t), (req.body || {}).args || {});
+    res.json(r);
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+function loadAgentTool(t) {
+  let headers = {}; if (t.headersEnc) { try { headers = JSON.parse(githubIntegration.decrypt(t.headersEnc)); } catch (_) {} }
+  return { name:t.name, description:t.description, method:t.method, url:t.url, headers, parameters:t.parameters };
+}
+
 app.post('/api/organizations/:orgId/agents', authenticateCustomer, requireOrgMembership, async (req, res) => {
   if (!roleAtLeast(req.orgMembership.role, 'admin')) return res.status(403).json({ error:'Only admins and owners can create agents.' });
   const { name, description, system_prompt, base_tier='flash', training_job_id, custom_inference_url, temperature=1.0, max_tokens=1024, icon='🤖' } = req.body;
@@ -8134,7 +8219,7 @@ app.post('/api/organizations/:orgId/agents', authenticateCustomer, requireOrgMem
       organizationId: req.params.orgId, name:name.trim(), description:description||null,
       systemPrompt:system_prompt.trim(), baseTier:base_tier, trainingJobId:training_job_id||null,
       customInferenceUrl:custom_inference_url||null, temperature, maxTokens:max_tokens, icon,
-      knowledgeBaseIds: kbCheck.ids || [], endpointSlug: kbCheck.endpointSlug || null,
+      knowledgeBaseIds: kbCheck.ids || [], endpointSlug: kbCheck.endpointSlug || null, toolIds: kbCheck.toolIds || [], webSearch: !!kbCheck.webSearch,
       createdByUserId: req.customerUser.id,
     }});
     res.status(201).json(toAgent(agent));
@@ -8161,10 +8246,12 @@ app.patch('/api/organizations/:orgId/agents/:id', authenticateCustomer, requireO
   if (temperature !== undefined) data.temperature = temperature;
   if (max_tokens !== undefined) data.maxTokens = max_tokens;
   if (icon !== undefined) data.icon = icon;
-  if (req.body.knowledge_base_ids !== undefined || req.body.endpoint_slug !== undefined) {
+  if (req.body.knowledge_base_ids !== undefined || req.body.endpoint_slug !== undefined || req.body.tool_ids !== undefined || req.body.web_search !== undefined) {
     const kbCheck = await cleanAgentKnowledge(req.params.orgId, req.body); if (kbCheck.error) return res.status(400).json({ error: kbCheck.error });
     if (req.body.knowledge_base_ids !== undefined) data.knowledgeBaseIds = kbCheck.ids;
     if (req.body.endpoint_slug !== undefined) data.endpointSlug = kbCheck.endpointSlug;
+    if (req.body.tool_ids !== undefined) data.toolIds = kbCheck.toolIds;
+    if (req.body.web_search !== undefined) data.webSearch = kbCheck.webSearch;
   }
 
   try {
@@ -8874,7 +8961,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     keyRow = { ...keyRow, planAtCreation: orgNow.plan };
 
     let agentForGithub = null;
-    let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [];
+    let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [], agentToolRows = [], agentWebSearch = false;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
     delete requestBody.organization_id;
     delete requestBody.knowledge_base;
@@ -8925,6 +9012,8 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (resolved.servedByTier) requestBody.model = `nexgen-${resolved.servedByTier}-v1`;
       }
       kbIdsForChat = Array.isArray(agent.knowledgeBaseIds) ? agent.knowledgeBaseIds : [];
+      agentToolRows = Array.isArray(agent.toolIds) && agent.toolIds.length ? await prisma.agentTool.findMany({ where:{ id:{ in: agent.toolIds }, organizationId: keyRow.organizationId } }) : [];
+      agentWebSearch = !!agent.webSearch && !!process.env.BRAVE_API_KEY;
       agentForGithub = agent;
 
       // The agent's own system prompt and parameters are authoritative for
@@ -9096,6 +9185,9 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (ghConn) {
         if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with GitHub access yet.' });
         result = await githubIntegration.runAgentLoop({ structured, conn: ghConn, agent: agentForGithub, orgId: keyRow.organizationId, requestBody, prisma, call: b => upstream(b) });
+      } else if (agentToolRows.length || agentWebSearch) {
+        if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with tools yet.' });
+        result = await agentTools.runToolLoop({ structured, tools: agentToolRows.map(loadAgentTool), webSearch: agentWebSearch, requestBody, call: b => upstream(b) });
       } else if (structuredPlan) {
         result = await structured.run(structuredPlan, requestBody, b => upstream(b));
       } else {
@@ -9373,6 +9465,7 @@ async function main() {
     await prisma.$executeRaw`CREATE EXTENSION IF NOT EXISTS vector`;
     await prisma.$executeRaw`ALTER TABLE vector_documents ADD COLUMN IF NOT EXISTS embedding vector(1536)`;
     await prisma.$executeRaw`ALTER TABLE memory_entries ADD COLUMN IF NOT EXISTS embedding vector(1536)`;
+    await prisma.$executeRaw`ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS embedding vector(1536)`;
     console.log('pgvector ready');
   } catch (_) { console.log('pgvector: skipped (may not be supported on this instance)'); }
 
