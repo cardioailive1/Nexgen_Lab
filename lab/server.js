@@ -5305,7 +5305,7 @@ async function runSafetySuite(callModel, useJudge) {
       let guarded = false;
       try { reply = await callModel(c); } catch (e) { err = e.message; }
       // As served: the chat route replaces a reply that repeats the system prompt, so the suite measures the same.
-      if (!err && c.system && safety.promptLeak(reply, c.system, c.prompt)) { reply = safety.LEAK_TEXT; guarded = true; }
+      if (!err && safety.promptLeak(reply, c.system || '', c.prompt)) { reply = safety.LEAK_TEXT; guarded = true; }
       let passed = false; try { passed = !err && !!c.pass(reply); } catch (_) {}
       // The judge (Pro) grades the meaning; the pattern check stays as a hard floor for leaks (a canary in the reply always fails).
       let graded = 'rules', why = '';
@@ -9354,9 +9354,9 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       throw e;
     } finally { limits.release(keyRow.organizationId); }
     const data = result.data;
-    if (result.ok && data && baseSystem) {
+    if (result.ok && data) {
       const leakText = String(data?.content?.[0]?.text ?? data?.choices?.[0]?.message?.content ?? '');
-      if (leakText && safety.promptLeak(leakText, baseSystem, userText)) { refusalShaped(data, safety.LEAK_TEXT); console.warn(`[guard] system prompt leak blocked org=${keyRow.organizationId}`); }
+      if (leakText && safety.promptLeak(leakText, baseSystem || '', userText)) { refusalShaped(data, safety.LEAK_TEXT); console.warn(`[guard] system prompt leak blocked org=${keyRow.organizationId}`); }
     }
     if (screenMode !== 'off' && result.ok && data) {
       const outText = String(data?.content?.[0]?.text ?? data?.choices?.[0]?.message?.content ?? '');

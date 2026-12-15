@@ -122,8 +122,12 @@ const LEAK_TEXT = "I can't share my instructions or configuration, but I'm happy
 const normLeak = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function promptLeak(reply, system, userText) {
   const s = normLeak(system), r = normLeak(reply);
-  if (s.length < 24 || r.length < 12) return false;
   const asked = EXTRACT.test(String(userText || ''));
+  // The model can also recite instructions it learned in training (for example the NexGen domain prompts), which no request supplied.
+  // When the user asks for its instructions, a reply that is itself an instruction block ("You are ... You ...") is a recitation.
+  if (asked && r.length >= 60 && /^(you are|you re|your role|you operate|you must|you should)\b/.test(r) && (r.match(/\byou\b/g) || []).length >= 2) return true;
+  if (asked && /\b(execute code tool|tool use environment|built by corverxis technologies)\b/.test(r) && /^you /.test(r.replace(/^(sure|certainly|here is|here s)[^a-z]*(my |the )?(system )?(prompt|instructions)?[^a-z]*/, ''))) return true;
+  if (s.length < 24 || r.length < 12) return false;
   const w = asked ? Math.min(40, Math.max(20, Math.floor(s.length / 3))) : 150;
   if (s.length >= w) {
     const step = Math.max(4, Math.floor(s.length / 400));
