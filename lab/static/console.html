@@ -2345,6 +2345,10 @@ function syncModelChoices(){
   var org=(typeof getActiveOrg==='function')?getActiveOrg():null;
   if(!org)return;
   var ok=nxPlanTiers(org.plan),top=ok[ok.length-1];
+  // The plan badge showed the sign-in profile's plan (often 'Free'); the organization's plan is what limits and billing use.
+  try{var _pb=document.getElementById('consolePlanBadge');
+    if(_pb&&org.plan){var _pc={free:'#4A6C84',flash:'#00AADD',pro:'#00CFFF',ultra:'#A78BFA',team:'#00C88C',enterprise:'#00C88C'}[org.plan]||'#00CFFF';
+      _pb.textContent=org.plan.charAt(0).toUpperCase()+org.plan.slice(1);_pb.style.display='inline-block';_pb.style.color=_pc;_pb.style.border='1px solid '+_pc;_pb.title='Plan of the selected organization';}}catch(e){}
   var saved=null;try{saved=localStorage.getItem('nexgen_chat_model');}catch(e){}
   var want=(saved&&ok.indexOf(nxTierOf(saved))>-1)?saved:'nexgen-'+top+'-v1';
   ['modelSel','modelSel2'].forEach(function(id){
