@@ -2450,7 +2450,19 @@ function refreshAPI(){
 
 // ── PANELS ───────────────────────────────────────────────
 function toggleSB(){document.getElementById('sidebar').classList.toggle('off');}
-function toggleRP(){document.getElementById('rpanel').classList.toggle('off');}
+function toggleRP(){
+  var rp=document.getElementById('rpanel');
+  // The settings panel lives inside the Chat view. From any other tab, go to Chat and open it
+  // (before this, the button toggled an invisible panel and looked dead).
+  var cv=document.getElementById('view-chat');
+  if(cv&&!cv.classList.contains('active')){
+    var tabBtn=document.querySelector('.main-tab-bar .main-tab');
+    if(tabBtn)mainTab('chat',tabBtn);
+    rp.classList.remove('off');
+    return;
+  }
+  rp.classList.toggle('off');
+}
 function rpTab(key,btn){
   document.querySelectorAll('.rpt').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');
   ['cfg','prompts','usage'].forEach(function(k){document.getElementById('rp-'+k).style.display=k===key?'':'none';});
