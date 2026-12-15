@@ -847,6 +847,7 @@ function openNexgenCfg(){
         <div class="togrow"><span class="toglbl">Stream responses</span><button class="tog on" id="togStr" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Markdown rendering</span><button class="tog on" id="togMD" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl" title="The model puts pages, documents and code in a side panel you can preview, copy, download and save">Artifacts</span><button class="tog on" id="togArt" onclick="this.classList.toggle('on')"></button></div>
+        <div class="togrow"><span class="toglbl" title="Lets the model search the web for current information (paid plans). Replies are not streamed while it is on.">Web search</span><button class="tog" id="togWeb" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Show token count</span><button class="tog on" id="togTok" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Auto-save chats</span><button class="tog on" id="togSave" onclick="this.classList.toggle('on')"></button></div>
       </div>
@@ -1970,7 +1971,9 @@ async function callAPI(tab,text,img,key){
   // No mode-based sys injection — sys comes from sysTA textarea only
   var body={model:model,max_tokens:maxT,temperature:temp,system:sys,messages:msgs,stream:stream};
   var _agent=nxSelectedAgent();
-  if(_agent)body.deployment=_agent.slug;   // the agent's own prompt, settings and model are used by the server
+  if(_agent)body.deployment=_agent.slug;
+  var _webEl=document.getElementById('togWeb');
+  if(_webEl&&_webEl.classList.contains('on')){body.web_search=true;body.stream=false;stream=false;}   // the agent's own prompt, settings and model are used by the server
   if(mode==='json')body.system=(sys?sys+'\n\n':'')+'Respond ONLY with valid JSON, no markdown.';
   if(mode==='thinking'){body.thinking={type:'enabled',budget_tokens:8000};body.temperature=1;delete body.top_p;}
   if(stop.length)body.stop_sequences=stop;
@@ -3974,7 +3977,7 @@ var AGENT_QUICK_STARTS = [
   { name:'Code Assistant', icon:'💻', description:'Helps write, review, and debug code.',
     system_prompt:'You are a code assistant. Write clean, correct code with brief explanations. When reviewing code, point out real bugs and risks, not just style preferences.', base_tier:'pro' },
   { name:'Research Assistant', icon:'🔬', description:'Summarizes and synthesizes information on a topic.',
-    system_prompt:'You are a research assistant. Provide well-organized, accurate summaries. Clearly distinguish established facts from areas of ongoing debate or uncertainty.', base_tier:'pro' },
+    system_prompt:'You are a research assistant. Provide well-organized, accurate summaries. Clearly distinguish established facts from areas of ongoing debate or uncertainty. When you can search the web, use it for current or recent information and cite the source URLs. If you cannot search, say so plainly instead of guessing.', base_tier:'pro', web_search:true },
   { name:'Data Analyst', icon:'📊', description:'Explains data, trends, and statistical findings clearly.',
     system_prompt:'You are a data analyst. Explain findings clearly for a non-technical audience while remaining precise. Flag when a result might not be statistically meaningful.', base_tier:'pro' },
   { name:'Content Writer', icon:'✍️', description:'Drafts clear, engaging written content.',
@@ -4028,7 +4031,8 @@ async function createAgent() {
       method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token },
       body: JSON.stringify({ name:name.trim(), system_prompt:systemPrompt.trim(), base_tier:baseTier, icon:(_agentEditingQuickStart?_agentEditingQuickStart.icon:'🤖'),
                              temperature:(_agentEditingQuickStart&&_agentEditingQuickStart.temperature!==undefined?_agentEditingQuickStart.temperature:1.0),
-                             max_tokens:(_agentEditingQuickStart&&_agentEditingQuickStart.max_tokens)||1024 }),
+                             max_tokens:(_agentEditingQuickStart&&_agentEditingQuickStart.max_tokens)||1024,
+                             web_search:!!(_agentEditingQuickStart&&_agentEditingQuickStart.web_search) }),
     });
     var data = await resp.json();
     if (!resp.ok) { toast(data.error||'Could not create agent', 'err'); return; }

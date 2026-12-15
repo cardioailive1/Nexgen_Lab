@@ -9058,8 +9058,9 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     keyRow = { ...keyRow, planAtCreation: orgNow.plan };
 
     let agentForGithub = null;
-    let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [], agentToolRows = [], agentWebSearch = false, toolAgentRef = null;
+    let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [], agentToolRows = [], agentWebSearch = false, agentWantsWeb = false, toolAgentRef = null;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
+    const chatWebSearch = req.body.web_search === true; delete requestBody.web_search;
     delete requestBody.organization_id;
     delete requestBody.knowledge_base;
     // The routing layer returns one complete JSON reply. Upstream SSE cannot be parsed by callInferenceUrl
@@ -9110,6 +9111,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       }
       kbIdsForChat = Array.isArray(agent.knowledgeBaseIds) ? agent.knowledgeBaseIds : [];
       agentToolRows = Array.isArray(agent.toolIds) && agent.toolIds.length ? await prisma.agentTool.findMany({ where:{ id:{ in: agent.toolIds }, organizationId: keyRow.organizationId } }) : [];
+      agentWantsWeb = !!agent.webSearch;
       agentWebSearch = !!agent.webSearch && !!process.env.BRAVE_API_KEY;
       agentForGithub = agent; toolAgentRef = { id: agent.id, name: agent.name };
 
@@ -9252,6 +9254,18 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     }
     const memoryEntries = await getRelevantMemoryEntries(keyRow.organizationId, messageText(latestUserMsg?.content), 5);
     if (memoryEntries.length > 0) requestBody.system = injectMemoryIntoSystemPrompt(requestBody.system || '', memoryEntries);
+
+    // ── Web search: an agent with it switched on, or a chat that turned on the Web search option.
+    // Say plainly when it is not available, instead of letting the model claim it has no internet.
+    if (chatWebSearch || agentWantsWeb) {
+      if (!process.env.BRAVE_API_KEY) {
+        if (chatWebSearch) return res.status(503).json({ error: 'Web search is not set up on this server yet. An admin needs to set BRAVE_API_KEY.', code: 'web_search_unavailable' });
+        requestBody.system = ((requestBody.system || '') + '\n\nWeb search is switched on for you but is not available right now. If the user needs current information, say plainly that web search is unavailable and do not guess.').trim();
+      } else if (chatWebSearch && keyRow.planAtCreation === 'free') {
+        return res.status(403).json({ error: 'Web search is available on paid plans. Upgrade your plan to use it.', code: 'tier_not_allowed', plan: 'free' });
+      } else if (chatWebSearch) agentWebSearch = true;
+      if (agentWebSearch) requestBody.system = ((requestBody.system || '') + '\n\nYou can search the web with the web_search tool. Use it for current or recent information, and cite the source URLs you used. Today is ' + new Date().toISOString().slice(0, 10) + '.').trim();
+    }
 
     // ── Tool calling / JSON output (same on every tier): tools, tool_choice and response_format are
     // handled here, the model never needs a special server mode. See structured.js.
