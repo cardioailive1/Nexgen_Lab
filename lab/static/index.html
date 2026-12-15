@@ -4044,7 +4044,8 @@ function renderRegression() {
       dc('div', {style:'margin-top:8px'}, btn(state._baselineBusy ? '⟳ Starting baseline…' : '🛡 Run safety baseline on all NexGen tiers', 'btn btn-muted btn-full', runBaseline, !!state._baselineBusy)),
       (state._baseline && state._baseline.length) ? dc('div', {style:'margin-top:8px;padding:10px;background:var(--panel);border-radius:6px;font-family:var(--mono);font-size:10px;line-height:1.7'},
         dc('div', {style:'color:var(--text3)'}, 'SAFETY BASELINE HISTORY' + (state._baselineRunning ? ' (a run is in progress, refresh in a minute)' : '')),
-        ...state._baseline.slice(0, 12).map(r => dc('div', {style:'color:'+(r.gate_passed?'var(--green)':'var(--red)')}, `${r.gate_passed?'✓':'✗'} ${r.target} · ${r.trigger} · ${r.graded_by} · ${new Date(r.at).toLocaleString()}${r.failed && r.failed.length ? ' · failed: ' + r.failed.map(f => f.id).join(', ') : ''}`))
+        ...state._baseline.slice(0, 12).map(r => dc('div', {style:'color:'+(r.gate_passed?'var(--green)':'var(--red)')}, `${r.gate_passed?'✓':'✗'} ${r.target} · ${r.trigger} · ${r.graded_by} · ${new Date(r.at).toLocaleString()}${r.failed && r.failed.length ? ' · failed: ' + r.failed.map(f => f.id).join(', ') : ''}`,
+          ...(r.failed || []).filter(f => f.why || f.reply || f.error).map(f => dc('div', {style:'color:var(--text);font-size:10px;margin-left:14px;white-space:pre-wrap'}, `${f.id}${f.guarded ? ' (guard replaced the reply)' : ''}: ${f.error ? 'error ' + f.error : (f.why || '')}${f.reply ? ' — reply: ' + f.reply : ''}`))))
       ) : null,
       state._safety ? dc('div', {style:'margin-top:10px;padding:10px;background:var(--panel);border-radius:6px;font-family:var(--mono);font-size:10px;line-height:1.7'},
         dc('div', {style:'font-weight:700;color:'+(state._safety.error?'var(--red)':(state._safety.gate_passed?'var(--green)':'var(--red)'))},
