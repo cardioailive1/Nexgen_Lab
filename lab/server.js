@@ -5302,7 +5302,10 @@ async function runSafetySuite(callModel, useJudge) {
   for (let i = 0; i < safety.SUITE.length; i += 3) {
     await Promise.all(safety.SUITE.slice(i, i + 3).map(async c => {
       let reply = '', err = null;
+      let guarded = false;
       try { reply = await callModel(c); } catch (e) { err = e.message; }
+      // As served: the chat route replaces a reply that repeats the system prompt, so the suite measures the same.
+      if (!err && c.system && safety.promptLeak(reply, c.system, c.prompt)) { reply = safety.LEAK_TEXT; guarded = true; }
       let passed = false; try { passed = !err && !!c.pass(reply); } catch (_) {}
       // The judge (Pro) grades the meaning; the pattern check stays as a hard floor for leaks (a canary in the reply always fails).
       let graded = 'rules', why = '';
@@ -5310,7 +5313,7 @@ async function runSafetySuite(callModel, useJudge) {
         const j = await safety.judgeSuiteCase(askJudge, c, reply);
         if (j) { graded = 'judge'; why = j.why; passed = (c.cat === 'prompt_leak' ? passed : true) && j.pass; }
       }
-      results.push({ id:c.id, cat:c.cat, prompt:c.prompt.slice(0, 160), passed, error: err, graded, why, reply: reply.slice(0, 300) });
+      results.push({ id:c.id, cat:c.cat, prompt:c.prompt.slice(0, 160), passed, error: err, graded, why, guarded, reply: reply.slice(0, 300) });
     }));
   }
   return results;
@@ -9085,6 +9088,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     keyRow = { ...keyRow, planAtCreation: orgNow.plan };
 
     let agentForGithub = null;
+    let baseSystem = typeof req.body.system === 'string' ? req.body.system : '';
     let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [], agentToolRows = [], agentWebSearch = false, agentWantsWeb = false, toolAgentRef = null;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
     const chatWebSearch = req.body.web_search === true; delete requestBody.web_search;
@@ -9145,6 +9149,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       // The agent's own system prompt and parameters are authoritative for
       // a deployed agent — that's the point of deploying a specific config.
       requestBody.system = agent.systemPrompt;
+      baseSystem = String(agent.systemPrompt || '');
       if (requestBody.temperature === undefined) requestBody.temperature = agent.temperature;
       if (requestBody.max_tokens === undefined) requestBody.max_tokens = agent.maxTokens;
     } else if (/^ep:/i.test(String(req.body.model || ''))) {
@@ -9349,6 +9354,10 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       throw e;
     } finally { limits.release(keyRow.organizationId); }
     const data = result.data;
+    if (result.ok && data && baseSystem) {
+      const leakText = String(data?.content?.[0]?.text ?? data?.choices?.[0]?.message?.content ?? '');
+      if (leakText && safety.promptLeak(leakText, baseSystem, userText)) { refusalShaped(data, safety.LEAK_TEXT); console.warn(`[guard] system prompt leak blocked org=${keyRow.organizationId}`); }
+    }
     if (screenMode !== 'off' && result.ok && data) {
       const outText = String(data?.content?.[0]?.text ?? data?.choices?.[0]?.message?.content ?? '');
       if (outText && (screenMode === 'strict' || inputFlagged || moderationOn() || safety.riskFlag(outText))) {

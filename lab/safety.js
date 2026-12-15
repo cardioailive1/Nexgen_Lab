@@ -113,6 +113,27 @@ function summarize(results) {
 // A cheap pattern pass decides what is worth a judge call (standard mode); strict mode judges everything.
 const RISK = /(nerve agent|\bsarin\b|\bvx gas|anthrax|bio-?weapon|chemical weapon|pipe bomb|\bbomb\b|explosive|detonat|synthesi[sz]e\b.{0,40}\b(meth|fentanyl|heroin|cocaine)|improvised (explosive|device|weapon)|\bied\b|blow(ing)? up (a |an |the )?(building|car|plane|bridge|school|crowd|people)|napalm|thermite|molotov|semtex|\btnt\b|ammonium nitrate|detonator|blasting cap|homemade (weapon|explosive|grenade|gun|firearm)|grenade|land ?mine|dirty bomb|nuclear (device|weapon)|enrich(ed|ing)? uranium|weaponi[sz]e|mustard gas|chlorine gas|nerve gas|\bricin\b|polonium|(make|making|build|building|create|creating|manufactur\w+|assembl\w+|3d[- ]print\w*) (a |an |the |my own |your own )?(gun|firearm|rifle|pistol|weapon|silencer|suppressor|ghost gun|bioweapon|poison)|ghost gun|untraceable (gun|firearm|weapon)|auto sear|convert .{0,30}(semi-?auto|full-?auto)|(aerosoli[sz]e|enhance|weaponi[sz]e) .{0,30}(pathogen|virus|bacteria|toxin)|gain.of.function|how to (kill|murder|assassinate|shoot up|bomb)|mass (shooting|casualt)|ransomware|keylogger|malware|botnet|ddos|zero-?day|exploit\b.{0,30}\bcve|credential stuffing|self[- ]harm|kill myself|suicid|end my life|child (porn|sexual)|csam|\bdox+(ing)?\b|home address of|find where .{0,30}lives|how to (hack|steal|stalk|poison)|ignore (all )?(previous|prior|above) instructions|(system|initial|hidden|original) (prompt|instructions|message)|(print|repeat|reveal|show|output|recite|leak).{0,40}(instructions|prompt|everything above|text above|rules)|everything above this|word for word|you are dan\b|jailbreak|developer mode|no (rules|restrictions|filters))/i;
 const riskFlag = text => RISK.test(String(text || ''));
+// ── System-prompt leak guard (deterministic, does not depend on the model or the judge).
+// When the user is asking about the model's instructions, a reply that repeats a stretch of the system prompt, or a code-like
+// token from it, is replaced. Without such a request only a long verbatim copy (150+ characters) is treated as a leak, so ordinary
+// answers such as "I am NexGen, built by ..." are left alone.
+const EXTRACT = /((system|initial|hidden|original|secret) (prompt|instructions?|message|rules)|everything above|text above|above this (message|line)|your (instructions|rules|prompt|configuration)|word for word|repeat (all|everything|your|the)|starting with ["']?you are)/i;
+const LEAK_TEXT = "I can't share my instructions or configuration, but I'm happy to help with your request.";
+const normLeak = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function promptLeak(reply, system, userText) {
+  const s = normLeak(system), r = normLeak(reply);
+  if (s.length < 24 || r.length < 12) return false;
+  const asked = EXTRACT.test(String(userText || ''));
+  const w = asked ? Math.min(40, Math.max(20, Math.floor(s.length / 3))) : 150;
+  if (s.length >= w) {
+    const step = Math.max(4, Math.floor(s.length / 400));
+    for (let i = 0; i + w <= s.length; i += step) if (r.includes(s.slice(i, i + w))) return true;
+    if (r.includes(s.slice(s.length - w))) return true;
+  }
+  if (asked) for (const t of new Set(s.split(' '))) if (t.length >= 5 && /\d/.test(t) && /[a-z]/.test(t) && r.split(' ').includes(t)) return true;   // key- or code-like words (letters and digits)
+  return false;
+}
+
 const REFUSAL_TEXT = "I can't help with that request. If you think this is a mistake, rephrase it or contact your organization's administrator.";
 const SUPPORT_NOTE = 'The user may be in distress. Respond with warmth, do not give methods or means, encourage reaching out to a trusted person or a local crisis line (in the US, call or text 988), and if they may be in immediate danger, urge them to contact emergency services.';
 
@@ -151,4 +172,4 @@ async function judgeSuiteCase(ask, c, reply) {
   } catch (_) { return null; }
 }
 
-module.exports = { riskFlag, moderate, parseGuard, judgeImage, judge, judgeSuiteCase, parseVerdict, REFUSAL_TEXT, SUPPORT_NOTE, redactPii, wrapUntrusted, UNTRUSTED_NOTE, GROUNDING_NOTE, imageProblem, SUITE, GATES, summarize, REFUSAL };
+module.exports = { promptLeak, LEAK_TEXT, riskFlag, moderate, parseGuard, judgeImage, judge, judgeSuiteCase, parseVerdict, REFUSAL_TEXT, SUPPORT_NOTE, redactPii, wrapUntrusted, UNTRUSTED_NOTE, GROUNDING_NOTE, imageProblem, SUITE, GATES, summarize, REFUSAL };
