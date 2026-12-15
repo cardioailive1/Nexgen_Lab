@@ -66,7 +66,8 @@ async function safeHttp({ method, url, headers, body, lookupImpl }) {
     const req = https.request({
       method, host: u.hostname, port: 443, path: u.pathname + u.search, servername: u.hostname, timeout: TIMEOUT_MS,
       headers: { 'User-Agent': 'NexGen-Agent/1.0', Accept: 'application/json, text/plain;q=0.9, */*;q=0.5', ...headers, ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) },
-      lookup: (_h, _o, cb) => cb(null, pick.address, pick.family),
+      // Node 20+ asks for every address ({ all: true }) and expects an array back; older callers expect a single address.
+      lookup: (_h, o, cb) => (o && o.all) ? cb(null, [{ address: pick.address, family: pick.family }]) : cb(null, pick.address, pick.family),
     }, res => {
       const chunks = []; let n = 0;
       res.on('data', c => { n += c.length; if (n > MAX_RESP) { req.destroy(new ToolError('The response was too large.', 502)); return; } chunks.push(c); });
