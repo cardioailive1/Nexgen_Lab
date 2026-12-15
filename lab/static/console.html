@@ -660,6 +660,7 @@ textarea.ce-code::placeholder{color:var(--muted)}
 <script src="/nx-workbench.js"></script>
 <script src="/nx-endpoints.js"></script>
 <script src="/nx-models.js"></script>
+<script src="/nx-wbtools.js"></script>
 <script src="/nx-infographic.js"></script>
 <script src="/nx-artifacts.js"></script>
 <script>
@@ -1107,6 +1108,11 @@ function openNexgenCfg(){
       <div class="wb-centre" style="position:relative">
         <div class="wb-canvas" id="wbCanvas"></div>
 
+      <!-- EVALUATIONS SECTION -->
+      <div class="ng-section" id="wb-evals"><div class="ng-page"><div class="ng-page-header"><div><div class="ng-page-title">&#128202; Evaluations</div><div class="ng-page-sub">Compare models on your test cases.</div></div></div><div id="evRoot"></div></div></div>
+      <!-- FINE-TUNE SECTION -->
+      <div class="ng-section" id="wb-finetune"><div class="ng-page"><div class="ng-page-header"><div><div class="ng-page-title">&#127919; Fine-Tune</div><div class="ng-page-sub">From dataset to deployed model.</div></div></div><div id="ftRoot"></div></div></div>
+
       <!-- TRAINING SECTION -->
       <div class="ng-section" id="wb-train">
         <div class="ng-page">
@@ -1390,8 +1396,7 @@ function openNexgenCfg(){
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" checked style="accent-color:var(--accent)"/> Latency (ms)</label>
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" checked style="accent-color:var(--accent)"/> Token count</label>
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" checked style="accent-color:var(--accent)"/> Cost estimate</label>
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" style="accent-color:var(--accent)"/> Semantic similarity</label>
-              <label style="display:flex;align-items:center;gap=6px;cursor:pointer"><input type="checkbox" style="accent-color:var(--accent)"/> Custom eval fn</label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="wbJudge" style="accent-color:var(--accent)"/> Grade answer against Expected (AI)</label>
             </div>
           </div>
         </div>
@@ -4267,6 +4272,7 @@ function renderWBCanvas(){
             +'<div class="wb-card-icon">'+item.icon+'</div><div class="wb-card-title">'+ex(item.title)+'</div>'
             +'<span class="wb-card-status '+sc+'">'+(item.status==='ok'?'PASS':item.status==='run'?'RUNNING':item.status==='err'?'FAIL':'IDLE')+'</span>'
           +'</div>'
+          +(item.error?'<div style="padding:4px 14px;font-size:11px;color:var(--red)">'+ex(item.error)+'</div>':item.output?'<div style="padding:4px 14px;font-size:11px;color:var(--dim)">'+ex(item.output.slice(0,140))+(item.output.length>140?'&hellip;':'')+'</div>':'')
           +(item.ms?'<div class="wb-metrics"><div class="wb-metric"><div class="wb-metric-val">'+item.ms+'</div><div class="wb-metric-lbl">ms</div></div><div class="wb-metric"><div class="wb-metric-val">'+item.tok+'</div><div class="wb-metric-lbl">tokens</div></div><div class="wb-metric"><div class="wb-metric-val">$'+(item.tok/1000*0.003).toFixed(4)+'</div><div class="wb-metric-lbl">cost</div></div></div>':'')
         +'</div>';
       }).join('');
@@ -4279,7 +4285,10 @@ function renderWBCanvas(){
     +'<div class="wb-card-head" onclick="wbSel(null)"><div class="wb-card-icon">'+item.icon+'</div><div class="wb-card-title">'+ex(item.title)+'</div><span class="wb-card-status '+sc+'">'+(item.status==='ok'?'PASS':item.status==='run'?'RUNNING':item.status==='err'?'FAIL':'IDLE')+'</span></div>'
     +'<div class="wb-card-body">'
       +'<div class="wb-field"><div class="wb-field-lbl">Test Prompt</div><div class="wb-field-val">'+ex(item.prompt)+'</div></div>'
-      +'<div class="wb-field"><div class="wb-field-lbl">Expected</div><div class="wb-field-val">'+ex(item.expected)+'</div></div>'
+      +'<div class="wb-field"><div class="wb-field-lbl">Expected</div><div class="wb-field-val">'+(item.expected?ex(item.expected):'<span style="color:var(--muted)">Nothing set. Edit the test to add what a good answer contains.</span>')+'</div></div>'
+      +(item.error?'<div class="wb-field"><div class="wb-field-lbl" style="color:var(--red)">Why it failed</div><div class="wb-field-val" style="color:var(--red)">'+ex(item.error)+'</div></div>':'')
+      +(item.output?'<div class="wb-field"><div class="wb-field-lbl">Model answer</div><div class="wb-field-val" style="white-space:pre-wrap;max-height:260px;overflow:auto">'+ex(item.output)+'</div></div>':'')
+      +(item.reason?'<div class="wb-field"><div class="wb-field-lbl">Grader</div><div class="wb-field-val">'+ex(item.reason)+'</div></div>':'')
     +'</div>'
     +(item.ms?'<div class="wb-metrics"><div class="wb-metric"><div class="wb-metric-val">'+item.ms+'</div><div class="wb-metric-lbl">ms</div></div><div class="wb-metric"><div class="wb-metric-val">'+item.tok+'</div><div class="wb-metric-lbl">tokens</div></div><div class="wb-metric"><div class="wb-metric-val">$'+(item.tok/1000*0.003).toFixed(4)+'</div><div class="wb-metric-lbl">cost</div></div></div>':'')
     +'<div class="wb-run-bar"><button class="wb-btn active" onclick="wbRunItem(\''+item.id+'\')">&#9654; Run</button><button class="wb-btn" onclick="wbEditItem(\''+item.id+'\')">&#x270F; Edit</button><button class="wb-btn" onclick="wbDelItem(\''+item.id+'\')">&#x2715; Delete</button></div>'
@@ -4299,24 +4308,26 @@ function updateWBSummary(){
 }
 async function wbRunItem(id){
   var item=_wbItems.find(function(i){return i.id===id;});if(!item)return;
-  var key=getNexGenKey();
-  var _wbTok=null,_wbOrg=getActiveOrg();
-  if(!key){_wbTok=await getSupabaseAccessToken();if(!_wbTok||!_wbOrg){toast('Sign in and select an organization (or connect an API key) first','err');return;}}
-  item.status='run';item.ms=0;item.tok=0;renderWBList();renderWBCanvas();
-  var t0=Date.now();
-  try{
-    var url=getBackendUrl()+'/v1/console/chat/completions';
-    var hdrs={'Content-Type':'application/json'};
-    if(key)hdrs['Authorization']='Bearer '+key;else{hdrs['Authorization']='Bearer '+_wbTok;hdrs['x-nexgen-org']=_wbOrg.id;}
-    var body={model:document.getElementById('wbModel').value,max_tokens:1024,system:'You are NexGen by Corverxis Technologies.',messages:[{role:'user',content:item.prompt}]};
-    var resp=await fetch(url,{method:'POST',headers:hdrs,body:JSON.stringify(body)});
-    var d=await resp.json();
-    item.ms=Date.now()-t0;
-    item.tok=(d.usage&&d.usage.output_tokens)||Math.round(((d.content&&d.content[0]&&d.content[0].text)||'').length/4);
-    item.status=resp.ok?'ok':'err';
-  }catch(err){item.status='err';item.ms=Date.now()-t0;}
+  var model=document.getElementById('wbModel').value;
+  if(!window.nxWbCall){toast('Workbench tools failed to load. Refresh the page.','err');return;}
+  var runs=parseInt((document.getElementById('wbRuns')||{}).value,10)||1;
+  var judge=!!(document.getElementById('wbJudge')&&document.getElementById('wbJudge').checked)&&!!item.expected;
+  item.status='run';item.ms=0;item.tok=0;item.output='';item.error='';item.reason='';item.runs=[];renderWBList();renderWBCanvas();
+  var okRuns=0,passRuns=0,ms=0,tok=0;
+  for(var n=0;n<runs;n++){
+    var r=await nxWbCall(model,item.prompt);
+    if(!r.ok){item.error=r.error+(r.status===403||r.status===402||r.status===429?' Open Plans to upgrade or add credit.':'');item.code=r.code;break;}
+    okRuns++;ms+=r.ms;tok+=r.tok;item.output=r.text;
+    var pass=true;
+    if(judge){var j=await nxWbJudge(model,item.expected,r.text);if(j.error){item.reason='Grader unavailable: '+j.error;}else{pass=j.pass;item.reason=j.reason;}}
+    if(pass)passRuns++;
+    item.runs.push({ok:pass,ms:r.ms});
+  }
+  item.ms=okRuns?Math.round(ms/okRuns):0;item.tok=okRuns?Math.round(tok/okRuns):0;
+  item.status=(!item.error&&okRuns===runs&&passRuns===runs)?'ok':'err';
+  if(!item.error&&item.status==='err'&&judge)item.error='Answer did not meet the expectation ('+passRuns+' of '+runs+' runs passed).';
   renderWBList();renderWBCanvas();
-  toast('Test "'+(item.title)+'" '+(item.status==='ok'?'passed':'failed'),item.status==='ok'?'ok':'err');
+  toast('Test "'+item.title+'" '+(item.status==='ok'?'passed':'failed'),item.status==='ok'?'ok':'err');
 }
 async function wbRun(){
   for(var i=0;i<_wbItems.length;i++)await wbRunItem(_wbItems[i].id);
@@ -4325,12 +4336,13 @@ async function wbRun(){
 function wbAddItem(){
   var title=prompt('Test name:');if(!title)return;
   var p=prompt('Test prompt:');if(!p)return;
-  _wbItems.push({id:'wb'+Date.now(),title:title,icon:'&#x1F9EA;',status:'idle',prompt:p,expected:'',ms:0,tok:0});
+  var e=prompt('What should a good answer contain? (optional, used when AI grading is on)')||'';
+  _wbItems.push({id:'wb'+Date.now(),title:title,icon:'&#x1F9EA;',status:'idle',prompt:p,expected:e,ms:0,tok:0});
   renderWBList();renderWBCanvas();
 }
 function wbEditItem(id){
   var item=_wbItems.find(function(i){return i.id===id;});if(!item)return;
-  var p=prompt('Edit prompt:',item.prompt);if(p!==null){item.prompt=p;renderWBCanvas();}
+  var p=prompt('Edit prompt:',item.prompt);if(p!==null){item.prompt=p;var e=prompt('Expected answer:',item.expected||'');if(e!==null)item.expected=e;renderWBCanvas();}
 }
 function wbDelItem(id){
   _wbItems=_wbItems.filter(function(i){return i.id!==id;});
@@ -4666,6 +4678,15 @@ function termHelp() {
 // ═══════════════════════════════════════════════════════
 
 // ── SHARED: section switching ────────────────────────────
+function wbPickModel(){
+  var sel=document.getElementById('wbModel');if(!sel||!window.nxWbModelAllowed)return;
+  [['flash','nexgen-flash-v1'],['pro','nexgen-pro-v1'],['ultra','nexgen-ultra-v1']].forEach(function(m){
+    var o=sel.querySelector('option[value="'+m[1]+'"]');if(!o)return;
+    var ok=nxWbModelAllowed(m[0]);o.disabled=!ok;if(!ok&&m[0]!=='ultra'&&o.textContent.indexOf('upgrade')<0)o.textContent+=' (upgrade)';
+  });
+  var cur=sel.options[sel.selectedIndex];
+  if(!cur||cur.disabled)sel.value=nxWbModelAllowed('pro')?'nexgen-pro-v1':'nexgen-flash-v1';
+}
 var _wbOrigSection = wbSection;
 wbSection = function(key, btn) {
   // Hide all ng-sections
@@ -4692,8 +4713,11 @@ wbSection = function(key, btn) {
     if (key === 'jupyter' && window.wbJupyterInit) wbJupyterInit();
     if (key === 'endpoints' && window.wbEndpointsInit) wbEndpointsInit();
     if (key === 'models' && window.wbModelsInit) wbModelsInit();
+    if (key === 'evals' && window.wbEvalsInit) wbEvalsInit();
+    if (key === 'finetune' && window.wbFinetuneInit) wbFinetuneInit();
     return;
   }
+  if(key==='tests')wbPickModel();
   // Restore standard panels for tests/evals/finetune/batch
   var wbLeft   = document.querySelector('.wb-left');
   var wbCanvas = document.getElementById('wbCanvas');
