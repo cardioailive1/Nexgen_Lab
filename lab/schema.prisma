@@ -898,7 +898,7 @@ model Organization {
   name        String
   slug        String   @unique                    // URL-friendly identifier, e.g. "acme-corp"
   plan        String   @default("free")   // "free" | "flash" | "pro" | "ultra" | "enterprise" — billing lives at the org level, not per-user
-  screeningMode String   @default("standard") @map("screening_mode")   // "off" | "standard" | "strict": Pro-as-judge screening of requests and replies
+  screeningMode String   @default("strict") @map("screening_mode")   // "standard" | "strict" (new orgs start on strict; "off" is no longer allowed and counts as standard): Pro-as-judge screening of requests and replies
   chatOverage   Boolean  @default(false) @map("chat_overage")      // when a chat usage window is full, keep going by spending credit balance
   autoReload          Boolean @default(false) @map("auto_reload")            // top up the credit balance automatically (charged once card payments are connected)
   autoReloadAmount    Float   @default(50)    @map("auto_reload_amount")
