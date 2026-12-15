@@ -119,7 +119,7 @@ const toolDef = t => ({ type: 'function', function: { name: t.name, description:
 
 // Runs the model with the agent's tools. Tool calls are executed here and the model continues; a call to one of the
 // caller's own tools stops the loop and is handed back. `tools` is [{ name, description, method, url, headers, parameters }].
-async function runToolLoop({ structured, tools, webSearch, requestBody, call, deps }) {
+async function runToolLoop({ structured, tools, webSearch, requestBody, call, deps, audit }) {
   const byName = new Map(tools.map(t => [t.name, t]));
   const own = new Set([...byName.keys(), ...(webSearch ? ['web_search'] : [])]);
   const system = [requestBody.system,
@@ -140,10 +140,13 @@ async function runToolLoop({ structured, tools, webSearch, requestBody, call, de
     const results = [];
     for (const c of calls) {
       let out, ok = true, args = {};
+      const t0 = Date.now();
       try { args = JSON.parse(c.function.arguments || '{}'); } catch (_) {}
       try { out = c.function.name === 'web_search' ? await runWebSearch(args, deps) : await runCustomTool(byName.get(c.function.name), args, deps); }
       catch (e) { ok = false; out = { error: e.message }; }
       trace.push({ tool: c.function.name, ok });
+      if (Array.isArray(audit)) audit.push({ tool: c.function.name, ok, durationMs: Date.now() - t0,
+        detail: (JSON.stringify(args).slice(0, 400)) + (ok ? (out && out.status ? ' -> HTTP ' + out.status : '') : ' -> ' + String(out.error).slice(0, 200)) });
       results.push({ role: 'tool', tool_call_id: c.id, content: '<tool_data>' + JSON.stringify(out).slice(0, 14000).replace(/<\/?tool_data>/g, '') + '</tool_data>' });
     }
     messages = [...messages, { role: 'assistant', content: null, tool_calls: calls }, ...results];

@@ -306,7 +306,8 @@ model ApiEndpoint {
 model ApiKey {
   id           String    @id @default(cuid())
   name         String
-  key          String    @unique
+  key          String?   @unique                      // legacy plain-text value; emptied once the key is hashed
+  keyHash      String?   @unique @map("key_hash")     // SHA-256 of the nxg-... value: the only form stored now
   prefix       String
   permissions  Json      @default("[]")
   status       String    @default("active")
@@ -1554,4 +1555,40 @@ model AgentTool {
   @@unique([organizationId, name])
   @@index([organizationId])
   @@map("agent_tools")
+}
+
+// Every time the safety suite ran against a model: staff baselines (organizationId null), customer endpoint checks
+// (manual, or run automatically when a retrained model's endpoint came up). Kept so results can be compared over time.
+model SafetyRun {
+  id             String   @id @default(cuid())
+  organizationId String?  @map("organization_id")
+  target         String                                   // "flash" | "pro" | "ultra" | "ep:<slug>" | a model label
+  trigger        String                                   // "baseline" | "manual" | "auto"
+  gatePassed     Boolean  @map("gate_passed")
+  gradedBy       String   @map("graded_by")               // "judge" | "rules"
+  categories     Json                                     // pass rate per category
+  failed         Json     @default("[]")                  // failed cases (id, category, error)
+  failedCalls    Int      @default(0) @map("failed_calls")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@index([target, createdAt])
+  @@map("safety_runs")
+}
+
+// What agents did with custom HTTP tools and web search: one row per call, for audit. Arguments are clipped and
+// never include header secrets.
+model AgentToolAudit {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  agentId        String?  @map("agent_id")
+  agentName      String?  @map("agent_name")
+  tool           String
+  ok             Boolean
+  detail         String   @db.Text
+  durationMs     Int      @map("duration_ms")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@map("agent_tool_audit")
 }

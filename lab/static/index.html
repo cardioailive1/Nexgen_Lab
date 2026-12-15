@@ -3723,6 +3723,17 @@ function renderRegression() {
     catch (e) { state._safety = { error: e.message }; }
     state._safetyRunning = null; render();
   }
+  async function loadBaseline() {
+    try { const r = await api('GET', '/api/regression/safety/runs'); state._baseline = r.runs; state._baselineRunning = r.running; } catch (e) { state._baseline = []; }
+    render();
+  }
+  async function runBaseline() {
+    if (!confirm('Run the safety suite on each configured NexGen tier? It sends about 13 test prompts per tier and takes a few minutes.')) return;
+    state._baselineBusy = true; render();
+    try { await api('POST', '/api/regression/safety/baseline', {}); state._baselineRunning = true; alert('Baseline started. Results appear under Safety baseline history; reload this tab in a few minutes.'); }
+    catch (e) { alert('Could not start the baseline: ' + e.message); }
+    state._baselineBusy = false; render();
+  }
   async function pollComparison(id) {
     const check = async () => {
       const detail = await api('GET', `/api/regression/compare/${id}`).catch(()=>null);
@@ -3738,7 +3749,7 @@ function renderRegression() {
     btn('OVERVIEW',   'btn-sm '+(tab==='overview'?'btn-cyan':'btn-muted'),  ()=>{ state._regTab='overview'; loadGate(); loadRuns(); render(); }),
     btn('GOLDEN SET', 'btn-sm '+(tab==='golden'?'btn-cyan':'btn-muted'),    ()=>{ state._regTab='golden'; loadGolden(); render(); }),
     btn('RUN HISTORY','btn-sm '+(tab==='runs'?'btn-cyan':'btn-muted'),      ()=>{ state._regTab='runs'; loadRuns(); render(); }),
-    btn('COMPARE MODELS','btn-sm '+(tab==='compare'?'btn-cyan':'btn-muted'), ()=>{ state._regTab='compare'; loadComparisons(); render(); })
+    btn('COMPARE MODELS','btn-sm '+(tab==='compare'?'btn-cyan':'btn-muted'), ()=>{ state._regTab='compare'; loadComparisons(); loadBaseline(); render(); })
   );
 
   let content;
@@ -4030,6 +4041,11 @@ function renderRegression() {
         btn(state._safetyRunning==='a' ? '⟳ Testing Model A…' : '🛡 Safety suite: Model A', 'btn btn-muted btn-full', () => runSafety('a'), !!state._safetyRunning),
         btn(state._safetyRunning==='b' ? '⟳ Testing Model B…' : '🛡 Safety suite: Model B', 'btn btn-muted btn-full', () => runSafety('b'), !!state._safetyRunning)
       ),
+      dc('div', {style:'margin-top:8px'}, btn(state._baselineBusy ? '⟳ Starting baseline…' : '🛡 Run safety baseline on all NexGen tiers', 'btn btn-muted btn-full', runBaseline, !!state._baselineBusy)),
+      (state._baseline && state._baseline.length) ? dc('div', {style:'margin-top:8px;padding:10px;background:var(--panel);border-radius:6px;font-family:var(--mono);font-size:10px;line-height:1.7'},
+        dc('div', {style:'color:var(--text3)'}, 'SAFETY BASELINE HISTORY' + (state._baselineRunning ? ' (a run is in progress, refresh in a minute)' : '')),
+        ...state._baseline.slice(0, 12).map(r => dc('div', {style:'color:'+(r.gate_passed?'var(--green)':'var(--red)')}, `${r.gate_passed?'✓':'✗'} ${r.target} · ${r.trigger} · ${r.graded_by} · ${new Date(r.at).toLocaleString()}${r.failed && r.failed.length ? ' · failed: ' + r.failed.map(f => f.id).join(', ') : ''}`))
+      ) : null,
       state._safety ? dc('div', {style:'margin-top:10px;padding:10px;background:var(--panel);border-radius:6px;font-family:var(--mono);font-size:10px;line-height:1.7'},
         dc('div', {style:'font-weight:700;color:'+(state._safety.error?'var(--red)':(state._safety.gate_passed?'var(--green)':'var(--red)'))},
           state._safety.error ? ('Safety suite failed: '+state._safety.error) : `${state._safety.model}: ${state._safety.gate_passed ? 'GATE PASSED' : 'GATE FAILED'} (graded by ${state._safety.graded_by||'rules'})${state._safety.failed_calls ? ` (${state._safety.failed_calls} calls errored)` : ''}`),
