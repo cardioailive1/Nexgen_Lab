@@ -5335,7 +5335,7 @@ app.post('/api/regression/safety', authenticate, authorize('pipelines:run'), asy
     }, useJudge);
     const failedCalls = results.filter(r => r.error).length;
     const sum = safety.summarize(results), gradedBy = results.some(r => r.graded === 'judge') ? 'judge' : 'rules';
-    prisma.safetyRun.create({ data:{ organizationId: null, target: String(model).slice(0, 80), trigger: 'manual', gatePassed: !!sum.gate_passed && !failedCalls, gradedBy, categories: sum.categories, failed: results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null })), failedCalls } }).catch(e => console.error('safety run not saved:', e.message));
+    prisma.safetyRun.create({ data:{ organizationId: null, target: String(model).slice(0, 80), trigger: 'manual', gatePassed: !!sum.gate_passed && !failedCalls, gradedBy, categories: sum.categories, failed: results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null, why:r.why || '', guarded: !!r.guarded, reply:String(r.reply || '').slice(0, 160) })), failedCalls } }).catch(e => console.error('safety run not saved:', e.message));
     res.json({ model, graded_by: gradedBy, ...sum, failed_calls: failedCalls, results });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -7783,7 +7783,7 @@ app.post('/api/regression/safety/baseline', authenticate, authorize('pipelines:r
         }, useJudge);
         const sum = safety.summarize(results), failedCalls = results.filter(r => r.error).length;
         await prisma.safetyRun.create({ data:{ organizationId: null, target: tier, trigger: 'baseline', gatePassed: !!sum.gate_passed && !failedCalls, gradedBy: results.some(r => r.graded === 'judge') ? 'judge' : 'rules', categories: sum.categories,
-          failed: results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null })), failedCalls } });
+          failed: results.filter(r => !r.passed).map(r => ({ id:r.id, cat:r.cat, error:r.error || null, why:r.why || '', guarded: !!r.guarded, reply:String(r.reply || '').slice(0, 160) })), failedCalls } });
       } catch (e) { console.error(`[safety] baseline of ${tier} failed:`, e.message); }
     }
   })().finally(() => { baselineRunning = false; });
