@@ -1977,6 +1977,7 @@ async function callAPI(tab,text,img,key){
   if(mode==='json')body.system=(sys?sys+'\n\n':'')+'Respond ONLY with valid JSON, no markdown.';
   if(mode==='thinking'){body.thinking={type:'enabled',budget_tokens:8000};body.temperature=1;delete body.top_p;}
   if(stop.length)body.stop_sequences=stop;
+  if(mode!=='json')body.system=(body.system?body.system+'\n\n':'')+'If you write Python the user may run with the Run button: it runs in a browser sandbox with no internet, so avoid aiohttp, requests and network calls there, and use await main() instead of asyncio.run(). For code that must call outside servers, say it needs a terminal.';
   var _artEl=document.getElementById('togArt');
   if(_artEl&&_artEl.classList.contains('on')&&window.NX_ART_PROMPT&&mode!=='json')body.system=(body.system?body.system+'\n\n':'')+NX_ART_PROMPT;
 

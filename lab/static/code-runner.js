@@ -173,9 +173,10 @@
   }
 
   // ── panels ──────────────────────────────────────────────────────────────────
+  var PY_NOTE = 'Note: this Python runs in a browser sandbox (Pyodide) with no internet access and no sockets, so aiohttp, requests and similar libraries cannot connect, and asyncio.run() fails because a loop is already running (use await main()). If the error is a network error, do not try another network library: say plainly that the code must be run in a terminal, and give a version that works on sample or pasted data.';
   function fixPrompt(lang, code, errText) {
     return 'The ' + (lang === 'html' ? 'web page' : lang) + ' code you wrote gave this problem when I ran it:\n\n' + errText +
-      '\n\nHere is the code I ran:\n```' + lang + '\n' + code + '\n```\n\nPlease fix it and reply with the complete corrected code in a single code block.';
+      '\n\nHere is the code I ran:\n```' + lang + '\n' + code + '\n```\n\n' + (lang === 'python' ? PY_NOTE + '\n\n' : '') + 'Please fix it and reply with the complete corrected code in a single code block.';
   }
   function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(340, Math.max(90, ta.scrollHeight + 4)) + 'px'; }
 
