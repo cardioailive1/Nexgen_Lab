@@ -1562,7 +1562,7 @@ function openNexgenCfg(){
             <div class="ent-stat"><div class="ent-stat-v">200+</div><div class="ent-stat-l">Integrations</div></div>
             <div class="ent-stat"><div class="ent-stat-v">10x</div><div class="ent-stat-l">Productivity</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexagent')" style="border-color:rgba(155,121,255,.3);color:#9B79FF">Sign up at corverxis.com &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexagent')" style="border-color:rgba(155,121,255,.3);color:#9B79FF">Open NexAgent Studio &#8599;</button>
         </div>
       </div>
 
@@ -3141,9 +3141,10 @@ function nxShowProposals(msgEl,props){
 
 // ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
 var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI'};
+var ENT_LINKS={nexagent:'https://nexgen-ai-9wlr.onrender.com/'};
 function entRequest(slug){
-  // Enterprise applications are signed up for on the Corverxis platform site.
-  window.open('https://corverxis.com','_blank','noopener');
+  // NexAgent Studio opens the studio itself; the other enterprise applications are signed up for on the Corverxis platform site.
+  window.open(ENT_LINKS[slug]||'https://corverxis.com','_blank','noopener');
 }
 function nxCanManage(org){return !org||!org.my_role||org.my_role==='owner'||org.my_role==='admin';}
 function nxAutoReloadHtml(org, canManage){
