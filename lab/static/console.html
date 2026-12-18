@@ -1731,6 +1731,39 @@ function openNexgenCfg(){
         </div>
       </div>
 
+      <!-- NexGen Study -->
+      <div class="ent-card" onclick="entRequest('nexgenstudy')" style="border-color:rgba(255,138,91,.2)">
+        <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(255,138,91,.1),rgba(255,138,91,.03))">
+          <div class="ent-icon" style="background:rgba(255,138,91,.15);border:1px solid rgba(255,138,91,.25)">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M2 9L12 4L22 9L12 14L2 9Z" stroke="#FF8A5B" stroke-width="1.6" stroke-linejoin="round" fill="rgba(255,138,91,.1)"/><path d="M6 11.5V16C6 17.5 8.7 19 12 19C15.3 19 18 17.5 18 16V11.5" stroke="#FF8A5B" stroke-width="1.6" stroke-linecap="round"/><path d="M22 9V15" stroke="#FF8A5B" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+          <div>
+            <div class="ent-name">NexGen Study</div>
+            <div class="ent-sub">AI Academic Assistant</div>
+          </div>
+          <span class="ent-badge" style="background:rgba(0,232,122,.1);border:1px solid rgba(0,232,122,.22);color:#00E87A">LIVE</span>
+        </div>
+        <div class="ent-body">
+          <p class="ent-desc">An AI study and research assistant for university students and researchers: notes in seconds, essays and literature reviews, flashcards, citations and real PowerPoint decks, powered by NexGen Ultra.</p>
+          <div class="ent-pills">
+            <span class="ent-pill" style="border-color:rgba(255,138,91,.25);color:#FF8A5B">Study Notes</span>
+            <span class="ent-pill" style="border-color:rgba(255,138,91,.25);color:#FF8A5B">Flashcards</span>
+            <span class="ent-pill" style="border-color:rgba(255,138,91,.25);color:#FF8A5B">Literature Reviews</span>
+            <span class="ent-pill" style="border-color:rgba(255,138,91,.25);color:#FF8A5B">Essays &amp; Citations</span>
+            <span class="ent-pill" style="border-color:rgba(255,138,91,.25);color:#FF8A5B">STEM &amp; Nursing</span>
+            <span class="ent-pill" style="border-color:rgba(255,138,91,.25);color:#FF8A5B">.pptx &amp; Word Export</span>
+          </div>
+        </div>
+        <div class="ent-footer">
+          <div class="ent-stats">
+            <div class="ent-stat"><div class="ent-stat-v">7</div><div class="ent-stat-l">Tools</div></div>
+            <div class="ent-stat"><div class="ent-stat-v">3</div><div class="ent-stat-l">Plans</div></div>
+            <div class="ent-stat"><div class="ent-stat-v">Ultra</div><div class="ent-stat-l">Model</div></div>
+          </div>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenstudy')" style="border-color:rgba(255,138,91,.3);color:#FF8A5B">Open NexGen Study &#8599;</button>
+        </div>
+      </div>
+
     </div>
   </div>
 </div>
@@ -3140,8 +3173,8 @@ function nxShowProposals(msgEl,props){
 }
 
 // ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
-var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI'};
-var ENT_LINKS={nexagent:'https://nexgen-ai-9wlr.onrender.com/'};
+var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI',nexgenstudy:'NexGen Study'};
+var ENT_LINKS={nexagent:'https://nexgen-ai-9wlr.onrender.com/',nexgenstudy:'https://nexgenaistudy.com/'};
 function entRequest(slug){
   // NexAgent Studio opens the studio itself; the other enterprise applications are signed up for on the Corverxis platform site.
   window.open(ENT_LINKS[slug]||'https://corverxis.com','_blank','noopener');
@@ -5846,7 +5879,7 @@ function docDLhtml(id){
       </div>
       <div style="display:flex;align-items:flex-start;gap:10px">
         <div style="width:28px;height:28px;border-radius:7px;background:rgba(0,207,255,.08);border:1px solid rgba(0,207,255,.12);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:13px">&#127970;</div>
-        <div><div style="font-size:12px;font-weight:600;color:#E8F2FB;margin-bottom:2px">Enterprise Apps — 8 AI Platforms</div><div style="font-size:11px;color:#4A6C84;line-height:1.6">NexChat, NexAgent, NexGenLegal, NexGenLife and more — all in one place.</div></div>
+        <div><div style="font-size:12px;font-weight:600;color:#E8F2FB;margin-bottom:2px">Enterprise Apps — 8 AI Platforms</div><div style="font-size:11px;color:#4A6C84;line-height:1.6">NexChat, NexAgent, NexGenLegal, NexGenLife, NexGen Study and more — all in one place.</div></div>
       </div>
     </div>
   </div>
