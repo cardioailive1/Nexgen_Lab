@@ -1132,6 +1132,29 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
   .topbar{grid-column:1;grid-row:2}.menubar{grid-column:1;grid-row:3}.main-view{grid-column:1;grid-row:4}
 }
 </style>
+<style id="nx-workbench">
+/* ── WORKBENCH: NexGen Study tool-view look (navy header band + pill sub-tabs + rounded panels) ── */
+.wb-toolbar.ws-header{display:block;padding:26px 28px 20px;background:var(--navy)!important;border-bottom:1px solid rgba(0,200,255,.14);flex-shrink:0;
+  --text:#fff;--body:#C9DAE7;--dim:#A9C2D6;--muted:#8FB0C9;--accent:#00C8FF;--accent-ink:#001A30;--b2:rgba(0,200,255,.22);--b3:rgba(0,200,255,.42)}
+.wb-toolbar .eyebrow{font-family:var(--mono)!important;font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:#4FC9F0}
+.wb-toolbar .ws-title{font-family:var(--display);font-size:28px;font-weight:800;letter-spacing:-.025em;margin:6px 0 4px;color:#fff}
+.wb-toolbar .ws-sub{color:#A9C2D6;font-size:15px;margin:0 0 16px;max-width:760px}
+.ws-tabrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wb-toolbar .sub-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:12px;background:#001A30;width:fit-content;max-width:100%;border:1px solid rgba(0,200,255,.12)}
+.wb-toolbar .sub-tabs .wb-btn{padding:8px 14px;border-radius:9px;border:0;background:transparent;color:#A9C2D6;font-size:14px;font-weight:500;box-shadow:none;white-space:nowrap}
+.wb-toolbar .sub-tabs .wb-btn:hover{color:#fff;background:transparent}
+.wb-toolbar .sub-tabs .wb-btn.active{background:rgba(0,200,255,.18);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(0,200,255,.45)}
+.ws-tabrow{align-items:flex-start;flex-wrap:nowrap}.wb-toolbar .sub-tabs{flex:1 1 0;min-width:0}
+.ws-run{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-radius:11px;border:0;background:#00C8FF;color:#001A30;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 0 24px rgba(0,200,255,.28)}.ws-run:hover{box-shadow:0 0 32px rgba(0,200,255,.45)}
+.wb-body{padding:24px 28px 32px;gap:20px;align-items:flex-start;overflow-y:auto;background:var(--bg)}
+.wb-left,.wb-right{background:var(--surface)!important;border:1px solid var(--b)!important;border-radius:16px;box-shadow:var(--shadow);height:auto;max-height:calc(100vh - 340px);align-self:flex-start;overflow:hidden}
+.wb-left{width:290px}.wb-right{width:270px}
+.wb-centre{background:transparent}
+.wb-canvas{padding:0;background:transparent}
+.wb-sec-lbl{font-family:var(--mono)!important;font-size:11px;letter-spacing:.2em;padding:16px 16px 8px}
+@media (max-width:1100px){.wb-body{flex-wrap:wrap}.wb-left,.wb-right,.wb-centre{width:100%;max-height:none}}
+@media (max-width:860px){.ws-tabrow{flex-wrap:wrap}.wb-toolbar.ws-header{padding:20px 16px 16px}.wb-toolbar .sub-tabs{flex-wrap:nowrap;overflow-x:auto;width:100%}.wb-body{padding:16px 14px 28px}}
+</style>
 </head>
 <body>
 
@@ -1527,22 +1550,27 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
 <!-- WORKBENCH VIEW -->
 <div class="main-view" id="view-workbench">
   <div class="wb-wrap">
-    <div class="wb-toolbar">
-      <span class="wb-title">&#128736; NexGen Workbench</span>
-      <button class="wb-btn active" id="wbBtnTests" onclick="wbSection('tests',this)">&#128167; Prompt Tests</button>
-      <button class="wb-btn" id="wbBtnEvals" onclick="wbSection('evals',this)">&#128202; Evaluations</button>
-      <button class="wb-btn" id="wbBtnFT" onclick="wbSection('finetune',this)">&#127919; Fine-Tune</button>
-      <button class="wb-btn" id="wbBtnBatch" onclick="wbSection('batch',this)">&#9654; Batch Jobs</button>
-      <button class="wb-btn" id="wbBtnTrain" onclick="wbSection('train',this)">&#129504; Model Training</button>
-      <button class="wb-btn" id="wbBtnMLOps" onclick="wbSection('pipelinesreal',this)">&#9881; MLOps Pipelines</button>
-      <button class="wb-btn" id="wbBtnNotebook" onclick="wbSection('notebook',this)">&#128211; Notebook</button>
-      <button class="wb-btn" id="wbBtnShell" onclick="wbSection('shell',this)">&#9000; Terminal</button>
-      <button class="wb-btn" id="wbBtnJupyter" onclick="wbSection('jupyter',this)">&#129514; JupyterLab (GPU)</button>
-      <button class="wb-btn" id="wbBtnKnowledge" onclick="wbSection('knowledge',this)">&#128218; Knowledge</button>
-      <button class="wb-btn" id="wbBtnModels" onclick="wbSection('models',this)">&#128230; Models</button>
-      <button class="wb-btn" id="wbBtnEndpoints" onclick="wbSection('endpoints',this)">&#128640; Endpoints</button>
-      <div style="flex:1"></div>
-      <button class="wb-btn" onclick="wbRun()">&#9654; Run All</button>
+    <div class="wb-toolbar ws-header">
+      <div class="eyebrow">Build &amp; test</div>
+      <h1 class="ws-title">NexGen Workbench</h1>
+      <p class="ws-sub">Test prompts, compare models, fine-tune, train and deploy &mdash; in one workspace.</p>
+      <div class="ws-tabrow">
+        <div class="sub-tabs" role="tablist" aria-label="Workbench sections">
+        <button class="wb-btn active" id="wbBtnTests" onclick="wbSection('tests',this)">&#128167; Prompt Tests</button>
+        <button class="wb-btn" id="wbBtnEvals" onclick="wbSection('evals',this)">&#128202; Evaluations</button>
+        <button class="wb-btn" id="wbBtnFT" onclick="wbSection('finetune',this)">&#127919; Fine-Tune</button>
+        <button class="wb-btn" id="wbBtnBatch" onclick="wbSection('batch',this)">&#9654; Batch Jobs</button>
+        <button class="wb-btn" id="wbBtnTrain" onclick="wbSection('train',this)">&#129504; Model Training</button>
+        <button class="wb-btn" id="wbBtnMLOps" onclick="wbSection('pipelinesreal',this)">&#9881; MLOps Pipelines</button>
+        <button class="wb-btn" id="wbBtnNotebook" onclick="wbSection('notebook',this)">&#128211; Notebook</button>
+        <button class="wb-btn" id="wbBtnShell" onclick="wbSection('shell',this)">&#9000; Terminal</button>
+        <button class="wb-btn" id="wbBtnJupyter" onclick="wbSection('jupyter',this)">&#129514; JupyterLab (GPU)</button>
+        <button class="wb-btn" id="wbBtnKnowledge" onclick="wbSection('knowledge',this)">&#128218; Knowledge</button>
+        <button class="wb-btn" id="wbBtnModels" onclick="wbSection('models',this)">&#128230; Models</button>
+        <button class="wb-btn" id="wbBtnEndpoints" onclick="wbSection('endpoints',this)">&#128640; Endpoints</button>
+        </div>
+        <button class="btn btn-primary btn-sm ws-run" onclick="wbRun()">&#9654; Run All</button>
+      </div>
     </div>
     <div class="wb-body">
       <div class="wb-left">
