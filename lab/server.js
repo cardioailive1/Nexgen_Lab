@@ -6318,7 +6318,7 @@ ultraData = require('./ultra-data')(app, {
 
 // NexGen Behavior Lab: behaviors (system prompts), example collection, preprocessing, training jobs — see behavior-lab.js
 require('./behavior-lab')(app, {
-  prisma, authenticate, authorize, anthropic, storeGeneratedFile, GENERATED_DIR, buildDatasetExportUrl, isS3Configured, getS3PresignedGetUrl,
+  prisma, authenticate, authorize, anthropic, askNexgenJudge: (body) => askJudge(body), storeGeneratedFile, GENERATED_DIR, buildDatasetExportUrl, isS3Configured, getS3PresignedGetUrl,
 });
 
 const ML_DOWNLOAD_TOKEN_TTL_HOURS = 24 * 14;   // 2 weeks — a GPU pod may not pull immediately

@@ -1,6 +1,7 @@
 'use strict';
 // Route-level test with an in-memory prisma stand-in. Run: node test/behavior-lab.test.js (needs express + multer installed).
 const assert = require('assert'), os = require('os'), path = require('path'), fs = require('fs'), http = require('http');
+process.env.NEXGEN_JUDGE_INFERENCE_URL = 'http://judge.local';
 const express = require('express');
 let seq = 0;
 const table = () => {
@@ -28,7 +29,7 @@ const anthropic = { messages: { create: async ({ messages }) => {
 const GEN = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-'));
 const app = express(); app.use(express.json());
 const pass = (q, s, n) => n();
-require('../behavior-lab')(app, { prisma, authenticate: pass, authorize: () => pass, anthropic, storeGeneratedFile: async (p, f) => ({ storageKey: f, persistent: false }), GENERATED_DIR: GEN, buildDatasetExportUrl: t => 'https://x/api/jobs/dataset/' + t, isS3Configured: () => false, getS3PresignedGetUrl: async () => '' });
+require('../behavior-lab')(app, { prisma, authenticate: pass, authorize: () => pass, anthropic, askNexgenJudge: async body => { global.__nexgenCalls = (global.__nexgenCalls || 0) + 1; const t = body.messages[0].content; return 'Sure: ' + JSON.stringify({ score: /JUDGE_LOW/.test(t) ? 1 : /JUDGE_MID/.test(t) ? 3 : 5, issue: '' }); }, storeGeneratedFile: async (p, f) => ({ storageKey: f, persistent: false }), GENERATED_DIR: GEN, buildDatasetExportUrl: t => 'https://x/api/jobs/dataset/' + t, isS3Configured: () => false, getS3PresignedGetUrl: async () => '' });
 
 const long = ' This is a long enough answer to pass the quality bar.';
 (async () => {
@@ -65,6 +66,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.strictEqual((await call('POST', '/api/behavior/check-bulk', { profile_key: 'chat' })).j.queued >= 2, true);
   await waitFor(mid, 'passed');
   ov = await call('GET', '/api/behavior/overview'); assert.ok(ov.j.qc && ov.j.ai_judge === true);
+  assert.strictEqual(ov.j.judge_provider, 'nexgen'); assert.ok(global.__nexgenCalls >= 4, 'NexGen judge was used');
   await call('DELETE', '/api/behavior/examples/' + low); await call('DELETE', '/api/behavior/examples/' + mid);
 
   // multipart import (jsonl)

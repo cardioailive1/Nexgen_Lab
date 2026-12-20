@@ -137,7 +137,7 @@
   function qcBanner() {
     const q = B.data && B.data.qc; if (!q) return null;
     const bits = [q.unchecked ? q.unchecked + ' being checked' : null, q.passed + ' passed', q.review + ' with warnings', q.failed + ' failed'].filter(Boolean).join(' · ');
-    return hint('Automatic checks: ' + bits + '. ' + (B.data.ai_judge ? 'Each example gets rule checks and an AI quality score (1-5).' : 'The AI judge is off (no ANTHROPIC_API_KEY on the server), so only the rule checks run.'));
+    return hint('Automatic checks: ' + bits + '. ' + (B.data.ai_judge ? 'Each example gets rule checks and a quality score (1-5) from ' + (B.data.judge_provider === 'nexgen' ? 'the NexGen judge model.' : 'Claude (no NexGen judge endpoint is set).') : 'No judge is configured (set NEXGEN_JUDGE_INFERENCE_URL), so only the rule checks run.'));
   }
   function recordsPuller() {
     if (!B.col.domains) { call('GET', '/api/behavior/record-domains').then(x => { B.col.domains = x; if (B.tab === 'collect') render(); }).catch(() => { B.col.domains = []; }); return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…'); }
