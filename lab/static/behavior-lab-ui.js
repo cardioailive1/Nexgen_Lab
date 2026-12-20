@@ -1,0 +1,246 @@
+/* NexGen Behavior Lab: define how each mode behaves, collect examples, preprocess, train.
+   Uses the Lab's globals (dc, card, btn, field, modHeader, render, API). Server side: /api/behavior/* (lab/behavior-lab.js). */
+(function () {
+  'use strict';
+  const B = window.__behavior = {
+    tab: 'behaviors', data: null, loaded: false, busy: '', msg: null, err: null,
+    sel: null, edit: {}, newB: null,
+    col: { key: null, prompt: '', response: '', domain: '', domains: null },
+    list: null, f: { review: 'pending', qc: '', page: 0 },
+    opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
+    preview: null, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
+  };
+  const mono = 'font-family:var(--mono);';
+  const inputCss = 'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;' + mono + 'font-size:11px;outline:none;box-sizing:border-box';
+  const COLORS = { passed: 'var(--green,#4ade80)', review: 'var(--yellow,#fbbf24)', failed: 'var(--red,#f87171)' };
+  const base = () => (typeof API === 'string' ? API : '');
+
+  async function call(method, path, body, form) {
+    const opts = { method, credentials: 'include', headers: form ? {} : { 'Content-Type': 'application/json' } };
+    if (body) opts.body = form ? body : JSON.stringify(body);
+    const r = await fetch(base() + path, opts);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  const note = (t, c) => dc('div', { style: mono + `font-size:10px;line-height:1.6;padding:10px;border-radius:6px;margin-bottom:12px;border:1px solid ${c};color:${c}` }, t);
+  const hint = t => dc('div', { style: mono + 'font-size:9px;color:var(--text3);line-height:1.7;margin-bottom:12px' }, t);
+  const label = t => dc('div', { style: mono + 'font-size:8px;color:var(--text3);margin:8px 0 3px;letter-spacing:.08em' }, t);
+  const pill = (t, c) => dc('span', { style: mono + `font-size:8px;padding:2px 6px;border-radius:3px;border:1px solid ${c};color:${c}` }, t);
+  const row = (...c) => dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0' }, ...c);
+  const num = n => Number(n || 0).toLocaleString();
+
+  function textarea(rows, value, onInput, ph) {
+    const el = dc('textarea', { rows, placeholder: ph || '', style: inputCss + ';resize:vertical' });
+    el.value = value || ''; el.addEventListener('input', e => onInput(e.target.value)); return el;   // no re-render per keystroke: keeps focus
+  }
+  function textInput(value, onInput, ph, type) {
+    const el = dc('input', { type: type || 'text', placeholder: ph || '', style: inputCss });
+    el.value = value == null ? '' : value; el.addEventListener('input', e => onInput(e.target.value)); return el;
+  }
+  function select(opts, value, onChange) {
+    const el = dc('select', { style: inputCss + ';width:auto' });
+    opts.forEach(([v, l]) => el.append(dc('option', { value: v }, l))); el.value = value; el.addEventListener('change', e => onChange(e.target.value)); return el;
+  }
+  function check(text, key) {
+    const el = dc('input', { type: 'checkbox', style: 'width:auto;flex:none;margin:0' }); el.checked = !!B.opt[key]; el.addEventListener('change', e => { B.opt[key] = e.target.checked; B.preview = null; });
+    return dc('label', { style: mono + 'font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center' }, el, text);
+  }
+
+  async function load() {
+    try { B.data = await call('GET', '/api/behavior/overview'); B.err = null; if (!B.col.key && B.data.behaviors.length) B.col.key = B.data.behaviors[0].key; if (!B.opt.behaviors) B.opt.behaviors = B.data.behaviors.filter(b => b.enabled).map(b => b.key); }
+    catch (e) { B.err = e.message; }
+    B.loaded = true; render();
+  }
+  async function loadList() {
+    try { const q = new URLSearchParams({ page: B.f.page }); if (B.col.key) q.set('profile', B.col.key); if (B.f.review) q.set('review', B.f.review); if (B.f.qc) q.set('qc', B.f.qc); B.list = await call('GET', '/api/behavior/examples?' + q); } catch (e) { B.err = e.message; }
+    render();
+  }
+  function run(name, fn, after) {
+    return async () => {
+      if (B.busy) return; B.busy = name; B.err = null; B.msg = null; render();
+      try { await fn(); } catch (e) { B.err = e.message; }
+      B.busy = ''; await load(); if (B.tab === 'collect') await loadList(); if (after) after();
+    };
+  }
+  const go = tab => { B.tab = tab; B.err = null; B.msg = null; if (tab === 'collect') loadList(); else render(); };
+  const cur = () => B.data && B.data.behaviors.find(b => b.key === B.col.key);
+
+  // ── Steps bar ───────────────────────────────────────────────────────────────
+  function stepsBar() {
+    const steps = [['behaviors', '1 · Behaviors'], ['collect', '2 · Collect'], ['preprocess', '3 · Preprocess'], ['train', '4 · Train']];
+    return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
+      btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
+  }
+
+  // ── 1 · Behaviors ───────────────────────────────────────────────────────────
+  function behaviorsTab() {
+    const d = B.data; if (!d) return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…');
+    const total = d.behaviors.reduce((n, b) => n + (b.counts.approved || 0), 0);
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'HOW THE MODEL BEHAVES'),
+        hint('Each behavior is one mode of the model (chat, code, reasoning…). Its system prompt is written into every training example for that mode, so the model learns to act that way. At run time the same prompt must be sent, or the learned behavior will not trigger. ' + num(total) + ' approved example(s) across all behaviors.'),
+        dc('div', { style: 'display:flex;flex-direction:column;gap:10px' }, ...d.behaviors.map(behaviorCard)),
+        B.newB ? newBehaviorForm() : btn('+ New behavior', 'btn-sm btn-cyan', () => { B.newB = { key: '', name: '', system_prompt: '', requires_expert: false }; render(); })));
+  }
+  function behaviorCard(b) {
+    const e = B.edit[b.key] || {}, c = b.counts, appr = c.approved || 0, pct = Math.min(100, Math.round(100 * appr / Math.max(1, b.target_examples)));
+    const set = (k, v) => { B.edit[b.key] = { ...(B.edit[b.key] || {}), [k]: v }; };
+    const dirty = Object.keys(e).length > 0;
+    return dc('div', { style: 'padding:12px;border:1px solid var(--border);border-radius:6px;opacity:' + (b.enabled ? 1 : .55) },
+      row(dc('span', { style: mono + 'font-size:12px;font-weight:700;color:var(--text)' }, b.name), pill(b.key, 'var(--text3)'),
+        b.requires_expert && pill('NEEDS EXPERT SIGN-OFF', 'var(--yellow,#fbbf24)'), !b.enabled && pill('DISABLED', 'var(--text3)')),
+      hint(b.description),
+      label('SYSTEM PROMPT'), textarea(3, e.system_prompt !== undefined ? e.system_prompt : b.system_prompt, v => set('system_prompt', v)),
+      dc('div', { style: 'margin-top:8px;height:5px;background:var(--panel);border-radius:3px;overflow:hidden' }, dc('div', { style: `height:100%;width:${pct}%;background:var(--cyan,#00CFFF)` })),
+      dc('div', { style: mono + 'font-size:9px;color:var(--text3);margin-top:4px' }, `${num(appr)} approved of ${num(b.target_examples)} target · ${num(c.pending)} awaiting review · ${num(c.rejected)} rejected`),
+      row(dirty && btn('Save changes', 'btn-sm btn-cyan', run('Saving', async () => { await call('PUT', '/api/behavior/profiles/' + b.key, B.edit[b.key]); delete B.edit[b.key]; B.msg = 'Saved. Rebuild datasets to use the new prompt.'; })),
+        btn(b.enabled ? 'Disable' : 'Enable', 'btn-sm btn-muted', run('Saving', async () => { await call('PUT', '/api/behavior/profiles/' + b.key, { enabled: !b.enabled }); })),
+        btn('Add examples →', 'btn-sm btn-muted', () => { B.col.key = b.key; go('collect'); }),
+        btn('Delete', 'btn-sm btn-muted', run('Deleting', async () => { if (!confirm('Delete behavior "' + b.name + '"?')) return; await call('DELETE', '/api/behavior/profiles/' + b.key); }))));
+  }
+  function newBehaviorForm() {
+    const n = B.newB;
+    return dc('div', { style: 'margin-top:12px;padding:12px;border:1px dashed var(--border);border-radius:6px' },
+      label('KEY (lowercase, e.g. legal_summary)'), textInput(n.key, v => n.key = v.toLowerCase()),
+      label('NAME'), textInput(n.name, v => n.name = v),
+      label('SYSTEM PROMPT'), textarea(3, n.system_prompt, v => n.system_prompt = v),
+      row(dc('label', { style: mono + 'font-size:10px;color:var(--text2);display:flex;gap:6px' }, dc('input', { type: 'checkbox', style: 'width:auto;flex:none;margin:0', onChange: e => n.requires_expert = e.target.checked }), 'Safety-critical: examples need individual expert sign-off')),
+      row(btn('Create', 'btn-sm btn-cyan', run('Creating', async () => { await call('POST', '/api/behavior/profiles', n); B.newB = null; })), btn('Cancel', 'btn-sm btn-muted', () => { B.newB = null; render(); })));
+  }
+
+  // ── 2 · Collect ─────────────────────────────────────────────────────────────
+  function collectTab() {
+    const d = B.data; if (!d) return dc('div', {}, 'Loading…');
+    const pick = select(d.behaviors.map(b => [b.key, b.name]), B.col.key, v => { B.col.key = v; B.f.page = 0; loadList(); });
+    const b = cur();
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'COLLECT EXAMPLES'),
+        hint('Pick the behavior these examples teach. Every example is checked on entry: alternating turns, a real answer, no keys or tokens. New examples wait for your approval. Only approved examples are trained on.'),
+        row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Behavior'), pick),
+        b && b.requires_expert && note('This behavior needs expert sign-off. Only a qualified reviewer should approve examples here; bulk approval is turned off.', 'var(--yellow,#fbbf24)'),
+        label('WRITE ONE'), textarea(2, B.col.prompt, v => B.col.prompt = v, 'What the user asks'),
+        dc('div', { style: 'height:6px' }), textarea(5, B.col.response, v => B.col.response = v, 'The ideal answer in this behavior'),
+        row(btn('Save example', 'btn-sm btn-cyan', run('Saving', async () => { await call('POST', '/api/behavior/examples', { profile_key: B.col.key, prompt: B.col.prompt, response: B.col.response }); B.col.prompt = ''; B.col.response = ''; B.msg = 'Example saved.'; }), !!B.busy)),
+        label('IMPORT A FILE'), hint('.jsonl, .json or .csv. Each row: {"prompt","response"} or {"messages":[...]}. CSV needs prompt and response columns.'),
+        row(dc('input', { type: 'file', accept: '.jsonl,.json,.csv', id: 'bl-file', style: mono + 'font-size:10px' }),
+          btn('Import', 'btn-sm btn-cyan', run('Importing', async () => {
+            const f = document.getElementById('bl-file').files[0]; if (!f) throw new Error('Choose a file first.');
+            const fd = new FormData(); fd.append('profile_key', B.col.key); fd.append('file', f);
+            const o = await call('POST', '/api/behavior/import', fd, true);
+            B.msg = `${o.added} added of ${o.rows} rows. ${o.duplicates} duplicate, ${o.unreadable} unreadable, ${o.failed_checks} failed the checks.`;
+          }), !!B.busy)),
+        label('PULL FROM DATA COLLECTION'), recordsPuller()),
+      listCard());
+  }
+  function recordsPuller() {
+    if (!B.col.domains) { call('GET', '/api/behavior/record-domains').then(x => { B.col.domains = x; if (B.tab === 'collect') render(); }).catch(() => { B.col.domains = []; }); return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…'); }
+    if (!B.col.domains.length) return hint('No approved records in Data Collection yet.');
+    if (!B.col.domain) B.col.domain = B.col.domains[0].domain;
+    return row(select(B.col.domains.map(x => [x.domain, `${x.domain} (${x.count})`]), B.col.domain, v => B.col.domain = v),
+      btn('Copy into this behavior', 'btn-sm btn-cyan', run('Importing', async () => { const o = await call('POST', '/api/behavior/import-records', { profile_key: B.col.key, domain: B.col.domain }); B.msg = `${o.added} added of ${o.rows}. ${o.duplicates} already here.`; }), !!B.busy));
+  }
+  function exRow(x) {
+    const m = x.messages || [];
+    return dc('div', { style: 'padding:10px;border:1px solid var(--border);border-radius:6px' },
+      row(pill(x.qc_status.toUpperCase(), COLORS[x.qc_status] || 'var(--text3)'), pill(x.review_status.toUpperCase(), x.review_status === 'approved' ? 'var(--cyan,#00CFFF)' : 'var(--text3)'), pill(x.source, 'var(--text3)')),
+      ...m.slice(0, 2).map(t => dc('div', { style: mono + 'font-size:10px;line-height:1.6;color:' + (t.role === 'user' ? 'var(--text)' : 'var(--text2)') + ';white-space:pre-wrap;margin:3px 0' }, (t.role === 'user' ? 'USER  ' : 'MODEL ') + String(t.content).slice(0, 400) + (String(t.content).length > 400 ? '…' : ''))),
+      m.length > 2 && hint(`+ ${m.length - 2} more turn(s)`),
+      ...(x.qc_flags || []).map(f => dc('div', { style: mono + `font-size:9px;color:${f.level === 'error' ? 'var(--red,#f87171)' : 'var(--yellow,#fbbf24)'}` }, '• ' + f.message)),
+      row(x.qc_status !== 'failed' && x.review_status !== 'approved' && btn('Approve', 'btn-sm btn-cyan', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'approved' }))),
+        x.review_status !== 'rejected' && btn('Reject', 'btn-sm btn-muted', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'rejected' }))),
+        x.review_status !== 'pending' && btn('Reset', 'btn-sm btn-muted', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'pending' }))),
+        btn('Delete', 'btn-sm btn-muted', run('Deleting', () => call('DELETE', '/api/behavior/examples/' + x.id)))));
+  }
+  function listCard() {
+    const l = B.list, b = cur(), f = (k, opts) => select(opts, B.f[k], v => { B.f[k] = v; B.f.page = 0; loadList(); });
+    return card(dc('div', { className: 'card-label' }, 'REVIEW QUEUE', l ? ` (${l.total})` : ''),
+      row(f('review', [['', 'Any decision'], ['pending', 'Awaiting review'], ['approved', 'Approved'], ['rejected', 'Rejected']]), f('qc', [['', 'Any check result'], ['passed', 'Passed'], ['review', 'Warnings'], ['failed', 'Failed']]),
+        b && !b.requires_expert && btn('Approve all that passed', 'btn-sm btn-cyan', run('Approving', async () => { const o = await call('POST', '/api/behavior/approve-passed', { profile_key: b.key }); B.msg = o.approved + ' approved.'; }), !!B.busy)),
+      !l ? dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…')
+        : !l.items.length ? dc('div', { style: mono + 'font-size:10px;color:var(--text3);padding:20px;text-align:center' }, 'Nothing here yet.')
+          : dc('div', { style: 'display:flex;flex-direction:column;gap:10px' }, ...l.items.map(exRow)),
+      l && l.total > l.page_size && row(btn('← Previous', 'btn-sm btn-muted', () => { B.f.page = Math.max(0, B.f.page - 1); loadList(); }, B.f.page === 0),
+        dc('span', { style: mono + 'font-size:9px;color:var(--text3)' }, `${B.f.page * l.page_size + 1}-${Math.min((B.f.page + 1) * l.page_size, l.total)} of ${l.total}`),
+        btn('Next →', 'btn-sm btn-muted', () => { B.f.page++; loadList(); }, (B.f.page + 1) * l.page_size >= l.total)));
+  }
+
+  // ── 3 · Preprocess ──────────────────────────────────────────────────────────
+  function preprocessTab() {
+    const d = B.data; if (!d) return dc('div', {}, 'Loading…');
+    const o = B.opt, pv = B.preview;
+    const behaviorChecks = d.behaviors.map(b => {
+      const el = dc('input', { type: 'checkbox', style: 'width:auto;flex:none;margin:0' }); el.checked = o.behaviors.includes(b.key);
+      el.addEventListener('change', e => { o.behaviors = e.target.checked ? [...o.behaviors, b.key] : o.behaviors.filter(k => k !== b.key); B.preview = null; });
+      return dc('label', { style: mono + 'font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center' }, el, `${b.name} (${num(b.counts.approved || 0)} approved)`);
+    });
+    const body = () => ({ behaviors: o.behaviors, epochs: B.train.epochs, options: { min_chars: o.min_chars, max_chars: o.max_chars, dedupe: o.dedupe, scrub_pii: o.scrub_pii, drop_secrets: o.drop_secrets, include_system: o.include_system, val_fraction: o.val_fraction, seed: o.seed } });
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'PREPROCESS'),
+        hint('Turns approved examples into the exact training file: checks them again, removes secrets, masks personal data, drops duplicates, adds each behavior\'s system prompt and holds back a test split. Preview first; nothing is saved until you build the dataset.'),
+        label('BEHAVIORS TO INCLUDE'), dc('div', { style: 'display:flex;gap:14px;flex-wrap:wrap' }, ...behaviorChecks),
+        label('CLEANING'), dc('div', { style: 'display:flex;gap:14px;flex-wrap:wrap' }, check('Remove duplicates', 'dedupe'), check('Mask personal data (emails, phones, cards, IDs)', 'scrub_pii'), check('Drop examples containing keys or tokens', 'drop_secrets'), check('Write system prompt into each example', 'include_system')),
+        row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Min answer chars'), dc('div', { style: 'width:80px' }, textInput(o.min_chars, v => { o.min_chars = +v; B.preview = null; }, '', 'number')),
+          dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Max chars'), dc('div', { style: 'width:90px' }, textInput(o.max_chars, v => { o.max_chars = +v; B.preview = null; }, '', 'number')),
+          dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Test split'), select([[0, 'None'], [0.05, '5%'], [0.1, '10%'], [0.2, '20%']], o.val_fraction, v => { o.val_fraction = +v; B.preview = null; })),
+        row(btn('Preview', 'btn-sm btn-cyan', run('Previewing', async () => { B.preview = await call('POST', '/api/behavior/preprocess', body()); }), !!B.busy || !o.behaviors.length)),
+        pv && previewCard(pv),
+        pv && row(dc('div', { style: 'flex:1;min-width:200px' }, textInput(B.dsName, v => B.dsName = v, 'Dataset name (optional)')),
+          btn('Build dataset', 'btn-sm btn-cyan', run('Building', async () => { const x = await call('POST', '/api/behavior/datasets', { ...body(), name: B.dsName }); B.train.ds = x.id; B.msg = `Dataset built: ${x.stats.train} training, ${x.stats.eval} test. Continue to Train.`; B.tab = 'train'; }), !!B.busy))),
+      datasetsCard());
+  }
+  function previewCard(pv) {
+    const s = pv.stats, dr = s.dropped;
+    const cell = (l, n, c) => dc('div', { style: 'text-align:center;min-width:64px' }, dc('div', { style: mono + `font-size:16px;font-weight:700;color:${c || 'var(--text)'}` }, num(n)), dc('div', { style: mono + 'font-size:8px;color:var(--text3)' }, l));
+    return dc('div', { style: 'margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:6px' },
+      dc('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' }, cell('IN', s.input), cell('KEPT', s.kept, 'var(--green,#4ade80)'), cell('TRAIN', s.train, 'var(--cyan,#00CFFF)'), cell('TEST', s.eval), cell('≈ TOKENS', s.approxTokens), cell('MASKED', s.scrubbed, 'var(--yellow,#fbbf24)')),
+      hint(`Dropped: ${dr.invalid} failed checks · ${dr.duplicate} duplicates · ${dr.same_prompt} same question with a different answer (first kept) · ${dr.no_behavior} missing behavior.`),
+      pv.plan.warning && note(pv.plan.warning, 'var(--yellow,#fbbf24)'),
+      label('FIRST EXAMPLE AS IT WILL BE TRAINED'),
+      dc('pre', { style: mono + 'font-size:9px;line-height:1.5;white-space:pre-wrap;max-height:220px;overflow:auto;padding:8px;background:var(--panel);border-radius:4px;color:var(--text2)' }, pv.sample[0] ? JSON.stringify(pv.sample[0], null, 2) : '(none)'));
+  }
+  function datasetsCard() {
+    const ds = (B.data && B.data.datasets) || [];
+    return card(dc('div', { className: 'card-label' }, 'BUILT DATASETS'),
+      !ds.length ? hint('None yet. Preview above, then Build dataset.') : dc('div', { style: 'display:flex;flex-direction:column;gap:8px' }, ...ds.map(x => dc('div', { style: 'padding:10px;border:1px solid var(--border);border-radius:6px' },
+        row(dc('span', { style: mono + 'font-size:11px;font-weight:700' }, x.name), pill(x.job_id ? 'TRAINING JOB CREATED' : 'READY', x.job_id ? 'var(--cyan,#00CFFF)' : 'var(--green,#4ade80)')),
+        hint(`${num(x.stats.train)} train · ${num(x.stats.eval)} test · ≈${num(x.stats.approxTokens)} tokens · ${x.behaviors.join(', ')} · ${new Date(x.created_at).toLocaleString()}`),
+        row(!x.job_id && btn('Train on this →', 'btn-sm btn-cyan', () => { B.train.ds = x.id; go('train'); }),
+          btn('Download train.jsonl', 'btn-sm btn-muted', () => window.open(base() + `/api/behavior/datasets/${x.id}/download/train`)),
+          x.stats.eval > 0 && btn('Download test.jsonl', 'btn-sm btn-muted', () => window.open(base() + `/api/behavior/datasets/${x.id}/download/eval`)),
+          !x.job_id && btn('Delete', 'btn-sm btn-muted', run('Deleting', async () => { await call('DELETE', '/api/behavior/datasets/' + x.id); }))))))); 
+  }
+
+  // ── 4 · Train ───────────────────────────────────────────────────────────────
+  function trainTab() {
+    const d = B.data; if (!d) return dc('div', {}, 'Loading…');
+    const ready = d.datasets.filter(x => !x.job_id), ds = d.datasets.find(x => x.id === B.train.ds) || ready[0];
+    const t = d.tiers[B.train.tier];
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'TRAIN'),
+        hint('Training uses LoRA fine-tuning on a rented RunPod GPU, the same path as Training Jobs. This step creates the job with your dataset attached; you pick the GPU and start it in Training Jobs. Ultra is multimodal and trains from the Ultra Data tab.'),
+        !ready.length ? note('No dataset is waiting. Build one in Preprocess.', 'var(--yellow,#fbbf24)') : dc('div', {},
+          label('DATASET'), select(ready.map(x => [x.id, `${x.name} · ${num(x.stats.train)} train`]), ds.id, v => { B.train.ds = v; render(); }),
+          label('MODEL'), select([['flash', 'NexGen Flash'], ['pro', 'NexGen Pro']], B.train.tier, v => { B.train.tier = v; render(); }),
+          hint(t ? `Base ${t.base_model} · ${t.gpu} · LoRA rank ${t.lora_r} · learning rate ${t.lr}` : ''),
+          label('EPOCHS (for the estimate)'), dc('div', { style: 'width:90px' }, textInput(B.train.epochs, v => B.train.epochs = +v, '', 'number')),
+          hint('The GPU run reads epochs, learning rate and LoRA rank from the tier\'s config file in training/ (config_' + B.train.tier + '.yaml). These numbers are recorded on the job and used for the estimate; edit the config file to change the run itself.'),
+          ds.stats.train < 100 && note('Under 100 training examples is enough to test the pipeline, not to change behavior reliably.', 'var(--yellow,#fbbf24)'),
+          row(btn('Create training job', 'btn-sm btn-cyan', run('Creating job', async () => { B.trained = await call('POST', `/api/behavior/datasets/${ds.id}/train`, { tier: B.train.tier, epochs: B.train.epochs }); B.msg = 'Job created. ' + B.trained.next; }), !!B.busy))),
+        B.trained && dc('div', { style: 'margin-top:12px' }, hint(`Job ${B.trained.job_id} · ${B.trained.tier} · ≈${num(B.trained.plan.steps)} optimizer steps over ${B.trained.plan.epochs} epoch(s) · ≈${num(B.trained.plan.trainTokens)} training tokens.`),
+          row(btn('Open Training Jobs →', 'btn-sm btn-cyan', () => { if (typeof state !== 'undefined') { state.module = 'training'; } if (typeof renderNav === 'function') renderNav(); render(); })))),
+      card(dc('div', { className: 'card-label' }, 'AFTER TRAINING'),
+        hint('1. Run the held-out test file against the new model. 2. Serve it with the same system prompts you trained with. 3. Check it in Test Chat before pointing anything at it. A behavior only appears when the matching system prompt is sent.')));
+  }
+
+  window.renderBehaviorLab = function renderBehaviorLab() {
+    if (!B.loaded) { B.loaded = true; load(); }
+    const c = dc('div', {});
+    c.append(modHeader('BEHAVIOR LAB', 'Collect · Preprocess · Train'));
+    if (B.err) c.append(note(B.err, 'var(--red,#f87171)'));
+    if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
+    if (B.busy) c.append(hint(B.busy + '…'));
+    c.append(stepsBar(), B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    return c;
+  };
+})();

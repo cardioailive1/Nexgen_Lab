@@ -1592,3 +1592,53 @@ model AgentToolAudit {
   @@index([organizationId, createdAt])
   @@map("agent_tool_audit")
 }
+
+// ── Behavior Lab: how each model mode behaves, the examples that teach it, and the datasets built from them ──
+model BehaviorProfile {
+  id             String   @id @default(cuid())
+  key            String   @unique
+  name           String
+  description    String   @default("") @db.Text
+  systemPrompt   String   @map("system_prompt") @db.Text
+  requiresExpert Boolean  @default(false) @map("requires_expert")   // safety-critical: bulk approval is disabled
+  enabled        Boolean  @default(true)
+  targetExamples Int      @default(300) @map("target_examples")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("behavior_profiles")
+}
+
+model BehaviorExample {
+  id           String   @id @default(cuid())
+  profileKey   String   @map("profile_key")
+  messages     Json
+  source       String   @default("manual")   // manual | import | record
+  sourceRef    String?  @map("source_ref")
+  contentHash  String   @map("content_hash")
+  qcStatus     String   @default("unchecked") @map("qc_status")   // passed | review | failed
+  qcFlags      Json?    @map("qc_flags")
+  reviewStatus String   @default("pending") @map("review_status") // pending | approved | rejected
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([profileKey, reviewStatus])
+  @@index([contentHash])
+  @@map("behavior_examples")
+}
+
+model BehaviorDataset {
+  id          String   @id @default(cuid())
+  name        String
+  profileKeys Json     @map("profile_keys")
+  options     Json
+  stats       Json
+  trainKey    String   @map("train_key")
+  evalKey     String?  @map("eval_key")
+  persistent  Boolean  @default(false)
+  jobId       String?  @map("job_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("behavior_datasets")
+}
