@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>NexGen Frontier Lab · Corverxis Technologies</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script>try{if(localStorage.getItem("nxTheme")==="light")document.documentElement.setAttribute("data-theme","light")}catch(e){}</script>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -298,6 +299,179 @@ main{flex:1;overflow-y:auto;padding:28px}
 .section-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
 .sys-pill{font-family:var(--mono);font-size:9px;color:var(--text3);background:var(--panel);padding:7px 10px;border-radius:4px;line-height:1.6;margin-bottom:12px}
 .empty-state{font-family:var(--mono);font-size:11px;color:var(--text3);text-align:center;padding-top:50px}
+</style>
+<style id="nx-skin">
+/* ══ NexGen Frontier Lab — brand skin (navy #001A30 + cyan #00C8FF), dark + light ══ */
+:root{
+  --navy:#001A30;--navy2:#00223D;--navy3:#032B4A;--navy4:#033257;
+  --bg:#00223D;--card:#032B4A;--panel:#001A30;--field:#001A30;
+  --border:rgba(0,200,255,.13);--border2:rgba(0,200,255,.24);
+  --cyan:#00C8FF;--cyan2:#00A9D6;--cyan-glow:rgba(0,200,255,.18);
+  --accent:#00C8FF;--accent-ink:#001A30;--a2:rgba(0,200,255,.1);
+  --text:#FFFFFF;--text2:#B7CCDC;--text3:#8FB0C9;
+  --green:#4FD6A5;--amber:#FFC85C;--red:#FF8A8A;--purple:#B9A2FF;
+  --sans:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --display:'Plus Jakarta Sans','Inter',system-ui,sans-serif;
+  --code:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --mono:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;   /* the Lab used mono for all UI text; data and code keep --code below */
+  --shadow:0 1px 0 rgba(0,200,255,.05),0 10px 30px rgba(0,10,24,.28);
+  color-scheme:dark;
+}
+html[data-theme="light"]{
+  --bg:#E8F2F9;--card:#FFFFFF;--panel:#F2F8FC;--field:#F7FCFE;
+  --border:#CBE2EF;--border2:#A9D0E4;
+  --cyan:#0089B3;--cyan2:#006E91;--cyan-glow:rgba(0,150,199,.14);
+  --accent:#0096C7;--accent-ink:#FFFFFF;--a2:rgba(0,150,199,.1);
+  --text:#001A30;--text2:#2F4C66;--text3:#56708A;
+  --green:#0B7A55;--amber:#8A5A00;--red:#B42318;--purple:#5B3FC4;
+  --shadow:0 1px 2px rgba(0,26,48,.06),0 8px 24px rgba(0,26,48,.07);
+  color-scheme:light;
+}
+/* sidebar + top bar stay navy in both themes */
+#sidebar,.nx-top{--text:#FFFFFF;--text2:#B7CCDC;--text3:#8FB0C9;--border:rgba(0,200,255,.13);--border2:rgba(0,200,255,.24);--cyan:#00C8FF;--accent:#00C8FF;--accent-ink:#001A30;--a2:rgba(0,200,255,.1);--panel:#001A30;--green:#4FD6A5;--red:#FF8A8A;--purple:#B9A2FF}
+
+html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+body{font-family:var(--sans);font-size:15px;line-height:1.5;background:var(--bg);color:var(--text)}
+code,pre,.code-editor,.run-output,.record-msg,.trace-table td.mono,[class*="mono"]{font-family:var(--code)!important}
+::selection{background:rgba(0,200,255,.3);color:#fff}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(0,200,255,.24);border-radius:8px}::-webkit-scrollbar-thumb:hover{background:rgba(0,200,255,.42)}
+*{scrollbar-width:thin;scrollbar-color:rgba(0,200,255,.28) transparent}
+
+/* ── Shell: navy sidebar + column with slim top bar ── */
+#sidebar{width:252px;background:var(--navy);border-right:1px solid var(--border)}
+.nx-col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.nx-top{height:64px;flex:none;display:flex;align-items:center;gap:14px;padding:0 28px;background:var(--navy);border-bottom:1px solid var(--border);position:relative}
+.nx-top::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,rgba(0,200,255,.5),transparent);pointer-events:none}
+.nx-crumb{font-size:13.5px;color:var(--text2);display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nx-crumb b{color:#fff;font-weight:600}
+.nx-crumb i{font-style:normal;color:var(--text3)}
+.nx-top-r{margin-left:auto;display:flex;align-items:center;gap:10px}
+.nx-pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text2);padding:6px 12px;border:1px solid var(--border);border-radius:999px}
+.nx-tbtn{width:38px;height:38px;border-radius:10px;border:1px solid var(--border2);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;transition:all .15s}
+.nx-tbtn:hover{border-color:var(--accent);box-shadow:0 0 18px rgba(0,200,255,.28);color:var(--accent)}
+main{padding:34px 40px 48px;background:var(--bg)}
+main>div{max-width:1480px}
+
+/* ── Sidebar ── */
+.sidebar-brand{padding:0 20px;height:64px;display:flex;align-items:center;border-bottom:1px solid var(--border)}
+.sidebar-brand>div:first-child{margin:0!important;gap:12px!important}
+.sidebar-brand svg{width:38px;height:38px;filter:drop-shadow(0 0 10px rgba(0,200,255,.35))}
+.sidebar-brand .brand-name{font-family:var(--display);font-weight:800;font-size:19px;letter-spacing:-.01em;color:#fff}
+.sidebar-brand .brand-sub{font-family:var(--code);font-size:9px;letter-spacing:.3em;color:#6F9CBD;margin-top:4px}
+.brand-co{display:none}
+nav{padding:8px 12px 12px}
+.nx-grp{font-family:var(--code);font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:#6F9CBD;padding:16px 10px 6px}
+.nav-item{border-left:0;border-radius:10px;padding:9px 10px;font-family:var(--sans);font-size:14px;letter-spacing:0;color:#A9C2D6;position:relative;margin-bottom:1px}
+.nav-item:hover{background:rgba(0,200,255,.07);color:#fff}
+.nav-item.active{background:rgba(0,200,255,.14);color:#fff;font-weight:600}
+.nav-item.active::before{content:'';position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:#00C8FF;box-shadow:0 0 12px rgba(0,200,255,.7)}
+.nav-icon{width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;background:rgba(0,200,255,.07);color:#7FD9F5;flex:none}
+.nav-item.active .nav-icon{background:rgba(0,200,255,.22);color:#00C8FF}
+.sidebar-footer{padding:12px 20px;font-family:var(--sans);font-size:11.5px;color:var(--text3)}
+.conn-badge{font-family:var(--sans);font-size:12px}
+.user-chip{padding:12px 16px}
+.user-name{font-family:var(--sans);font-size:13px}
+.user-role{font-family:var(--code);font-size:9.5px}
+
+/* ── Page header ── */
+.mod-eyebrow{font-family:var(--code);font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--cyan);margin-bottom:8px}
+.mod-title{font-family:var(--display);font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.15;margin-bottom:26px;color:var(--text)}
+
+/* ── Cards ── */
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px 24px;box-shadow:var(--shadow);margin-bottom:16px}
+.grid-4 .card,.grid-2 .card,.grid-2-wide .card{margin-bottom:0}
+.card-label{font-family:var(--code);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--text3);margin-bottom:16px}
+.stat-val{font-family:var(--display);font-size:34px;font-weight:800;letter-spacing:-.02em}
+.stat-sub{font-size:12px}
+.grid-4{gap:16px}.grid-2,.grid-2-wide{gap:18px}
+@media(max-width:1100px){.grid-4{grid-template-columns:repeat(2,1fr)}.grid-2,.grid-2-wide{grid-template-columns:1fr}}
+
+/* ── Buttons ── */
+.btn{font-family:var(--sans);font-size:13px;font-weight:600;letter-spacing:0;padding:8px 16px;border-radius:10px;transition:all .15s}
+.btn-sm{font-size:12px;padding:5px 12px;border-radius:8px}
+.btn-cyan{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);box-shadow:0 0 0 rgba(0,200,255,0)}
+.btn-cyan:hover:not(:disabled){background:var(--accent);filter:brightness(1.08);box-shadow:0 0 18px rgba(0,200,255,.35)}
+.btn-green{background:rgba(79,214,165,.14);color:var(--green);border-color:rgba(79,214,165,.4)}
+.btn-amber{background:rgba(255,200,92,.14);color:var(--amber);border-color:rgba(255,200,92,.4)}
+.btn-red{background:rgba(255,138,138,.14);color:var(--red);border-color:rgba(255,138,138,.4)}
+.btn-muted{background:transparent;color:var(--text2);border-color:var(--border2)}
+.btn-muted:hover:not(:disabled){border-color:var(--accent);color:var(--text);background:var(--a2)}
+.btn-green:hover:not(:disabled),.btn-amber:hover:not(:disabled),.btn-red:hover:not(:disabled){filter:brightness(1.12)}
+
+/* ── Fields ── */
+input,select,textarea{font-family:var(--sans);font-size:13.5px;background:var(--field);color:var(--text);border:1px solid var(--border2);border-radius:10px;padding:9px 12px}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(0,200,255,.16)}
+input::placeholder,textarea::placeholder{color:#7C9BB3}
+input[type=checkbox],input[type=radio]{accent-color:var(--accent);width:auto}
+select option{background:var(--card);color:var(--text)}
+.field-label{font-family:var(--code);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--text3);margin-bottom:6px}
+.code-editor,.run-output{font-family:var(--code);font-size:12.5px;background:var(--navy);color:#D7EAF6;border:1px solid var(--border2);border-radius:12px}
+
+/* ── Chips, tabs, rows ── */
+.tag{font-family:var(--sans);font-size:11.5px;font-weight:600;padding:2px 10px;border-radius:999px}
+.tier-tab,.mode-tab{font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:0;padding:6px 14px;border-radius:999px;color:var(--text2);border-color:var(--border2)}
+.tier-tab:hover,.mode-tab:hover{color:var(--text);border-color:var(--accent)}
+.mode-tab.active,.tier-tab.active-flash{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.record-row:hover,.run-row:hover,.trace-table tr:hover td{background:var(--a2)}
+.record-row.selected{background:rgba(0,200,255,.14)}
+.record-id,.job-name,.member-name{font-family:var(--sans);font-size:13px}
+.record-msg{font-size:12px}
+.job-card{border-radius:12px;background:var(--panel);padding:12px 14px}
+.job-meta,.member-role,.member-status,.run-row,.search-dist{font-family:var(--sans);font-size:12px}
+.msg-role,.group-label{font-family:var(--code);font-size:10.5px}
+.domain-label{font-family:var(--sans);font-size:12.5px;width:150px}
+.domain-count,.domain-row .domain-count{font-family:var(--sans);font-size:12px;width:34px}
+.domain-bar-bg{height:7px;border-radius:6px}.domain-bar-fill{border-radius:6px}
+.trace-table{font-family:var(--sans);font-size:12.5px}
+.trace-table th{font-family:var(--code);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase}
+.metric-chip{font-family:var(--sans);font-size:12px;border-radius:999px;padding:3px 10px}
+.member-avatar,.user-avatar{font-family:var(--display)}
+.sys-pill,.tier-box,.tier-box-name,.tier-box-meta,.empty-state{font-family:var(--sans)}
+.empty-state{font-size:13.5px}.tier-box-meta{font-size:12px}
+.score,.score-denom{font-family:var(--display)}
+.perm-lock{font-family:var(--sans);font-size:12px}
+
+/* ── Legibility: lift tiny inline sizes (JS-built views) ── */
+main [style*="font-size:7px"],main [style*="font-size:8px"]{font-size:10.5px!important}
+main [style*="font-size:9px"]{font-size:11.5px!important}
+main [style*="font-size:10px"]{font-size:12.5px!important}
+main [style*="font-size:11px"]{font-size:13px!important}
+main [style*="font-size:12px"]{font-size:13.5px!important}
+main [style*="font-size:13px"]{font-size:14px!important}
+main pre,main code,main [style*="white-space:pre"]{font-family:var(--code)!important}
+
+/* ── Login screen: same brand, softer ── */
+.login-card{border-radius:20px;box-shadow:0 20px 60px rgba(0,10,24,.5)}
+.login-input-style{border-radius:10px;padding:10px 12px;font-family:var(--sans);font-size:13.5px}
+.login-tab{font-family:var(--sans);font-size:13px}
+.login-feature-item{border-radius:12px}
+.login-brand-text .brand-name{font-family:var(--display);font-weight:800;letter-spacing:.04em}
+
+/* ── Light theme ── */
+html[data-theme="light"] :is(input,select,textarea){background:var(--field);color:var(--text);border-color:var(--border2)}
+html[data-theme="light"] .code-editor,html[data-theme="light"] .run-output{background:#0B2238;color:#D7EAF6}
+html[data-theme="light"] .btn-cyan{color:#fff}
+html[data-theme="light"] .btn-green{color:#0B7A55;background:rgba(11,122,85,.1);border-color:rgba(11,122,85,.4)}
+html[data-theme="light"] .btn-amber{color:#8A5A00;background:rgba(138,90,0,.1);border-color:rgba(138,90,0,.4)}
+html[data-theme="light"] .btn-red{color:#B42318;background:rgba(180,35,24,.08);border-color:rgba(180,35,24,.4)}
+html[data-theme="light"] .tag,html[data-theme="light"] .domain-label,html[data-theme="light"] .job-name,html[data-theme="light"] .tier-box-name{filter:brightness(.62) saturate(1.35)}
+html[data-theme="light"] .record-row.selected{background:rgba(0,150,199,.12)}
+html[data-theme="light"] .tier-tab,html[data-theme="light"] .mode-tab{color:var(--text2)}
+html[data-theme="light"] .mode-tab.active,html[data-theme="light"] .tier-tab.active-flash{color:#fff}
+html[data-theme="light"] main [style*="color:#7A9CC4"],html[data-theme="light"] main [style*="color:#8BAFC8"]{color:var(--text2)!important}
+html[data-theme="light"] main [style*="color:#00CFFF"],html[data-theme="light"] main [style*="color:#00C8FF"]{color:#007DA6!important}
+html[data-theme="light"] main [style*="color:#fff"],html[data-theme="light"] main [style*="color:#FFF"]{color:var(--text)!important}
+html[data-theme="light"] main [style*="background:#0A1628"],html[data-theme="light"] main [style*="background:#060F1E"]{background:var(--panel)!important}
+
+/* ── Narrow screens: icon rail ── */
+@media(max-width:900px){
+  #sidebar{width:64px}
+  .sidebar-brand{padding:0 13px}.sidebar-brand .brand-name,.sidebar-brand .brand-sub,.nx-grp,.nav-item .nav-label,.sidebar-footer div+div,.user-info,.nx-crumb i,.nx-pill{display:none}
+  .nav-item{justify-content:center;padding:8px 0}.nav-item.active::before{left:-12px}
+  .user-chip{justify-content:center;padding:10px 0}
+  main{padding:22px 18px 40px}.nx-top{padding:0 16px}
+}
 </style>
 </head>
 <body>
@@ -602,7 +776,16 @@ main{flex:1;overflow-y:auto;padding:28px}
   </div>
 </aside>
 
-<main id="main-content"></main>
+<div class="nx-col">
+  <header class="nx-top">
+    <div class="nx-crumb"><span>NexGen Frontier Lab</span><i>/</i><b id="nxCrumb">Dashboard</b></div>
+    <div class="nx-top-r">
+      <span class="nx-pill" id="nxConn"><span class="live-dot" style="margin:0"></span>Connected</span>
+      <button class="nx-tbtn" id="themeBtn" onclick="toggleTheme()" title="Switch dark / light"><span id="themeIco">&#9728;</span></button>
+    </div>
+  </header>
+  <main id="main-content"></main>
+</div>
 
 <script src="/code-runner.js"></script>
 <script src="/ultra-data-ui.js"></script>
@@ -6257,15 +6440,30 @@ function renderAPIdev() {
 function renderNav(){
   const nav = document.getElementById('nav');
   nav.innerHTML = '';
-  NAV.forEach(n => {
-    const item = dc('button', {
-      className: 'nav-item' + (state.module===n.id?' active':''),
-      onClick: () => { setState({module:n.id}); }
-    },
-      dc('span', {className:'nav-icon'}, n.icon),
-      n.label
-    );
-    nav.append(item);
+  const GROUPS = [
+    ['Overview',      ['dashboard']],
+    ['Data',          ['collect','process','visiondata','visionreview','ultradata','behaviorlab','browser']],
+    ['Train & test',  ['training','testchat','experiments','regression','mlops']],
+    ['Build',         ['pipelines','rag','mcp','scripts','apidev','memory','documents','observability']],
+    ['Workspace',     ['team']],
+  ];
+  const placed = new Set(GROUPS.flatMap(g => g[1]));
+  const rest = NAV.filter(n => !placed.has(n.id)).map(n => n.id);
+  const groups = rest.length ? GROUPS.concat([['More', rest]]) : GROUPS;
+  groups.forEach(([title, ids]) => {
+    const items = ids.map(id => NAV.find(n => n.id === id)).filter(Boolean);
+    if (!items.length) return;
+    nav.append(dc('div', {className:'nx-grp'}, title));
+    items.forEach(n => {
+      nav.append(dc('button', {
+        className: 'nav-item' + (state.module===n.id?' active':''),
+        title: n.label,
+        onClick: () => { setState({module:n.id}); }
+      },
+        dc('span', {className:'nav-icon'}, n.icon),
+        dc('span', {className:'nav-label'}, n.label)
+      ));
+    });
   });
 
   // User chip + logout at bottom of sidebar
@@ -6296,6 +6494,7 @@ function renderNav(){
 
 function renderModule() {
   const m = document.getElementById('main-content');
+  const crumb = document.getElementById('nxCrumb'); const navItem = NAV.find(n => n.id === state.module); if (crumb && navItem) crumb.textContent = navItem.label;
   m.innerHTML = '';
   const views = {
     dashboard:     renderDashboard,
@@ -6355,6 +6554,14 @@ function render() {
 render();
 checkAuth().then(authed => { if (authed) loadData(); });
 setInterval(() => { if (state.currentUser) loadData(); }, 30000);
+</script>
+<script>
+function toggleTheme(){var h=document.documentElement,l=h.getAttribute('data-theme')!=='light';
+  if(l)h.setAttribute('data-theme','light');else h.removeAttribute('data-theme');
+  try{localStorage.setItem('nxTheme',l?'light':'dark')}catch(e){}syncThemeBtn()}
+function syncThemeBtn(){var l=document.documentElement.getAttribute('data-theme')==='light',i=document.getElementById('themeIco'),b=document.getElementById('themeBtn');
+  if(i)i.innerHTML=l?'&#9790;':'&#9728;';if(b)b.title=l?'Switch to dark mode':'Switch to light mode'}
+document.addEventListener('DOMContentLoaded',syncThemeBtn);
 </script>
 </body>
 </html>
