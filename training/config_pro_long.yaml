@@ -1,0 +1,40 @@
+# Pro (27B) fine-tuned for a longer context with YaRN.  STATUS: written, never run on real GPUs.
+# Read LONG_CONTEXT.md. Memory grows with sequence length: size it in Behavior Lab > Scale planner first.
+#
+# rope_scaling.factor = target context / the model's native context (read the native length on the model card).
+# 4.0 below is the usual case of 32,768 native -> 131,072. Change both numbers if the model card says otherwise.
+
+base_model: "Qwen/Qwen3.8-27B"
+
+train_file: "sample_data/train_example.jsonl"
+eval_file: "sample_data/eval_example.jsonl"
+output_dir: "checkpoints/nexgen-pro-long-v1"
+
+max_seq_len: 32768        # train on long documents; raise only after a short run fits in memory
+use_4bit: true
+
+rope_scaling:
+  rope_type: yarn
+  factor: 4.0
+  original_max_position_embeddings: 32768
+
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_regex: '.*language_model.*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)'
+
+assistant_only_loss: true
+chat_template_kwargs:
+  enable_thinking: false
+
+learning_rate: 0.00005
+num_train_epochs: 2
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+warmup_ratio: 0.03
+
+logging_steps: 5
+eval_steps: 25
+save_steps: 25
+save_total_limit: 2
+seed: 42

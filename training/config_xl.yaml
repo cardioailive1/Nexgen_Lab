@@ -1,0 +1,44 @@
+# Large open MoE, multi-GPU / multi-node LoRA with FSDP.  STATUS: written, never run on real GPUs.
+# Read CLUSTER_TRAINING.md first. Size the job in the Lab: Behavior Lab > Scale planner > "Large open MoE".
+#
+# Launch (every node):  bash launch_cluster.sh config_xl.yaml
+#
+# Before a real run, check on the cluster:
+#   - base_model: the exact Hugging Face repo id of an open MoE you are licensed to use (verify it exists).
+#   - fsdp_layer_cls: the decoder block class name (python inspect_modules.py), e.g. a "...DecoderLayer" class.
+#   - lora_target_regex: matches the attention projections (and, optionally, expert MLPs) of that model.
+#   - Run with --max-steps 5 first and watch memory on every GPU.
+
+base_model: "REPLACE/with-the-open-moe-repo-id"
+
+train_file: "sample_data/train_example.jsonl"
+eval_file: "sample_data/eval_example.jsonl"
+output_dir: "checkpoints/nexgen-xl-v1"
+
+max_seq_len: 8192
+use_4bit: false            # FSDP trains bf16 LoRA on sharded weights
+
+distributed: fsdp
+fsdp_layer_cls: "REPLACE_WITH_DecoderLayer_CLASS_NAME"
+
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+# Attention only is the safe start for a MoE: LoRA on every expert multiplies the adapter size.
+lora_target_regex: '.*\.self_attn\.(q_proj|k_proj|v_proj|o_proj)'
+
+assistant_only_loss: true
+chat_template_kwargs:
+  enable_thinking: false
+
+learning_rate: 0.00005
+num_train_epochs: 2
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+warmup_ratio: 0.03
+
+logging_steps: 5
+eval_steps: 50
+save_steps: 50
+save_total_limit: 2
+seed: 42

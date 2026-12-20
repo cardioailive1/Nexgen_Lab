@@ -41,7 +41,7 @@ const ARCHITECTURE = [
   { layer: 'Core', planned: 'Sparse MoE transformer, 1.8T parameters, 512 experts, 8 active per token.',
     actual: 'Ultra is a sparse MoE (30B total, about 3B active) fine-tuned with LoRA. Flash is 9B and Pro is 27B, both dense. The Lab cannot pretrain or host 1.8T parameters.', status: 'gap' },
   { layer: 'Context', planned: '10M-token hierarchical attention.',
-    actual: 'Serving context is set by NEXGEN_CONTEXT_TOKENS (8,192 by default). Longer contexts need a long-context checkpoint and GPU memory for the KV cache.', status: 'gap' },
+    actual: 'Chat context is set by NEXGEN_CONTEXT_TOKENS (8,192 by default). Hosted endpoints can be created with up to 131,072 tokens if the model and GPU allow it, and training/config_pro_long.yaml fine-tunes with YaRN scaling (written, not yet run on a GPU). 10M tokens is far beyond this.', status: 'gap' },
   { layer: 'Reasoning', planned: 'Extended thinking up to 100K tokens, search and self-critique.',
     actual: 'Extended thinking is live (budget up to 16,000 tokens, set per request). No tree search or self-critique loop.', status: 'partial' },
   { layer: 'Output', planned: 'One decoder for text, code, JSON, tool calls, image and audio tokens.',

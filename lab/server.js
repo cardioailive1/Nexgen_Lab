@@ -7713,7 +7713,7 @@ app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requ
     if (!weightsId && !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(modelRef)) return res.status(400).json({ error:'Choose a Hugging Face model id like "org/model-name", or an uploaded model.' });
     const gpuTypeId = String(req.body.gpu_type_id || '');
     if (!gpuTypeId) return res.status(400).json({ error:'gpu_type_id is required' });
-    const maxModelLen = [2048, 4096, 8192, 16384, 32768].includes(Number(req.body.max_model_len)) ? Number(req.body.max_model_len) : 8192;
+    const maxModelLen = [2048, 4096, 8192, 16384, 32768, 65536, 131072].includes(Number(req.body.max_model_len)) ? Number(req.body.max_model_len) : 8192;
     if (await prisma.modelEndpoint.findUnique({ where:{ organizationId_slug: { organizationId: req.params.orgId, slug } } })) return res.status(409).json({ error:`You already have an endpoint named "${slug}".` });
     const afford = await epCanAfford(req.params.orgId, gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
 
