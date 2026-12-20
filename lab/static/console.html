@@ -685,6 +685,7 @@ function openNexgenCfg(){
   setTimeout(nexgenTestConn,150);
 }
 </script>
+<script>try{var t=localStorage.getItem("nxTheme");if(t==="light")document.documentElement.setAttribute("data-theme","light")}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
 <style id="nx-skin">
@@ -1046,6 +1047,56 @@ a{color:var(--accent)}
   .rpanel{width:280px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* ── LIGHT THEME (toggle: html[data-theme="light"]) ── navy top bars stay navy, as in NexGen Study */
+html[data-theme="light"]{
+  --bg:#F2F7FC;--surface:#FFFFFF;--panel:#EAF2F9;--field:#FFFFFF;
+  --b:rgba(0,26,48,.10);--b2:rgba(0,26,48,.18);--b3:rgba(0,120,170,.5);
+  --text:#0B2238;--heading:#0B2238;--body:#2B4660;--dim:#46627C;--muted:#5C778F;
+  --accent:#0096C7;--accent-ink:#FFFFFF;--a2:rgba(0,150,199,.1);
+  --green:#12875F;--amber:#B07A00;--red:#C93C3C;--violet:#6B4FD6;
+  --shadow:0 1px 2px rgba(0,26,48,.06),0 8px 24px rgba(0,26,48,.08);--glow:0 4px 16px rgba(0,150,199,.3);
+  color-scheme:light}
+html[data-theme="light"] .topbar,html[data-theme="light"] .menubar{
+  --text:#fff;--body:#C9DAE7;--dim:#A9C2D6;--muted:#8FB0C9;--accent:#00C8FF;--accent-ink:#001A30;
+  --b:rgba(0,200,255,.12);--b2:rgba(0,200,255,.22);--b3:rgba(0,200,255,.42);--a2:rgba(0,200,255,.1);--glow:0 0 24px rgba(0,200,255,.28)}
+html[data-theme="light"] body{background:var(--bg);color:var(--text)}
+html[data-theme="light"] :is(.sidebar,.rpanel,.inp-area,.wb-left,.wb-right,.wb-toolbar,.main-tab-bar){background:var(--surface)}
+html[data-theme="light"] .main-tab:hover{background:rgba(0,150,199,.08);color:var(--text)}
+html[data-theme="light"] .main-tab.active{background:rgba(0,150,199,.12);color:#00678C;box-shadow:inset 0 0 0 1px rgba(0,150,199,.4)}
+html[data-theme="light"] :is(.sb-row:hover,.sb-q:hover,.wb-item:hover){background:rgba(0,150,199,.07)}
+html[data-theme="light"] :is(.sb-row.cur,.wb-item.active){background:rgba(0,150,199,.12)}
+html[data-theme="light"] .starter:hover,html[data-theme="light"] .pl-card:hover{background:var(--panel)}
+html[data-theme="light"] .e-title,html[data-theme="light"] .mcontent :is(h1,h2,h3,strong),html[data-theme="light"] .mt{color:var(--text)}
+html[data-theme="light"] .mcontent code{background:rgba(0,150,199,.1);color:#00678C}
+html[data-theme="light"] .msg.u .mcontent{color:var(--text)}
+html[data-theme="light"] .sg-lbl,html[data-theme="light"] .sb-sec,html[data-theme="light"] .ml{color:#5C778F}
+html[data-theme="light"] .tog{background:rgba(0,26,48,.1)}
+html[data-theme="light"] .tog.on{background:rgba(0,150,199,.35)}
+html[data-theme="light"] .tog.on::after{background:#0096C7;box-shadow:none}
+html[data-theme="light"] .send-btn:disabled{background:#CFDCE8}
+html[data-theme="light"] .ovl{background:rgba(0,26,48,.55)}
+html[data-theme="light"] .key-act-btn.primary,html[data-theme="light"] .wb-btn.active,html[data-theme="light"] .sb-new,html[data-theme="light"] .send-btn{color:#fff}
+html[data-theme="light"] .ent-card{background:var(--surface)!important}
+html[data-theme="light"] .ent-card-top{background:rgba(0,150,199,.05)!important}
+html[data-theme="light"] .ent-cta{background:rgba(0,150,199,.07)}
+/* hard-coded colours in markup / JS-built HTML */
+html[data-theme="light"] [style*="color:#D0E8FF"],html[data-theme="light"] [style*="color:#E8F2FB"],html[data-theme="light"] [style*="color:#F0F4F8"],html[data-theme="light"] [style*="color: #D0E8FF"]{color:var(--text)!important}
+html[data-theme="light"] [style*="color:#8BAFC8"],html[data-theme="light"] [style*="color:#7A9CC4"],html[data-theme="light"] [style*="color:#9FC2DE"]{color:var(--dim)!important}
+html[data-theme="light"] [style*="color:#4A6C84"],html[data-theme="light"] [style*="color:#3D5A80"],html[data-theme="light"] [style*="color:#4A6880"],html[data-theme="light"] [style*="color:#6B8CA6"],html[data-theme="light"] [style*="color:#6F9CBD"]{color:var(--muted)!important}
+html[data-theme="light"] [style*="color:#00CFFF"],html[data-theme="light"] [style*="color:#00C8FF"]{color:#007DA6!important}
+html[data-theme="light"] [style*="color:#00E87A"],html[data-theme="light"] [style*="color:#00E5A0"],html[data-theme="light"] [style*="color:#22D3A5"]{color:#0E7F58!important}
+html[data-theme="light"] [style*="color:#FFB830"],html[data-theme="light"] [style*="color:#FBBF24"]{color:#9A6A00!important}
+html[data-theme="light"] [style*="color:#F87171"],html[data-theme="light"] [style*="color:#FF6B6B"]{color:#C0392B!important}
+html[data-theme="light"] [style*="color:#9B79FF"],html[data-theme="light"] [style*="color:#8B5CF6"]{color:#5B3FC4!important}
+html[data-theme="light"] :is([style*="background:#0A1628"],[style*="background:#0B1725"],[style*="background:#0D1B2E"],[style*="background:#132840"],[style*="background: #0A1628"],[style*="background:#0D1E35"],[style*="background:#102438"]){background:var(--panel)!important}
+html[data-theme="light"] :is([style*="border:1px solid #1B3050"],[style*="border-color:#1B3050"],[style*="border-top:1px solid #1B3050"],[style*="border-bottom:1px solid #1B3050"]){border-color:var(--b2)!important}
+html[data-theme="light"] .mcontent pre,html[data-theme="light"] .wb-field-code{background:#0B2238;color:#CFE8F7}
+html[data-theme="light"] :is(.sgsel,.sginp,.sgta,.pl-src,.minp,.sb-src,.os-inp,.os-sel,.os-f input,.os-v,.os-h2,.os-t,.ng-page-title,.os-id code){color:var(--text)!important}
+html[data-theme="light"] .os-id code{color:var(--dim)!important}
+html[data-theme="light"] :is(select,input,textarea){color:var(--text)}
+html[data-theme="light"] .slid input[type=range]{accent-color:#0096C7}
+html[data-theme="light"] .topbar :is(.tbtn,.ttab){color:var(--body)}
+html[data-theme="light"] .topbar .ttab.active{color:#fff}
 </style>
 </head>
 <body>
@@ -1058,6 +1109,7 @@ a{color:var(--accent)}
     <button class="tbtn" id="apiBtn" onclick="openNexgenCfg()"><div class="api-dot" id="apiDot"></div><span>⚙ NexGen</span></button>
     <button class="tbtn" onclick="openM('shareM')">⬆ Share</button>
     <button class="tbtn" onclick="openCmd()">⌘ Commands</button>
+    <button class="tbtn" id="themeBtn" onclick="toggleTheme()" title="Switch dark / light"><span id="themeIco">&#9728;</span></button>
     <button class="tbtn" onclick="toggleRP()" id="rpBtn">⚙ Settings</button>
     <a class="tbtn" href="/product">← Home</a>
     <span id="consolePlanBadge" style="display:none;font-family:var(--mono,monospace);font-size:8.5px;padding:2px 9px;border-radius:10px;border:1px solid rgba(0,207,255,.3);color:#00CFFF;letter-spacing:.5px"></span>
@@ -7122,5 +7174,13 @@ document.addEventListener('DOMContentLoaded',function(){
 });
 </script>
 
+<script>
+function toggleTheme(){var h=document.documentElement,l=h.getAttribute('data-theme')!=='light';
+  if(l)h.setAttribute('data-theme','light');else h.removeAttribute('data-theme');
+  try{localStorage.setItem('nxTheme',l?'light':'dark')}catch(e){}syncThemeBtn()}
+function syncThemeBtn(){var l=document.documentElement.getAttribute('data-theme')==='light',i=document.getElementById('themeIco'),b=document.getElementById('themeBtn');
+  if(i)i.innerHTML=l?'&#9790;':'&#9728;';if(b)b.title=l?'Switch to dark mode':'Switch to light mode'}
+document.addEventListener('DOMContentLoaded',syncThemeBtn);
+</script>
 </body>
 </html>
