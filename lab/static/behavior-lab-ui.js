@@ -9,7 +9,7 @@
     list: null, f: { review: 'pending', qc: '', page: 0 },
     opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
     cs: { people: ['Alex', 'Sam'], turns: [], draft: { speaker: 'Alex', text: '', overlap: false, attach: '' }, ultra: null },
-    preview: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
+    preview: null, outs: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
   };
   const mono = 'font-family:var(--mono);';
   const inputCss = 'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;' + mono + 'font-size:11px;outline:none;box-sizing:border-box';
@@ -72,7 +72,7 @@
 
   // ── Steps bar ───────────────────────────────────────────────────────────────
   function stepsBar() {
-    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['targets', 'Targets'], ['scale', 'Scale planner']];
+    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['output', 'Output'], ['targets', 'Targets'], ['scale', 'Scale planner']];
     return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
       btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
   }
@@ -240,6 +240,26 @@
           row(dc('span', { style: 'font-size:13px;font-weight:700;color:var(--text)' }, a.layer), pill(a.status === 'gap' ? 'GAP' : 'PARTLY BUILT', archCol[a.status] || 'var(--text3)')),
           dc('div', { style: 'font-size:12.5px;color:var(--text3);margin:4px 0' }, 'Planned: ' + a.planned),
           dc('div', { style: 'font-size:12.5px;color:var(--text2)' }, 'Today: ' + a.actual)))));
+  }
+
+  // ── Output: what the model can produce, and the data behind each kind ──
+  function outputTab() {
+    if (!B.outs) { call('GET', '/api/behavior/output').then(x => { B.outs = x; if (B.tab === 'output') render(); }).catch(e => { B.err = e.message; B.outs = { outputs: [] }; render(); }); return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…'); }
+    const ST = { live: ['LIVE', 'var(--green,#4ade80)'], data_ready: ['DATA READY, MODEL NOT TRAINED', 'var(--yellow,#fbbf24)'] };
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'OUTPUT'),
+        hint('Text, code, JSON and tool calls come from the chat model. Speech and images are not made by that model: each needs its own model, trained on its own data. This page shows what the Lab can collect and export for each, and what is still missing.'),
+        B.outs.ultra_available === false && note('Ultra Data counts are not available on this server.', 'var(--yellow,#fbbf24)'),
+        dc('div', { style: 'display:flex;flex-direction:column;gap:10px' }, ...B.outs.outputs.map(o => {
+          const [t, c] = ST[o.status] || [o.status.toUpperCase(), 'var(--text3)'], d = o.data;
+          return dc('div', { style: 'padding:12px;border:1px solid var(--border);border-radius:8px' },
+            row(dc('div', { style: 'font-weight:700;color:var(--text);min-width:90px' }, o.name), pill(t, c),
+              d && d.approved != null && dc('span', { style: mono + 'font-size:10px;color:var(--text2)' }, d.approved + ' approved' + (d.awaiting_review ? ' · ' + d.awaiting_review + ' awaiting review' : '') + (d.voice_records_without_reply ? ' · ' + d.voice_records_without_reply + ' voice records have no spoken reply yet' : ''))),
+            dc('div', { style: 'font-size:12px;color:var(--text2);line-height:1.6' }, o.how), o.note && hint(o.note),
+            o.api_route && dc('div', { style: mono + 'font-size:10px;color:' + (o.api_route.enabled ? 'var(--green,#4ade80)' : 'var(--text3)') + ';margin-top:6px' }, 'API route ' + o.api_route.path + ': ' + (o.api_route.enabled ? 'connected to a model' : 'built, off until a model server is set (' + (o.id === 'speech' ? 'NEXGEN_TTS_INFERENCE_URL' : 'NEXGEN_IMAGE_INFERENCE_URL') + ')')),
+            o.next && dc('div', { style: mono + 'font-size:10px;color:var(--text3);line-height:1.6;margin-top:6px' }, 'Next: ' + o.next),
+            o.export_url && row(d && d.approved ? dc('a', { href: base() + o.export_url, style: 'text-decoration:none' }, btn('⬇ Export training set', 'btn-sm btn-muted', () => {})) : btn('⬇ Export training set', 'btn-sm btn-muted', () => {}, true)));
+        }))));
   }
 
   // ── Collaborative sessions: several people, overlapping turns, shared images and voice notes ──
@@ -411,7 +431,7 @@
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
     if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
-    c.append(stepsBar(), B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    c.append(stepsBar(), B.tab === 'output' ? outputTab() : B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };
 })();

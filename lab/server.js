@@ -3080,7 +3080,7 @@ app.get('/v1/models', requireApiKey, async (req, res) => {
       capabilities: {
         context_window_tokens: NEXGEN_CONTEXT_TOKENS,
         input_modalities:      TIERS_WITHOUT_VISION.has(t.tier) ? ['text'] : ['text', 'image'],
-        output_modalities:     ['text'],
+        output_modalities:     mediaOutput.outputModalities(),
         extended_thinking:     { supported: true, budget_tokens: { min: thinkingMode.MIN_BUDGET, max: thinkingMode.MAX_BUDGET }, request: 'thinking: { type: "enabled", budget_tokens: N }', note: 'Clamped to the plan\'s max_tokens; not combined with tools or JSON output.' },
         tool_calling:          { supported: true, max_tools: 32, multiple_calls_per_turn: true },
         json_output:           { json_object: true, json_schema: true, validated: true },
@@ -3090,6 +3090,9 @@ app.get('/v1/models', requireApiKey, async (req, res) => {
     })),
   });
 });
+
+const mediaOutput = require('./media-output');
+mediaOutput.registerMediaOutput(app, { requireApiKey, screen: async text => { const r = await screenLegacyInput(text); return r; } });
 
 // ── POST /v1/chat/completions — OpenAI-compatible chat ───────────────────────
 

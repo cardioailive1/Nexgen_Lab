@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const bp = require('./behavior-pipeline');
 const bt = require('./behavior-targets');
+const media = require('./media-output');
 
 const TRAIN_TIERS = {
   flash: { base: 'Qwen/Qwen3.5-9B-Instruct', gpu: '1x 48GB GPU', loraR: 16, lr: 0.0002 },
@@ -457,6 +458,24 @@ module.exports = function registerBehaviorLab(app, deps) {
     const plan = { total_target: total, shares };
     await putDoc('mix', plan);
     res.json(plan);
+  }));
+
+  // ── Output: what the model can produce, and the data each kind of output is trained on ──
+  // Text, code, JSON and tool calls come out of the chat model and are shaped by behaviors. Speech and image output
+  // are NOT produced by the same decoder: each needs its own model, trained on its own data collected in Ultra Data.
+  app.get('/api/behavior/output', ...read, wrap(async (req, res) => {
+    const safe = async fn => { try { return await fn(); } catch (_) { return null; } };
+    const speech = await safe(async () => ({
+      approved: await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'approved', replyStorageKey: { not: null }, response: { not: null } } }),
+      awaiting_review: await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'pending', replyStorageKey: { not: null } } }),
+      voice_records_without_reply: await prisma.ultraRecord.count({ where: { modality: 'voice', replyStorageKey: null } }),
+    }));
+    const image = await safe(async () => ({
+      approved: await prisma.ultraRecord.count({ where: { modality: 'vision', reviewStatus: 'approved', response: { not: null } } }),
+      awaiting_review: await prisma.ultraRecord.count({ where: { modality: 'vision', reviewStatus: 'pending', response: { not: null } } }),
+    }));
+    const tool = await prisma.behaviorExample.count({ where: { profileKey: 'tools', reviewStatus: 'approved' } }).catch(() => 0);
+    res.json({ outputs: bt.OUTPUTS.map(o => ({ ...o, data: o.id === 'speech' ? speech : o.id === 'image' ? image : o.id === 'tools' ? { approved: tool } : null, api_route: o.id === 'speech' ? { path: '/v1/audio/speech', enabled: !!media.speechUrl() } : o.id === 'image' ? { path: '/v1/images/generations', enabled: !!media.imageUrl() } : null })), ultra_available: !!(speech && image) });
   }));
 
   // ── Capability targets: goals, with measured results entered by whoever ran the benchmark ──

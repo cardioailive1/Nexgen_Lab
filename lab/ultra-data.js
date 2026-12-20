@@ -764,6 +764,31 @@ module.exports = function registerUltraData(app, deps) {
     } catch (e) { res.status(500).json({ error: 'Export failed: ' + e.message }); }
   });
 
+  // Image-output training set: approved captioned images as (caption -> image) pairs in the Hugging Face "imagefolder"
+  // layout (images/ + metadata.jsonl with file_name and text), for fine-tuning a SEPARATE text-to-image model.
+  app.get('/api/ultra-data/export-image-output', authenticate, async (req, res) => {
+    try {
+      const AdmZip = require('adm-zip');
+      const where = { modality: 'vision', reviewStatus: 'approved', qcStatus: { in: ['passed', 'review'] }, response: { not: null } };
+      if (req.query.domain) where.domain = String(req.query.domain);
+      const rows = (await prisma.ultraRecord.findMany({ where, orderBy: { createdAt: 'asc' } })).filter(r => (r.response || '').trim());
+      if (!rows.length) return res.status(400).json({ error: 'No approved, captioned images yet. Approve vision records with captions in Ultra Data first.' });
+      const zip = new AdmZip(), meta = []; let skipped = 0;
+      for (const r of rows) {
+        try {
+          const name = `images/${r.id}${path.extname(r.originalName || '') || '.jpg'}`;
+          zip.addFile(name, await readVisionImageBuffer(r));
+          meta.push({ file_name: name, text: r.response.trim(), domain: r.domain });
+        } catch (e) { skipped++; }
+      }
+      if (!meta.length) return res.status(500).json({ error: 'None of the images were readable.' });
+      zip.addFile('metadata.jsonl', Buffer.from(meta.map(m => JSON.stringify(m)).join('\n') + '\n'));
+      zip.addFile('manifest.json', Buffer.from(JSON.stringify({ kind: 'image-output', exported_at: new Date().toISOString(), images: meta.length, skipped, layout: 'huggingface imagefolder (images/ + metadata.jsonl)' }, null, 2)));
+      res.set('Content-Type', 'application/zip'); res.set('Content-Disposition', 'attachment; filename="image-output-export.zip"');
+      res.send(zip.toBuffer());
+    } catch (e) { res.status(500).json({ error: 'Export failed: ' + e.message }); }
+  });
+
   app.get('/api/ultra-data/export', authenticate, async (req, res) => {
     try {
       const AdmZip = require('adm-zip');

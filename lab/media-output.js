@@ -1,0 +1,65 @@
+'use strict';
+// Speech and image output through the API. These are NOT produced by the chat model: each route forwards to its own
+// inference server (set NEXGEN_TTS_INFERENCE_URL / NEXGEN_IMAGE_INFERENCE_URL, OpenAI-compatible). Without a URL the
+// route answers 503 and /v1/models does not list the modality. Registered from server.js.
+
+const MAX_SPEECH_CHARS = 4000, MAX_PROMPT_CHARS = 2000, MAX_IMAGES = 4, TIMEOUT_MS = 120000;
+const SIZES = ['256x256', '512x512', '1024x1024', '1024x1536', '1536x1024'];
+const FORMATS = ['wav', 'mp3', 'flac', 'opus'];
+const err = (res, status, message, type) => res.status(status).json({ error: { message, type: type || (status >= 500 ? 'service_error' : 'invalid_request_error') } });
+const base = v => String(v || '').trim().replace(/\/$/, '');
+
+const speechUrl = (env = process.env) => base(env.NEXGEN_TTS_INFERENCE_URL);
+const imageUrl = (env = process.env) => base(env.NEXGEN_IMAGE_INFERENCE_URL);
+// What /v1/models should say the API can output right now.
+const outputModalities = (env = process.env) => ['text', ...(speechUrl(env) ? ['audio'] : []), ...(imageUrl(env) ? ['image'] : [])];
+
+async function forward(url, apiKey, body) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    return await fetch(url, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) }, body: JSON.stringify(body) });
+  } finally { clearTimeout(t); }
+}
+
+function registerMediaOutput(app, { requireApiKey, screen, env = process.env }) {
+  const guard = async (res, text) => { const s = screen ? await screen(text) : null; if (s) { res.status(s.status).json({ error: s.error }); return true; } return false; };
+
+  app.post('/v1/audio/speech', requireApiKey, async (req, res) => {
+    const root = speechUrl(env);
+    if (!root) return err(res, 503, 'Speech output is not enabled on this server. It needs a text-to-speech model (NEXGEN_TTS_INFERENCE_URL).');
+    const b = req.body || {}, input = typeof b.input === 'string' ? b.input.trim() : '';
+    if (!input) return err(res, 422, 'input is required');
+    if (input.length > MAX_SPEECH_CHARS) return err(res, 422, `input is limited to ${MAX_SPEECH_CHARS} characters.`);
+    const fmt = b.response_format ? String(b.response_format) : 'wav';
+    if (!FORMATS.includes(fmt)) return err(res, 422, 'response_format must be one of ' + FORMATS.join(', '));
+    if (await guard(res, input)) return;
+    try {
+      const up = await forward(root + '/v1/audio/speech', env.NEXGEN_TTS_API_KEY, { model: env.NEXGEN_TTS_MODEL || b.model || 'tts', input, voice: b.voice, language: b.language, response_format: fmt, instructions: b.instructions });
+      if (!up.ok) return err(res, 502, 'The speech model returned an error (' + up.status + ').', 'api_error');
+      res.set('Content-Type', up.headers.get('content-type') || 'audio/' + fmt);
+      res.send(Buffer.from(await up.arrayBuffer()));
+    } catch (e) { err(res, 502, e.name === 'AbortError' ? 'The speech model took too long.' : 'Could not reach the speech model.', 'api_error'); }
+  });
+
+  app.post('/v1/images/generations', requireApiKey, async (req, res) => {
+    const root = imageUrl(env);
+    if (!root) return err(res, 503, 'Image output is not enabled on this server. It needs an image model (NEXGEN_IMAGE_INFERENCE_URL).');
+    const b = req.body || {}, prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
+    if (!prompt) return err(res, 422, 'prompt is required');
+    if (prompt.length > MAX_PROMPT_CHARS) return err(res, 422, `prompt is limited to ${MAX_PROMPT_CHARS} characters.`);
+    const n = b.n == null ? 1 : Number(b.n);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_IMAGES) return err(res, 422, `n must be 1 to ${MAX_IMAGES}.`);
+    const size = b.size ? String(b.size) : '1024x1024';
+    if (!SIZES.includes(size)) return err(res, 422, 'size must be one of ' + SIZES.join(', '));
+    if (await guard(res, prompt)) return;
+    try {
+      const up = await forward(root + '/v1/images/generations', env.NEXGEN_IMAGE_API_KEY, { model: env.NEXGEN_IMAGE_MODEL || b.model || 'image', prompt, n, size, response_format: 'b64_json' });
+      if (!up.ok) return err(res, 502, 'The image model returned an error (' + up.status + ').', 'api_error');
+      const j = await up.json();
+      if (!Array.isArray(j.data) || !j.data.length) return err(res, 502, 'The image model returned no images.', 'api_error');
+      res.json({ created: Math.floor(Date.now() / 1000), data: j.data.map(d => ({ b64_json: d.b64_json })).filter(d => d.b64_json) });
+    } catch (e) { err(res, 502, e.name === 'AbortError' ? 'The image model took too long.' : 'Could not reach the image model.', 'api_error'); }
+  });
+}
+
+module.exports = { registerMediaOutput, outputModalities, speechUrl, imageUrl };

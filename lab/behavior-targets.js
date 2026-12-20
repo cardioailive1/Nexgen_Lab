@@ -17,6 +17,19 @@ const PIPELINES = [
     blurb: 'Several people in one conversation, some talking at the same time, some sharing an image or a voice note. Saved as text with speaker labels; the attached image or clip is summarised by its approved caption or transcript.' },
 ];
 
+// Output kinds, for the Behavior Lab Output tab. "status" is what is true today, not the plan.
+const OUTPUTS = [
+  { id: 'text', name: 'Text', status: 'live', how: 'The chat model. Shaped by behaviors (system prompts) and the examples collected in Collect text.' },
+  { id: 'code', name: 'Code', status: 'live', how: 'The chat model, with the Code behavior.' },
+  { id: 'json', name: 'JSON', status: 'live', how: 'JSON-schema output with validation, available through the API.' },
+  { id: 'tools', name: 'Tool calls', status: 'live', how: 'Function calling through the API; the Tool use behavior teaches the format.',
+    note: 'The count is approved Tool use examples.' },
+  { id: 'speech', name: 'Speech', status: 'data_ready', how: 'A separate text-to-speech model learns one voice from spoken replies collected in Ultra Data. The Lab collects, checks and exports that data. The model is not trained or served by the Lab yet.',
+    export_url: '/api/ultra-data/export-speech', next: 'Export the speech-output set, run training/prepare_speech_output.py, fine-tune Qwen3-TTS on a GPU, then serve it behind the API.' },
+  { id: 'image', name: 'Image', status: 'data_ready', how: 'A separate text-to-image model learns from approved captioned images collected in Ultra Data. The Lab collects, checks and exports the pairs. No image model is trained or served by the Lab yet.',
+    export_url: '/api/ultra-data/export-image-output', next: 'Pick an open image model, fine-tune it on the exported images (LoRA), then serve it behind the API.' },
+];
+
 // metric: name, target, unit, better ('high'|'low'), pipeline it depends on.
 const TARGETS = [
   { area: 'Mathematical reasoning', pipeline: 'text', metrics: [['MATH-500', 98.4], ['ARC-AGI', 87.3]] },
@@ -45,7 +58,7 @@ const ARCHITECTURE = [
   { layer: 'Reasoning', planned: 'Extended thinking up to 100K tokens, search and self-critique.',
     actual: 'Extended thinking is live (budget up to 16,000 tokens, set per request). No tree search or self-critique loop.', status: 'partial' },
   { layer: 'Output', planned: 'One decoder for text, code, JSON, tool calls, image and audio tokens.',
-    actual: 'Text, code, JSON-schema output and tool calls are live. Image and speech output are not enabled.', status: 'partial' },
+    actual: 'Text, code, JSON-schema output and tool calls are live from the chat model. Speech and image output are separate models, not one decoder: the Lab collects and exports their training data (Behavior Lab > Output), but trains and serves neither yet.', status: 'partial' },
 ];
 
-module.exports = { PIPELINES, TARGETS, ARCHITECTURE, flatTargets };
+module.exports = { OUTPUTS, PIPELINES, TARGETS, ARCHITECTURE, flatTargets };

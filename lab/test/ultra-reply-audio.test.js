@@ -8,7 +8,7 @@ const rows = [];
 const prisma = { ultraRecord: {
   findUnique: async ({ where }) => rows.find(r => r.id === where.id) || null,
   update: async ({ where, data }) => Object.assign(rows.find(r => r.id === where.id), data),
-  findMany: async ({ where } = {}) => where && where.replyStorageKey ? rows.filter(r => r.modality === 'voice' && r.replyStorageKey && r.response) : [], count: async () => 0, findFirst: async () => null, create: async ({ data }) => { rows.push(data); return data; } } };
+  findMany: async ({ where } = {}) => where && where.modality === 'vision' ? rows.filter(r => r.modality === 'vision' && r.response && r.reviewStatus === 'approved') : where && where.replyStorageKey ? rows.filter(r => r.modality === 'voice' && r.replyStorageKey && r.response) : [], count: async () => 0, findFirst: async () => null, create: async ({ data }) => { rows.push(data); return data; } } };
 const GEN = fs.mkdtempSync(path.join(os.tmpdir(), 'gen-'));
 const files = {};
 const app = express(); app.use(express.json());
@@ -39,6 +39,12 @@ const send = (srv, method, url, buf) => new Promise(res => {
   const Z = new (require('adm-zip'))(sp.t), names = Z.getEntries().map(e => e.entryName);
   assert.ok(names.includes('ref.wav') && names.includes('audio/v1.wav') && names.includes('train_raw.jsonl'), names.join());
   const l0 = JSON.parse(Z.readAsText('train_raw.jsonl').trim()); assert.deepStrictEqual([l0.audio, l0.text, l0.ref_audio], ['audio/v1.wav', 'Sure, I can help with that.', 'ref.wav']);
+  assert.strictEqual((await send(srv, 'GET', '/api/ultra-data/export-image-output')).s, 400);   // no captioned image yet
+  files['a.wav'] = Buffer.from('img');
+  rows.push({ id: 'i1', modality: 'vision', storageKey: 'a.wav', originalName: 'pic.png', response: 'A red bicycle against a brick wall.', reviewStatus: 'approved', qcStatus: 'passed', domain: 'x' });
+  const im = await send(srv, 'GET', '/api/ultra-data/export-image-output'); assert.strictEqual(im.s, 200);
+  const IZ = new (require('adm-zip'))(im.t); assert.ok(IZ.getEntries().some(e => e.entryName === 'images/i1.png'));
+  assert.deepStrictEqual(JSON.parse(IZ.readAsText('metadata.jsonl').trim()), { file_name: 'images/i1.png', text: 'A red bicycle against a brick wall.', domain: 'x' });
   const media = await send(srv, 'GET', '/api/ultra-data/v1/reply-media'); assert.strictEqual(media.s, 200); assert.strictEqual(media.t.slice(0, 4).toString(), 'RIFF');
   const del = await send(srv, 'DELETE', '/api/ultra-data/v1/reply-audio'); assert.strictEqual(del.j.has_reply_audio, false);
   assert.strictEqual((await send(srv, 'GET', '/api/ultra-data/v1/reply-media')).s, 404);
