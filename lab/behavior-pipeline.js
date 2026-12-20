@@ -1,0 +1,160 @@
+'use strict';
+// Behavior Lab data pipeline: validate -> clean -> dedupe -> split -> JSONL.
+// Pure functions (no database, no network) so they can be unit-tested.
+// Output rows match training/data_spec.md: {id, domain, system, messages}.
+
+const crypto = require('crypto');
+const { redactPii } = require('./safety');
+
+const DEFAULTS = { minChars: 20, maxChars: 16000, dedupe: true, scrubPii: true, dropSecrets: true, valFraction: 0.05, seed: 'nexgen', includeSystem: true };
+
+// Behaviors every new Lab starts with (functional modes only; no identity or capability claims).
+const SEED_PROFILES = [
+  { key: 'chat', name: 'General chat', requiresExpert: false, targetExamples: 500,
+    description: 'Open-domain questions and everyday reasoning.',
+    systemPrompt: 'You are NexGen, a helpful, precise AI assistant.' },
+  { key: 'code', name: 'Code', requiresExpert: false, targetExamples: 500,
+    description: 'Writing, debugging and explaining code.',
+    systemPrompt: 'You are NexGen, an assistant specialised in producing clean, production-ready code with appropriate error handling and comments.' },
+  { key: 'reason', name: 'Extended reasoning', requiresExpert: false, targetExamples: 300,
+    description: 'Multi-step problems where the working is shown.',
+    systemPrompt: 'You are NexGen, operating in extended reasoning mode. Think step-by-step, show your reasoning explicitly, and state your confidence level.' },
+  { key: 'tools', name: 'Tool use', requiresExpert: false, targetExamples: 300,
+    description: 'Breaking a task into steps and naming the tools it needs.',
+    systemPrompt: 'You are NexGen, operating in tool-use mode. Break tasks into steps and identify what tools/APIs would be needed.' },
+  { key: 'clinical', name: 'Clinical', requiresExpert: true, targetExamples: 300,
+    description: 'Clinician-grade answers. Every example must be signed off by a qualified clinician.',
+    systemPrompt: 'You are NexGen, an AI assistant. Provide clinician-grade responses: cite guidelines where relevant, use correct medical terminology, and always recommend professional clinical judgement for actual patient care.' },
+];
+
+const SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+
+function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+function sha(s) { return crypto.createHash('sha256').update(s).digest('hex'); }
+const textOf = m => typeof m.content === 'string' ? m.content : '';
+
+// Accepts {messages:[...]} or {prompt,response}/{user,assistant}/{question,answer}/{input,output}.
+function toMessages(row) {
+  if (!row || typeof row !== 'object') return null;
+  if (Array.isArray(row.messages)) return row.messages.map(m => ({ role: String(m && m.role || ''), content: m && m.content }));
+  const pairs = [['prompt', 'response'], ['user', 'assistant'], ['question', 'answer'], ['input', 'output'], ['instruction', 'output']];
+  for (const [a, b] of pairs) if (row[a] != null && row[b] != null) return [{ role: 'user', content: String(row[a]) }, { role: 'assistant', content: String(row[b]) }];
+  return null;
+}
+
+// Hard checks on one example. Returns { flags: [{level,code,message}], status: 'passed'|'review'|'failed' }.
+function validate(messages, opt) {
+  const o = { ...DEFAULTS, ...(opt || {}) };
+  const flags = [];
+  const bad = (code, message) => flags.push({ level: 'error', code, message });
+  const warn = (code, message) => flags.push({ level: 'warn', code, message });
+  if (!Array.isArray(messages) || messages.length < 2) { bad('too_short', 'Needs at least one user and one assistant message.'); return { flags, status: 'failed' }; }
+  messages.forEach((m, i) => {
+    if (m.role !== 'user' && m.role !== 'assistant') bad('bad_role', 'Message ' + (i + 1) + ' has role "' + m.role + '"; only user and assistant are allowed (the system prompt is set per behavior).');
+    if (typeof m.content !== 'string' || !m.content.trim()) bad('empty', 'Message ' + (i + 1) + ' is empty or not text.');
+    else if (m.role !== (i % 2 === 0 ? 'user' : 'assistant')) bad('order', 'Messages must alternate user, assistant, starting with the user.');
+  });
+  if (messages[messages.length - 1].role !== 'assistant') bad('last_turn', 'The last message must be from the assistant.');
+  const all = messages.map(textOf).join('\n');
+  if (all.length > o.maxChars) bad('too_long', 'Longer than ' + o.maxChars + ' characters.');
+  const last = textOf(messages[messages.length - 1]);
+  if (last.trim().length < o.minChars) bad('short_answer', 'The assistant answer is shorter than ' + o.minChars + ' characters.');
+  if (o.dropSecrets && SECRET_RE.test(all)) bad('secret', 'Contains what looks like an API key, token or private key.');
+  if (!o.scrubPii && redactPii(all) !== all) warn('pii', 'Contains what looks like personal data (email, phone, card, ID).');
+  if (/lorem ipsum|as an ai language model|\[insert |TODO:/i.test(last)) warn('boilerplate', 'Answer looks like filler or boilerplate.');
+  const status = flags.some(f => f.level === 'error') ? 'failed' : flags.length ? 'review' : 'passed';
+  return { flags, status };
+}
+
+// Behavior-aware quality rules, on top of validate(). Cheap, deterministic, no network.
+// Returns [{level:'error'|'warn', code, message}].
+function qualityRules(messages, profile) {
+  const flags = [], bad = (code, message) => flags.push({ level: 'error', code, message }), warn = (code, message) => flags.push({ level: 'warn', code, message });
+  const lastA = textOf(messages[messages.length - 1] || {}).trim();
+  const lastU = textOf([...messages].reverse().find(m => m.role === 'user') || {}).trim();
+  if (!lastA || !lastU) return flags;
+  if (norm(lastA) === norm(lastU)) bad('echo', 'The answer just repeats the question.');
+  if (/^(i('m| am) sorry,? (but )?)?i (can('|no)t|am (not able|unable) to|won't) (help|assist|comply|do that|provide)/i.test(lastA) && !(profile && profile.requiresExpert))
+    warn('refusal', 'The answer is a refusal. Keep it only if it is the behavior you want to teach.');
+  if (!/```/.test(lastA) && lastA.length > 80 && !/[.!?)"'\]}:]\s*$/.test(lastA)) warn('truncated', 'The answer does not end cleanly. It may be cut off.');
+  const parts = lastA.split(/(?<=[.!?\n])\s+/).map(norm).filter(x => x.length > 15);
+  if (parts.length >= 4 && new Set(parts).size / parts.length < 0.6) warn('repetitive', 'The answer repeats the same sentences.');
+  if (lastU.length > 400 && lastA.length < lastU.length * 0.1) warn('thin_answer', 'The answer is very short for such a long question.');
+  if (profile && profile.requiresExpert && !/clinical judg|professional|consult|clinician|physician|seek medical/i.test(lastA))
+    warn('no_safety_framing', 'Safety-critical behavior: the answer has no pointer to professional or clinical judgement.');
+  return flags;
+}
+
+// Combines rule flags and an optional AI judge result into {status, score, flags}. judged = {score:1-5, issue} or null.
+function combine(ruleFlags, judged, judgeExpected) {
+  const flags = ruleFlags.slice();
+  if (judged) {
+    if (judged.score <= 2) flags.push({ level: 'error', code: 'judge_low', message: 'AI judge ' + judged.score + '/5: ' + (judged.issue || 'low quality') });
+    else if (judged.score === 3) flags.push({ level: 'warn', code: 'judge_mid', message: 'AI judge 3/5: ' + (judged.issue || 'borderline quality') });
+  } else if (judgeExpected) flags.push({ level: 'warn', code: 'judge_unavailable', message: 'AI judge could not score this item.' });
+  const fails = flags.filter(f => f.level === 'error').length, warns = flags.filter(f => f.level === 'warn').length;
+  const score = Math.max(0, Math.min(100, (judged ? judged.score * 20 : 80) - fails * 40 - warns * 10));
+  return { status: fails ? 'failed' : warns ? 'review' : 'passed', score, flags };
+}
+
+function hashMessages(messages) { return sha(messages.map(m => m.role + ':' + norm(textOf(m))).join('|')); }
+function hashPrompt(messages) { const u = messages.find(m => m.role === 'user'); return sha('p|' + norm(u ? textOf(u) : '')); }
+
+// examples: [{id, profileKey, messages}]; profiles: {key: {systemPrompt}}.
+// Returns { train, eval, stats } where rows are data_spec records. Drops are counted per reason.
+function preprocess(examples, profiles, opt) {
+  const o = { ...DEFAULTS, ...(opt || {}) };
+  const dropped = { invalid: 0, duplicate: 0, same_prompt: 0, no_behavior: 0 };
+  const seenFull = new Set(), seenPrompt = new Map();
+  const kept = [];
+  let scrubbed = 0;
+  for (const ex of examples) {
+    const prof = profiles[ex.profileKey];
+    if (!prof) { dropped.no_behavior++; continue; }
+    let messages = (ex.messages || []).map(m => ({ role: m.role, content: m.content }));
+    if (validate(messages, o).status === 'failed') { dropped.invalid++; continue; }
+    if (o.scrubPii) {
+      const cleaned = messages.map(m => ({ role: m.role, content: redactPii(m.content) }));
+      if (cleaned.some((m, i) => m.content !== messages[i].content)) scrubbed++;
+      messages = cleaned;
+    }
+    if (o.dedupe) {
+      const h = hashMessages(messages);
+      if (seenFull.has(h)) { dropped.duplicate++; continue; }
+      seenFull.add(h);
+      // The same question answered twice teaches the model a coin flip. Keep the first answer only.
+      const ph = ex.profileKey + '|' + hashPrompt(messages);
+      if (seenPrompt.has(ph) && messages.length === 2) { dropped.same_prompt++; continue; }
+      if (messages.length === 2) seenPrompt.set(ph, true);
+    }
+    const row = { id: ex.id, domain: ex.profileKey, messages };
+    if (o.includeSystem && prof.systemPrompt) row.system = prof.systemPrompt;
+    kept.push(row);
+  }
+  // Deterministic split: the same example always lands on the same side for a given seed.
+  const train = [], evalRows = [];
+  for (const r of kept) {
+    const frac = parseInt(sha(String(o.seed) + r.id).slice(0, 8), 16) / 0xffffffff;
+    (frac < o.valFraction ? evalRows : train).push(r);
+  }
+  if (!train.length && evalRows.length) train.push(evalRows.pop());   // never leave training empty
+  const byBehavior = {};
+  kept.forEach(r => { byBehavior[r.domain] = (byBehavior[r.domain] || 0) + 1; });
+  const chars = kept.reduce((n, r) => n + r.messages.reduce((a, m) => a + m.content.length, 0) + (r.system ? r.system.length : 0), 0);
+  return {
+    train, eval: evalRows,
+    stats: { input: examples.length, kept: kept.length, train: train.length, eval: evalRows.length, dropped, scrubbed, byBehavior, approxTokens: Math.round(chars / 4) },
+  };
+}
+
+const toJsonl = rows => rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : '');
+
+// Rough training-cost planning from the dataset size. Estimates only; the GPU tables live in server.js.
+function plan(stats, cfg) {
+  const epochs = cfg.epochs || 3, batch = cfg.batch || 1, accum = cfg.accum || 16;
+  const steps = Math.max(1, Math.ceil((stats.train * epochs) / (batch * accum)));
+  const trainTokens = stats.approxTokens * epochs;
+  return { epochs, steps, trainTokens, warning: stats.train < 100 ? 'Under 100 training examples: fine for a smoke test, too few to change behavior reliably.' : null };
+}
+
+module.exports = { qualityRules, combine, DEFAULTS, SEED_PROFILES, toMessages, validate, preprocess, toJsonl, plan, hashMessages };

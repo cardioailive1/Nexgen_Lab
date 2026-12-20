@@ -1209,7 +1209,7 @@ app.get('/api/jobs', authenticate, authorize('jobs:read'), async (req, res) => {
     // snapshot it trained on is history, not something to warn about.
     const withStaleness = await Promise.all(jobs.map(async j => {
       const out = toJob(j);
-      if (j.status !== 'queued') return out;   // nothing actionable to flag once running/done/failed/cancelled
+      if (j.status !== 'queued' || isBehaviorJob(j)) return out;   // nothing actionable to flag once running/done/failed/cancelled
 
       const domains = Array.isArray(j.domainsIncluded) ? j.domainsIncluded : null;
       // Vision tiers (pro/ultra) snapshot captioned VisionRecords, so compare
@@ -1397,6 +1397,7 @@ app.post('/api/jobs/:id/regenerate-export', authenticate, authorize('jobs:write'
   try {
     const job = await prisma.job.findUnique({ where:{ id:req.params.id } });
     if (!job) return res.status(404).json({ error:'Job not found' });
+    if (isBehaviorJob(job)) return res.status(400).json({ error:'This job trains on a Behavior Lab dataset. Rebuild it from the Behavior Lab (Preprocess, then Train) instead.' });
 
     // Reapply the SAME domain scope the job was originally queued with —
     // never silently widen back to "all domains" just because this is a
@@ -1443,6 +1444,8 @@ app.post('/api/jobs/:id/regenerate-export', authenticate, authorize('jobs:write'
 // these pulls from VisionRecord and snapshots a ZIP, not the text Record
 // model and a flat JSONL.
 const VISION_TIERS = ['pro', 'ultra'];
+// Jobs created by the Behavior Lab carry their own frozen dataset; the vision/text exporters below must never rebuild or recount them.
+const isBehaviorJob = j => Array.isArray(j.domainsIncluded) && typeof j.domainsIncluded[0] === 'string' && j.domainsIncluded[0].startsWith('behavior:');
 let ultraData = null;   // set when ultra-data.js registers (below); Ultra jobs read UltraRecord, not VisionRecord
 
 // Streams an Ultra snapshot to storage and stamps the job with its download token.
@@ -6323,6 +6326,11 @@ app.delete('/api/vision-data/:id', authenticate, async (req, res) => {
 ultraData = require('./ultra-data')(app, {
   prisma, authenticate, anthropic, storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
   validateAndHashVisionImage, VISION_DOMAIN_GROUPS, findVisionGroupForDomain, buildVisionCaptionPrompt,
+});
+
+// NexGen Behavior Lab: behaviors (system prompts), example collection, preprocessing, training jobs — see behavior-lab.js
+require('./behavior-lab')(app, {
+  prisma, authenticate, authorize, anthropic, askNexgenJudge: (body) => askJudge(body), storeGeneratedFile, GENERATED_DIR, buildDatasetExportUrl, isS3Configured, getS3PresignedGetUrl,
 });
 
 const ML_DOWNLOAD_TOKEN_TTL_HOURS = 24 * 14;   // 2 weeks — a GPU pod may not pull immediately
