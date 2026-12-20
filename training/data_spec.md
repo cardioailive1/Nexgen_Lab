@@ -131,4 +131,4 @@ eval harnesses, and report only what you actually measured.
 
 ## Ultra voice records with a spoken reply
 A voice line in the Ultra export may carry `"reply_audio": "audio/<id>.reply.wav"` (16 kHz mono WAV) next to the usual `messages`.
-`train_omni_lora.py` ignores it (the talker is not trained). It is there for a later speech-output training step.
+`train_omni_lora.py` ignores it (the talker is not trained). Speech output is trained separately: export the speech-output set (`/api/ultra-data/export-speech`) and run `prepare_speech_output.py`, which prepares a one-speaker Qwen3-TTS fine-tune.

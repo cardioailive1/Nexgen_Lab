@@ -8,7 +8,7 @@ const rows = [];
 const prisma = { ultraRecord: {
   findUnique: async ({ where }) => rows.find(r => r.id === where.id) || null,
   update: async ({ where, data }) => Object.assign(rows.find(r => r.id === where.id), data),
-  findMany: async () => [], count: async () => 0, findFirst: async () => null, create: async ({ data }) => { rows.push(data); return data; } } };
+  findMany: async ({ where } = {}) => where && where.replyStorageKey ? rows.filter(r => r.modality === 'voice' && r.replyStorageKey && r.response) : [], count: async () => 0, findFirst: async () => null, create: async ({ data }) => { rows.push(data); return data; } } };
 const GEN = fs.mkdtempSync(path.join(os.tmpdir(), 'gen-'));
 const files = {};
 const app = express(); app.use(express.json());
@@ -33,6 +33,12 @@ const send = (srv, method, url, buf) => new Promise(res => {
   assert.strictEqual((await send(srv, 'POST', '/api/ultra-data/v1/reply-audio', Buffer.from('not audio'))).s, 400);
   const ok = await send(srv, 'POST', '/api/ultra-data/v1/reply-audio', tone(2, 0.5));
   assert.strictEqual(ok.s, 200, JSON.stringify(ok.j)); assert.strictEqual(ok.j.has_reply_audio, true); assert.ok(Math.abs(ok.j.reply_duration_ms - 2000) < 100);
+  assert.strictEqual((await send(srv, 'GET', '/api/ultra-data/export-speech')).s, 400);   // reply audio but no reply text yet
+  rows[0].response = 'Sure, I can help with that.'; rows[0].reviewStatus = 'approved'; rows[0].qcStatus = 'passed';
+  const sp = await send(srv, 'GET', '/api/ultra-data/export-speech'); assert.strictEqual(sp.s, 200);
+  const Z = new (require('adm-zip'))(sp.t), names = Z.getEntries().map(e => e.entryName);
+  assert.ok(names.includes('ref.wav') && names.includes('audio/v1.wav') && names.includes('train_raw.jsonl'), names.join());
+  const l0 = JSON.parse(Z.readAsText('train_raw.jsonl').trim()); assert.deepStrictEqual([l0.audio, l0.text, l0.ref_audio], ['audio/v1.wav', 'Sure, I can help with that.', 'ref.wav']);
   const media = await send(srv, 'GET', '/api/ultra-data/v1/reply-media'); assert.strictEqual(media.s, 200); assert.strictEqual(media.t.slice(0, 4).toString(), 'RIFF');
   const del = await send(srv, 'DELETE', '/api/ultra-data/v1/reply-audio'); assert.strictEqual(del.j.has_reply_audio, false);
   assert.strictEqual((await send(srv, 'GET', '/api/ultra-data/v1/reply-media')).s, 404);

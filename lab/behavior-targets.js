@@ -12,7 +12,7 @@ const PIPELINES = [
   { id: 'voice_in', name: 'Voice in',          share: 15, source: 'Ultra Data · voice',
     blurb: 'Spoken clips with transcripts, so the model can listen.' },
   { id: 'voice_out', name: 'Voice out',        share: 10, source: 'Ultra Data · voice (replies)',
-    blurb: 'Spoken prompts paired with a spoken reply. Add the reply audio to a voice record in Ultra Data; the exported file carries both. The speech-output model itself (the talker) is not trained by the Lab yet.' },
+    blurb: 'Spoken prompts paired with a spoken reply. Add the reply audio to a voice record in Ultra Data. Export it as a speech-output set and fine-tune a separate open text-to-speech model (training/prepare_speech_output.py). The Qwen3-Omni talker itself is not fine-tuned.' },
   { id: 'collab',  name: 'Collaborative',      share: 10, source: 'Behavior Lab · Collaborative',
     blurb: 'Several people in one conversation, some talking at the same time, some sharing an image or a voice note. Saved as text with speaker labels; the attached image or clip is summarised by its approved caption or transcript.' },
 ];

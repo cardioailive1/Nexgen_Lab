@@ -278,12 +278,13 @@
       btn('Remove', 'btn-sm btn-muted', () => { C.turns.splice(i, 1); render(); })))) : hint('No turns yet.');
     return dc('div', {},
       card(dc('div', { className: 'card-label' }, 'COLLABORATIVE SESSIONS'),
-        hint('Record one conversation with at least two people and the assistant. Mark turns that overlap, and attach an approved image or voice note from Ultra Data. The session is saved as text: each person\'s lines are labelled with their name, overlapping speech is marked, and an attachment becomes [image: caption] or [voice: transcript]. It then goes through the same automatic checks as any example. The model hears and sees nothing new from this; the multimodal files themselves still train through Ultra Data.'),
+        hint('Record one conversation with at least two people and the assistant. Mark turns that overlap, and attach an approved image or voice note from Ultra Data. The session is saved as text: each person\'s lines are labelled with their name, overlapping speech is marked, and an attachment becomes [image: caption] or [voice: transcript]. It then goes through the same automatic checks as any example. Training on this tab alone uses that text. To train on the real images and clips, download the multimodal export below (approved sessions only) and use it with the Ultra training script.'),
         qcBanner(), peopleRow, draft, list,
         row(btn('Save session', 'btn-sm btn-cyan', run('Saving', async () => {
           const o = await call('POST', '/api/behavior/collab', { turns: C.turns.map(t => ({ speaker: t.speaker, text: t.text, overlap: t.overlap, attachments: t.attachments.map(a => ({ ref: a.ref })) })) });
           C.turns = []; B.msg = 'Session saved with ' + o.participants.join(' and ') + '. It will appear under the Collaborative behavior in Collect text once the check finishes.';
-        }), !!B.busy || C.turns.length < 2), C.turns.length ? btn('Clear', 'btn-sm btn-muted', () => { C.turns = []; render(); }) : null)));
+        }), !!B.busy || C.turns.length < 2), C.turns.length ? btn('Clear', 'btn-sm btn-muted', () => { C.turns = []; render(); }) : null,
+          dc('a', { href: base() + '/api/behavior/collab/export', style: 'text-decoration:none' }, btn('⬇ Multimodal export (approved)', 'btn-sm btn-muted')))));
   }
 
   // ── Scale planner: what a model of a given size needs ───────────────────────

@@ -6330,7 +6330,7 @@ ultraData = require('./ultra-data')(app, {
 
 // NexGen Behavior Lab: behaviors (system prompts), example collection, preprocessing, training jobs — see behavior-lab.js
 require('./behavior-lab')(app, {
-  prisma, authenticate, authorize, anthropic, askNexgenJudge: (body) => askJudge(body), storeGeneratedFile, GENERATED_DIR, buildDatasetExportUrl, isS3Configured, getS3PresignedGetUrl,
+  prisma, authenticate, authorize, anthropic, askNexgenJudge: (body) => askJudge(body), readVisionImageBuffer, storeGeneratedFile, GENERATED_DIR, buildDatasetExportUrl, isS3Configured, getS3PresignedGetUrl,
 });
 
 const ML_DOWNLOAD_TOKEN_TTL_HOURS = 24 * 14;   // 2 weeks — a GPU pod may not pull immediately
@@ -7529,6 +7529,7 @@ const EP_PORT = 8000;
 const EP_START_TIMEOUT_MS = 25 * 60e3;
 const epRate = ep => (ep.costPerHr || 0) * GPU_MARKUP;
 const epUrl = ep => `https://${ep.runpodPodId}-${EP_PORT}.proxy.runpod.net`;
+const endpointContext = require('./endpoint-context');
 const modelWeights = require('./model-weights');
 const mw = modelWeights(app, { prisma, authenticateCustomer, requireOrgMembership, roleAtLeast, getS3Client, isS3Configured, logActivity });
 const EP_VOLUME_GB = 60;
@@ -7536,7 +7537,7 @@ const EP_STORAGE_PER_GB_MONTH = () => Number(process.env.ENDPOINT_STORAGE_USD_PE
 const epStorageRate = () => EP_VOLUME_GB * EP_STORAGE_PER_GB_MONTH() / (30 * 24);   // USD per hour
 const toModelEndpoint = ep => ({
   id: ep.id, name: ep.name, slug: ep.slug, model_name: `ep:${ep.slug}`, model_ref: ep.modelRef, training_job_id: ep.trainingJobId,
-  gpu_type_id: ep.gpuTypeId, max_model_len: ep.maxModelLen, status: ep.status, cost_per_hr: +epRate(ep).toFixed(4),
+  gpu_type_id: ep.gpuTypeId, max_model_len: ep.maxModelLen, native_model_len: ep.nativeModelLen || null, status: ep.status, cost_per_hr: +epRate(ep).toFixed(4),
   last_error: ep.lastError, created_at: ep.createdAt, started_at: ep.startedAt,
   model_version_id: ep.modelVersionId || null, weights_id: ep.weightsId || null, disk_kept: !!ep.diskKept, storage_cost_per_hr: +epStorageRate().toFixed(5),
   safety_status: ep.safetyStatus, safety_checked_at: ep.safetyCheckedAt, safety_report: ep.safetyReport || null,
@@ -7570,9 +7571,10 @@ async function startEndpointPod(ep) {
     const manifestUrl = await mw.weightsManifestUrl(w);
     pod = await provisionRunpodPodRest({ name, gpuTypeId: ep.gpuTypeId, imageName: 'vllm/vllm-openai:latest', containerDiskInGb: 40, volumeInGb: EP_VOLUME_GB, ports: [`${EP_PORT}/http`],
       dockerEntrypoint: ['bash', '-c'], dockerStartCmd: [modelWeights.WEIGHTS_START_SCRIPT],
-      env: { VLLM_API_KEY: ep.apiKey, SERVED_NAME: ep.slug, MAX_LEN: String(ep.maxModelLen), WEIGHTS_MANIFEST_URL: manifestUrl } });
+      env: { VLLM_API_KEY: ep.apiKey, SERVED_NAME: ep.slug, MAX_LEN: String(ep.maxModelLen), ROPE_OVERRIDES: endpointContext.yarnOverrides(ep.maxModelLen, ep.nativeModelLen) || '', WEIGHTS_MANIFEST_URL: manifestUrl } });
   } else {
-    const startArgs = `--model ${ep.modelRef} --served-model-name ${ep.slug} --api-key ${ep.apiKey} --max-model-len ${ep.maxModelLen} --host 0.0.0.0 --port ${EP_PORT}`;
+    const yarn = endpointContext.yarnOverrides(ep.maxModelLen, ep.nativeModelLen);
+    const startArgs = `--model ${ep.modelRef} --served-model-name ${ep.slug} --api-key ${ep.apiKey} --max-model-len ${ep.maxModelLen}${yarn ? ` --hf-overrides '${yarn}'` : ''} --host 0.0.0.0 --port ${EP_PORT}`;
     pod = await provisionRunpodPod({ name, gpuTypeId: ep.gpuTypeId, imageName: 'vllm/vllm-openai:latest',
       containerDiskInGb: 40, volumeInGb: EP_VOLUME_GB, ports: `${EP_PORT}/http`, dockerArgs: startArgs,
       envVars: { VLLM_API_KEY: ep.apiKey, HF_HOME: '/workspace/hf', ...(hfToken ? { HF_TOKEN: hfToken } : {}) } });   // the cache lives on the disk, so a resume does not download again
@@ -7714,10 +7716,11 @@ app.post('/api/organizations/:orgId/model-endpoints', authenticateCustomer, requ
     const gpuTypeId = String(req.body.gpu_type_id || '');
     if (!gpuTypeId) return res.status(400).json({ error:'gpu_type_id is required' });
     const maxModelLen = [2048, 4096, 8192, 16384, 32768, 65536, 131072].includes(Number(req.body.max_model_len)) ? Number(req.body.max_model_len) : 8192;
+    const nat = endpointContext.checkNative(maxModelLen, req.body.native_len); if (!nat.ok) return res.status(400).json({ error: nat.error });
     if (await prisma.modelEndpoint.findUnique({ where:{ organizationId_slug: { organizationId: req.params.orgId, slug } } })) return res.status(409).json({ error:`You already have an endpoint named "${slug}".` });
     const afford = await epCanAfford(req.params.orgId, gpuTypeId); if (afford.error) return res.status(afford.status).json({ error: afford.error });
 
-    let ep = await prisma.modelEndpoint.create({ data:{ organizationId: req.params.orgId, name, slug, modelRef, trainingJobId, weightsId, gpuTypeId, maxModelLen,
+    let ep = await prisma.modelEndpoint.create({ data:{ organizationId: req.params.orgId, name, slug, modelRef, trainingJobId, weightsId, gpuTypeId, maxModelLen, nativeModelLen: nat.native,
       modelVersionId: versionRow ? versionRow.id : null,
       safetyStatus: trainingJobId ? (versionRow && versionRow.safetyStatus === 'passed' ? 'passed' : 'unchecked') : 'not_required',
       costPerHr: afford.gt.securePrice || afford.gt.communityPrice || null, apiKey: 'ep_' + crypto.randomBytes(24).toString('hex'), createdByUserId: req.customerUser.id } });

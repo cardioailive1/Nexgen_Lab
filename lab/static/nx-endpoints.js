@@ -2,7 +2,7 @@
  * Needs globals from console.html and nx-workbench.js: nxApi, getBackendUrl, ex, toast. */
 (function () {
   'use strict';
-  var EP = { hf: { connected: false, last4: null }, weights: [], up: null, list: [], gpus: [], gpuErr: null, jobs: [], models: [], open: false, busy: false, timer: null, src: 'hf', msg: '', form: { name: '', ref: '', job: '', weights: '', gpu: '', len: '8192' } };
+  var EP = { hf: { connected: false, last4: null }, weights: [], up: null, list: [], gpus: [], gpuErr: null, jobs: [], models: [], open: false, busy: false, timer: null, src: 'hf', msg: '', form: { name: '', ref: '', job: '', weights: '', gpu: '', len: '8192', native: '' } };
   function root() { return document.getElementById('epRoot'); }
   function money(n) { return '$' + Number(n || 0).toFixed(2); }
   function gpuPrice(g) { return Number(g.price_per_hr || g.price_per_hr_secure || g.price_per_hr_community || 0); }
@@ -110,7 +110,8 @@
         : EP.src === 'weights' ? '<select id="epW" style="' + inp + ';margin-bottom:10px" onchange="EPX.form.weights=this.value">' + EP.weights.filter(function (w) { return w.status === 'ready'; }).map(function (w) { return '<option value="' + ex(w.id) + '"' + (w.id === f.weights ? ' selected' : '') + '>' + ex(w.name) + ' (' + fmtBytes(w.size_bytes) + ')</option>'; }).join('') + '</select>'
         : '<select id="epJob" style="' + inp + ';margin-bottom:10px" onchange="EPX.form.job=this.value">' + EP.jobs.map(function (j) { return '<option value="' + ex(j.id) + '"' + (j.id === f.job ? ' selected' : '') + '>' + ex(j.name) + '</option>'; }).join('') + '</select>') +
       '<div style="display:flex;gap:10px;margin-bottom:10px"><div style="flex:2"><label style="color:#7A9CC4;font-size:11px">GPU</label><select id="epGpu" style="' + inp + '" onchange="EPX.form.gpu=this.value;epRender()">' + gpuOpts + '</select></div>' +
-      '<div style="flex:1"><label style="color:#7A9CC4;font-size:11px">Max context</label><select style="' + inp + '" onchange="EPX.form.len=this.value">' + ['2048', '4096', '8192', '16384', '32768', '65536', '131072'].map(function (n) { return '<option' + (n === f.len ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div></div>' +
+      '<div style="flex:1"><label style="color:#7A9CC4;font-size:11px">Max context</label><select style="' + inp + '" onchange="EPX.form.len=this.value">' + ['2048', '4096', '8192', '16384', '32768', '65536', '131072'].map(function (n) { return '<option' + (n === f.len ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div>' +
+      '<div style="flex:1"><label style="color:#7A9CC4;font-size:11px" title="Only if you set the context above what the model was trained for. Quality can drop on short text.">Stretch from (YaRN)</label><select style="' + inp + '" onchange="EPX.form.native=this.value">' + [['', 'Not needed'], ['8192', '8192'], ['16384', '16384'], ['32768', '32768'], ['65536', '65536']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === (f.native || '') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div></div>' +
       '<div style="display:flex;gap:10px;align-items:center"><button class="nb-x nb-pri2" ' + (EP.busy ? 'disabled' : '') + ' onclick="epDeploy()">Deploy</button><span style="color:#F59E0B;font-size:11px">' + (sel ? 'Charged ' + money(gpuPrice(sel)) + '/hr to your credits from the moment it starts until you pause it.' : 'Billed by the hour while running.') + '</span></div></div>';
   }
 
@@ -123,13 +124,14 @@
     if (!f.name.trim()) { toast('Give the endpoint a name', 'err'); return; }
     if (!f.gpu) { toast('Choose a GPU', 'err'); return; }
     var body = { name: f.name.trim(), gpu_type_id: f.gpu, max_model_len: Number(f.len) };
+    if (f.native) body.native_len = Number(f.native);
     if (EP.src === 'version') { body.version_id = f.version || (dv()[0] || {}).id; if (!body.version_id) { toast('Choose a registered model', 'err'); return; } }
     else if (EP.src === 'weights') { body.weights_id = f.weights || (EP.weights.filter(function (w) { return w.status === 'ready'; })[0] || {}).id; if (!body.weights_id) { toast('Choose an uploaded model', 'err'); return; } }
     else if (EP.src === 'job') body.training_job_id = f.job || (EP.jobs[0] && EP.jobs[0].id); else { if (!f.ref.trim()) { toast('Enter a Hugging Face model id', 'err'); return; } body.model_ref = f.ref.trim(); }
     var g = EP.gpus.filter(function (x) { return x.id === f.gpu; })[0];
     if (!confirm('Deploy now? This starts a real ' + (g ? g.name : 'GPU') + ' at about ' + (g ? money(gpuPrice(g)) : 'the listed') + '/hr, charged to your credits until you pause or delete the endpoint.')) return;
     EP.busy = true; render();
-    try { await nxApi('POST', '/model-endpoints', body); toast('Endpoint deploying', 'ok'); EP.open = false; EP.form = { name: '', ref: '', job: '', weights: '', version: '', gpu: '', len: '8192' }; }
+    try { await nxApi('POST', '/model-endpoints', body); toast('Endpoint deploying', 'ok'); EP.open = false; EP.form = { name: '', ref: '', job: '', weights: '', version: '', gpu: '', len: '8192', native: '' }; }
     catch (e) { toast(e.message, 'err'); }
     EP.busy = false; load();
   };

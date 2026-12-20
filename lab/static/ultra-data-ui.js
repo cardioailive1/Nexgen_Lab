@@ -233,7 +233,8 @@
         btn('✎ Generate Captions / Transcripts', 'btn-sm btn-cyan', generateAll, b),
         btn('✔ Re-run Checks Now', 'btn-sm btn-muted', checkAll, b),
         btn('★ Approve All Passed', 'btn-sm btn-cyan', approvePassed, b),
-        dc('a', { href: base() + '/api/ultra-data/export' + (U.scope ? '?modality=' + U.scope : ''), style: 'text-decoration:none' }, btn('⬇ Export Approved', 'btn-sm btn-muted'))),
+        dc('a', { href: base() + '/api/ultra-data/export' + (U.scope ? '?modality=' + U.scope : ''), style: 'text-decoration:none' }, btn('⬇ Export Approved', 'btn-sm btn-muted')),
+        dc('a', { href: base() + '/api/ultra-data/export-speech', style: 'text-decoration:none', title: 'Approved voice records that have a spoken reply and reply text, for fine-tuning a separate text-to-speech model' }, btn('⬇ Speech-output set', 'btn-sm btn-muted'))),
       dc('div', { style: mono + 'font-size:9px;color:var(--text3);margin-top:10px;line-height:1.7' },
         'Checks run automatically after every upload, caption and edit. They apply hard rules (text length, duplicates, placeholders; image size and caption sanity; audio duration 1-120 s, decodable, not silent, transcript length vs. duration) and an AI judge score. FAILED items cannot be approved. REVIEW items (warnings) need your decision.'),
       U.busy && dc('div', { style: mono + 'font-size:10px;color:var(--cyan,#00CFFF);margin-top:10px' }, '⟳ ' + U.busy));

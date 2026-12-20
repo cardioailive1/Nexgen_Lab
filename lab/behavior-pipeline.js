@@ -160,19 +160,20 @@ function sessionToMessages(session) {
   if (turns.length < 2) return { error: 'A session needs at least one person turn and one assistant turn.' };
   if (turns.length > COLLAB_MAX_TURNS) return { error: 'At most ' + COLLAB_MAX_TURNS + ' turns per session.' };
   const people = new Map();
-  const messages = [];
+  const messages = [], media = [];
   let prevHuman = false;
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i] || {};
     const who = String(t.speaker || '').trim();
     if (!who) return { error: 'Turn ' + (i + 1) + ' has no speaker.' };
     if (who.length > COLLAB_MAX_NAME) return { error: 'Turn ' + (i + 1) + ': speaker name is too long.' };
-    const parts = [];
+    const parts = [], pending = [];
     const text = String(t.text || '').trim();
     if (text) parts.push(text);
     for (const a of Array.isArray(t.attachments) ? t.attachments : []) {
       if (!a || !['image', 'voice'].includes(a.kind) || !String(a.text || '').trim()) return { error: 'Turn ' + (i + 1) + ': an attachment has no caption or transcript.' };
-      parts.push('[' + (a.kind === 'image' ? 'image' : 'voice') + ': ' + String(a.text).trim() + ']');
+      const tag = '[' + (a.kind === 'image' ? 'image' : 'voice') + ': ' + String(a.text).trim() + ']';
+      parts.push(tag); pending.push({ kind: a.kind, ref: a.ref || null, tag });
     }
     if (!parts.length) return { error: 'Turn ' + (i + 1) + ' is empty.' };
     const body = parts.join(' ');
@@ -185,13 +186,14 @@ function sessionToMessages(session) {
       const label = t.overlap && prevHuman ? '[' + who + ', speaking at the same time] ' : '[' + who + '] ';
       const last = messages[messages.length - 1];
       if (last && last.role === 'user') last.content += '\n' + label + body; else messages.push({ role: 'user', content: label + body });
+      pending.forEach(m => media.push({ msg: messages.length - 1, ...m }));
       prevHuman = true;
     }
   }
   if (people.size < 2) return { error: 'A collaborative session needs at least two different people.' };
   if (messages[0].role !== 'user') return { error: 'The session must start with a person, not the assistant.' };
   if (messages[messages.length - 1].role !== 'assistant') return { error: 'The session must end with an assistant turn.' };
-  return { messages, participants: [...people.values()] };
+  return { messages, media, participants: [...people.values()] };
 }
 
 const toJsonl = rows => rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : '');

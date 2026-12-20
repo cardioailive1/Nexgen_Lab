@@ -16,7 +16,7 @@ Train on genuinely long documents (books, codebases, long transcripts); short ex
 - Hosted endpoints (Console > Endpoints) can now be created with 65,536 or 131,072 max context. vLLM refuses to start if the model plus its cache do not fit on the chosen GPU, so choose a GPU with room (H200 or B200 first).
 - If the base model needs YaRN at serve time too, start vLLM with the same scaling, for example
   `--max-model-len 131072 --rope-scaling '{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}'`
-  (flag spelling changes between vLLM versions; check `vllm serve --help`). Endpoints created by the Console do not add this flag yet.
+  (flag spelling changes between vLLM versions; check `vllm serve --help`). Console endpoints add it for you: set "Stretch from (YaRN)" to the length the model was trained for (vLLM `--hf-overrides`, factor up to 8x). The flag format has not been run on a real pod yet.
 - Chat in the Lab is capped by `NEXGEN_CONTEXT_TOKENS` (8,192 by default). Raise it only for an endpoint that really serves that length.
 
 ## What this does not give you

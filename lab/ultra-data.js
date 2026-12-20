@@ -732,6 +732,38 @@ module.exports = function registerUltraData(app, deps) {
   });
 
   // Export: approved + not-failed records only, as train.jsonl plus images/ and audio/.
+  // Speech-output training set: approved voice records that have a spoken reply AND the reply's text.
+  // Layout follows the open Qwen3-TTS fine-tuning input: train_raw.jsonl lines {audio, text, ref_audio}.
+  // That recipe trains ONE speaker, so only export replies recorded by the same voice (filter by domain if needed).
+  app.get('/api/ultra-data/export-speech', authenticate, async (req, res) => {
+    try {
+      const AdmZip = require('adm-zip');
+      const where = { modality: 'voice', reviewStatus: 'approved', qcStatus: { in: ['passed', 'review'] }, replyStorageKey: { not: null }, response: { not: null } };
+      if (req.query.domain) where.domain = String(req.query.domain);
+      if (req.query.language) where.language = String(req.query.language);
+      const rows = (await prisma.ultraRecord.findMany({ where, orderBy: { createdAt: 'asc' } })).filter(r => (r.response || '').trim());
+      if (rows.length < 1) return res.status(400).json({ error: 'No approved voice records have both a spoken reply and the reply text. Add reply audio in Ultra Data first.' });
+      const zip = new AdmZip(), lines = [];
+      // The reference clip fixes the speaker's voice: use the reply closest to 8 s (long enough to carry the voice, short enough to be clean).
+      const ref = rows.reduce((b, r) => Math.abs((r.replyDurationMs || 0) - 8000) < Math.abs((b.replyDurationMs || 0) - 8000) ? r : b, rows[0]);
+      zip.addFile('ref.wav', await readVisionImageBuffer(replyRef(ref)));
+      let skipped = 0, seconds = 0;
+      for (const r of rows) {
+        try {
+          const name = `audio/${r.id}.wav`;
+          zip.addFile(name, await readVisionImageBuffer(replyRef(r)));
+          lines.push({ audio: name, text: r.response.trim(), ref_audio: 'ref.wav', language: r.language });
+          seconds += (r.replyDurationMs || 0) / 1000;
+        } catch (e) { skipped++; }
+      }
+      if (!lines.length) return res.status(500).json({ error: 'None of the replies had readable audio.' });
+      zip.addFile('train_raw.jsonl', Buffer.from(lines.map(l => JSON.stringify(l)).join('\n') + '\n'));
+      zip.addFile('manifest.json', Buffer.from(JSON.stringify({ kind: 'speech-output', exported_at: new Date().toISOString(), clips: lines.length, minutes: Math.round(seconds / 6) / 10, skipped, audio_format: 'wav 16 kHz mono PCM16 (resample to 24 kHz before training; see training/prepare_speech_output.py)', single_speaker_required: true, ref_clip: ref.id }, null, 2)));
+      res.set('Content-Type', 'application/zip'); res.set('Content-Disposition', 'attachment; filename="speech-output-export.zip"');
+      res.send(zip.toBuffer());
+    } catch (e) { res.status(500).json({ error: 'Export failed: ' + e.message }); }
+  });
+
   app.get('/api/ultra-data/export', authenticate, async (req, res) => {
     try {
       const AdmZip = require('adm-zip');
