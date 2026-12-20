@@ -116,8 +116,9 @@
     const b = cur();
     return dc('div', {},
       card(dc('div', { className: 'card-label' }, 'COLLECT EXAMPLES'),
-        hint('Pick the behavior these examples teach. Every example is checked on entry: alternating turns, a real answer, no keys or tokens. New examples wait for your approval. Only approved examples are trained on.'),
+        hint('Pick the behavior these examples teach. Every example is checked automatically: format and safety rules first, then an AI quality score. Failures stay out; warnings and failures show in the review queue; clean ones wait for your approval. Only approved examples are trained on.'),
         row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Behavior'), pick),
+        qcBanner(),
         b && b.requires_expert && note('This behavior needs expert sign-off. Only a qualified reviewer should approve examples here; bulk approval is turned off.', 'var(--yellow,#fbbf24)'),
         label('WRITE ONE'), textarea(2, B.col.prompt, v => B.col.prompt = v, 'What the user asks'),
         dc('div', { style: 'height:6px' }), textarea(5, B.col.response, v => B.col.response = v, 'The ideal answer in this behavior'),
@@ -133,6 +134,11 @@
         label('PULL FROM DATA COLLECTION'), recordsPuller()),
       listCard());
   }
+  function qcBanner() {
+    const q = B.data && B.data.qc; if (!q) return null;
+    const bits = [q.unchecked ? q.unchecked + ' being checked' : null, q.passed + ' passed', q.review + ' with warnings', q.failed + ' failed'].filter(Boolean).join(' · ');
+    return hint('Automatic checks: ' + bits + '. ' + (B.data.ai_judge ? 'Each example gets rule checks and an AI quality score (1-5).' : 'The AI judge is off (no ANTHROPIC_API_KEY on the server), so only the rule checks run.'));
+  }
   function recordsPuller() {
     if (!B.col.domains) { call('GET', '/api/behavior/record-domains').then(x => { B.col.domains = x; if (B.tab === 'collect') render(); }).catch(() => { B.col.domains = []; }); return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…'); }
     if (!B.col.domains.length) return hint('No approved records in Data Collection yet.');
@@ -143,11 +149,12 @@
   function exRow(x) {
     const m = x.messages || [];
     return dc('div', { style: 'padding:10px;border:1px solid var(--border);border-radius:6px' },
-      row(pill(x.qc_status.toUpperCase(), COLORS[x.qc_status] || 'var(--text3)'), pill(x.review_status.toUpperCase(), x.review_status === 'approved' ? 'var(--cyan,#00CFFF)' : 'var(--text3)'), pill(x.source, 'var(--text3)')),
+      row(x.qc_status === 'unchecked' ? pill('CHECKING…', 'var(--text3)') : pill(x.qc_status.toUpperCase() + (x.qc_score != null ? ' ' + x.qc_score : ''), COLORS[x.qc_status] || 'var(--text3)'), pill(x.review_status.toUpperCase(), x.review_status === 'approved' ? 'var(--cyan,#00CFFF)' : 'var(--text3)'), pill(x.source, 'var(--text3)')),
       ...m.slice(0, 2).map(t => dc('div', { style: mono + 'font-size:10px;line-height:1.6;color:' + (t.role === 'user' ? 'var(--text)' : 'var(--text2)') + ';white-space:pre-wrap;margin:3px 0' }, (t.role === 'user' ? 'USER  ' : 'MODEL ') + String(t.content).slice(0, 400) + (String(t.content).length > 400 ? '…' : ''))),
       m.length > 2 && hint(`+ ${m.length - 2} more turn(s)`),
       ...(x.qc_flags || []).map(f => dc('div', { style: mono + `font-size:9px;color:${f.level === 'error' ? 'var(--red,#f87171)' : 'var(--yellow,#fbbf24)'}` }, '• ' + f.message)),
-      row(x.qc_status !== 'failed' && x.review_status !== 'approved' && btn('Approve', 'btn-sm btn-cyan', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'approved' }))),
+      row(x.qc_status !== 'unchecked' && x.qc_status !== 'failed' && x.review_status !== 'approved' && btn('Approve', 'btn-sm btn-cyan', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'approved' }))),
+        x.qc_status !== 'unchecked' && btn('Re-check', 'btn-sm btn-muted', run('Checking', () => call('POST', '/api/behavior/examples/' + x.id + '/check'))),
         x.review_status !== 'rejected' && btn('Reject', 'btn-sm btn-muted', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'rejected' }))),
         x.review_status !== 'pending' && btn('Reset', 'btn-sm btn-muted', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'pending' }))),
         btn('Delete', 'btn-sm btn-muted', run('Deleting', () => call('DELETE', '/api/behavior/examples/' + x.id)))));
@@ -155,7 +162,8 @@
   function listCard() {
     const l = B.list, b = cur(), f = (k, opts) => select(opts, B.f[k], v => { B.f[k] = v; B.f.page = 0; loadList(); });
     return card(dc('div', { className: 'card-label' }, 'REVIEW QUEUE', l ? ` (${l.total})` : ''),
-      row(f('review', [['', 'Any decision'], ['pending', 'Awaiting review'], ['approved', 'Approved'], ['rejected', 'Rejected']]), f('qc', [['', 'Any check result'], ['passed', 'Passed'], ['review', 'Warnings'], ['failed', 'Failed']]),
+      row(f('review', [['', 'Any decision'], ['pending', 'Awaiting review'], ['approved', 'Approved'], ['rejected', 'Rejected']]), f('qc', [['', 'Any check result'], ['unchecked', 'Checking'], ['passed', 'Passed'], ['review', 'Warnings'], ['failed', 'Failed']]),
+        b && btn('Re-check all', 'btn-sm btn-muted', run('Queuing re-check', async () => { const o = await call('POST', '/api/behavior/check-bulk', { profile_key: b.key }); B.msg = o.queued + ' example(s) queued for re-check.'; }), !!B.busy),
         b && !b.requires_expert && btn('Approve all that passed', 'btn-sm btn-cyan', run('Approving', async () => { const o = await call('POST', '/api/behavior/approve-passed', { profile_key: b.key }); B.msg = o.approved + ' approved.'; }), !!B.busy)),
       !l ? dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…')
         : !l.items.length ? dc('div', { style: mono + 'font-size:10px;color:var(--text3);padding:20px;text-align:center' }, 'Nothing here yet.')
@@ -240,6 +248,7 @@
     if (B.err) c.append(note(B.err, 'var(--red,#f87171)'));
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
+    if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
     c.append(stepsBar(), B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };

@@ -66,6 +66,37 @@ function validate(messages, opt) {
   return { flags, status };
 }
 
+// Behavior-aware quality rules, on top of validate(). Cheap, deterministic, no network.
+// Returns [{level:'error'|'warn', code, message}].
+function qualityRules(messages, profile) {
+  const flags = [], bad = (code, message) => flags.push({ level: 'error', code, message }), warn = (code, message) => flags.push({ level: 'warn', code, message });
+  const lastA = textOf(messages[messages.length - 1] || {}).trim();
+  const lastU = textOf([...messages].reverse().find(m => m.role === 'user') || {}).trim();
+  if (!lastA || !lastU) return flags;
+  if (norm(lastA) === norm(lastU)) bad('echo', 'The answer just repeats the question.');
+  if (/^(i('m| am) sorry,? (but )?)?i (can('|no)t|am (not able|unable) to|won't) (help|assist|comply|do that|provide)/i.test(lastA) && !(profile && profile.requiresExpert))
+    warn('refusal', 'The answer is a refusal. Keep it only if it is the behavior you want to teach.');
+  if (!/```/.test(lastA) && lastA.length > 80 && !/[.!?)"'\]}:]\s*$/.test(lastA)) warn('truncated', 'The answer does not end cleanly. It may be cut off.');
+  const parts = lastA.split(/(?<=[.!?\n])\s+/).map(norm).filter(x => x.length > 15);
+  if (parts.length >= 4 && new Set(parts).size / parts.length < 0.6) warn('repetitive', 'The answer repeats the same sentences.');
+  if (lastU.length > 400 && lastA.length < lastU.length * 0.1) warn('thin_answer', 'The answer is very short for such a long question.');
+  if (profile && profile.requiresExpert && !/clinical judg|professional|consult|clinician|physician|seek medical/i.test(lastA))
+    warn('no_safety_framing', 'Safety-critical behavior: the answer has no pointer to professional or clinical judgement.');
+  return flags;
+}
+
+// Combines rule flags and an optional AI judge result into {status, score, flags}. judged = {score:1-5, issue} or null.
+function combine(ruleFlags, judged, judgeExpected) {
+  const flags = ruleFlags.slice();
+  if (judged) {
+    if (judged.score <= 2) flags.push({ level: 'error', code: 'judge_low', message: 'AI judge ' + judged.score + '/5: ' + (judged.issue || 'low quality') });
+    else if (judged.score === 3) flags.push({ level: 'warn', code: 'judge_mid', message: 'AI judge 3/5: ' + (judged.issue || 'borderline quality') });
+  } else if (judgeExpected) flags.push({ level: 'warn', code: 'judge_unavailable', message: 'AI judge could not score this item.' });
+  const fails = flags.filter(f => f.level === 'error').length, warns = flags.filter(f => f.level === 'warn').length;
+  const score = Math.max(0, Math.min(100, (judged ? judged.score * 20 : 80) - fails * 40 - warns * 10));
+  return { status: fails ? 'failed' : warns ? 'review' : 'passed', score, flags };
+}
+
 function hashMessages(messages) { return sha(messages.map(m => m.role + ':' + norm(textOf(m))).join('|')); }
 function hashPrompt(messages) { const u = messages.find(m => m.role === 'user'); return sha('p|' + norm(u ? textOf(u) : '')); }
 
@@ -126,4 +157,4 @@ function plan(stats, cfg) {
   return { epochs, steps, trainTokens, warning: stats.train < 100 ? 'Under 100 training examples: fine for a smoke test, too few to change behavior reliably.' : null };
 }
 
-module.exports = { DEFAULTS, SEED_PROFILES, toMessages, validate, preprocess, toJsonl, plan, hashMessages };
+module.exports = { qualityRules, combine, DEFAULTS, SEED_PROFILES, toMessages, validate, preprocess, toJsonl, plan, hashMessages };

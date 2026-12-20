@@ -20,27 +20,52 @@ const table = () => {
   };
 };
 const prisma = { behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table() };
+const anthropic = { messages: { create: async ({ messages }) => {
+  const t = messages[0].content;
+  const score = /JUDGE_LOW/.test(t) ? 1 : /JUDGE_MID/.test(t) ? 3 : 5;
+  return { content: [{ text: JSON.stringify({ score, issue: score < 5 ? 'meh' : '' }) }] };
+} } };
 const GEN = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-'));
 const app = express(); app.use(express.json());
 const pass = (q, s, n) => n();
-require('../behavior-lab')(app, { prisma, authenticate: pass, authorize: () => pass, storeGeneratedFile: async (p, f) => ({ storageKey: f, persistent: false }), GENERATED_DIR: GEN, buildDatasetExportUrl: t => 'https://x/api/jobs/dataset/' + t, isS3Configured: () => false, getS3PresignedGetUrl: async () => '' });
+require('../behavior-lab')(app, { prisma, authenticate: pass, authorize: () => pass, anthropic, storeGeneratedFile: async (p, f) => ({ storageKey: f, persistent: false }), GENERATED_DIR: GEN, buildDatasetExportUrl: t => 'https://x/api/jobs/dataset/' + t, isS3Configured: () => false, getS3PresignedGetUrl: async () => '' });
 
 const long = ' This is a long enough answer to pass the quality bar.';
 (async () => {
   const srv = http.createServer(app).listen(0); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
-  let r = await call('GET', '/api/behavior/overview');
+  let r = await call('GET', '/api/behavior/overview'), ov;
   assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 5);
   assert.ok(r.j.behaviors.find(b => b.key === 'clinical').requires_expert);
 
   r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'What is DNS?', response: 'DNS maps names to IP addresses.' + long });
-  assert.strictEqual(r.s, 201); assert.strictEqual(r.j.qc_status, 'passed');
+  assert.strictEqual(r.s, 201); assert.strictEqual(r.j.qc_status, 'unchecked');   // judge runs in the background
   const id1 = r.j.id;
+  const waitFor = async (id, st) => { for (let i = 0; i < 60; i++) { const x = prisma.behaviorExample.rows.find(e => e.id === id); if (x.qcStatus === st) return x; await new Promise(r => setTimeout(r, 50)); } throw new Error('never reached ' + st + ' for ' + id); };
+  const x1 = await waitFor(id1, 'passed'); assert.strictEqual(x1.qcScore, 100);
   assert.strictEqual((await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'What is DNS?', response: 'DNS maps names to IP addresses.' + long })).s, 409);
   r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'hi', response: 'no' });
-  assert.strictEqual(r.j.qc_status, 'failed');
+  assert.strictEqual(r.j.qc_status, 'failed');   // rule failure is immediate, no judge call
   assert.strictEqual((await call('PATCH', '/api/behavior/examples/' + r.j.id, { review_status: 'approved' })).s, 400);
   assert.strictEqual((await call('POST', '/api/behavior/examples', { profile_key: 'nope', prompt: 'a', response: 'b' })).s, 404);
+
+  // judge outcomes, approval gating, edit resets, re-check
+  r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'Explain TCP', response: 'JUDGE_LOW TCP is a protocol that provides reliable ordered delivery of bytes.' });
+  assert.strictEqual((await waitFor(r.j.id, 'failed')).qcScore, 0);
+  const low = r.j.id;
+  assert.strictEqual((await call('PATCH', '/api/behavior/examples/' + low, { review_status: 'approved' })).s, 400);
+  r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'Explain UDP', response: 'JUDGE_MID UDP is a connectionless protocol that sends datagrams without guarantees.' });
+  assert.strictEqual((await waitFor(r.j.id, 'review')).qcScore, 50);
+  const mid = r.j.id;
+  assert.strictEqual((await call('PATCH', '/api/behavior/examples/' + mid, { review_status: 'approved' })).s, 200);
+  r = await call('PATCH', '/api/behavior/examples/' + mid, { messages: [{ role: 'user', content: 'Explain UDP' }, { role: 'assistant', content: 'UDP is a connectionless protocol that sends datagrams without delivery guarantees.' }] });
+  assert.deepStrictEqual([r.j.qc_status, r.j.review_status], ['unchecked', 'pending']);   // edit resets check + approval
+  await waitFor(mid, 'passed');
+  assert.strictEqual((await call('POST', '/api/behavior/examples/' + mid + '/check')).j.qc_status, 'passed');
+  assert.strictEqual((await call('POST', '/api/behavior/check-bulk', { profile_key: 'chat' })).j.queued >= 2, true);
+  await waitFor(mid, 'passed');
+  ov = await call('GET', '/api/behavior/overview'); assert.ok(ov.j.qc && ov.j.ai_judge === true);
+  await call('DELETE', '/api/behavior/examples/' + low); await call('DELETE', '/api/behavior/examples/' + mid);
 
   // multipart import (jsonl)
   const fd = new FormData(); fd.append('profile_key', 'code');
@@ -52,6 +77,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   imp = await (await fetch(base + '/api/behavior/import', { method: 'POST', body: fd2 })).json();
   assert.deepStrictEqual([imp.rows, imp.added, imp.duplicates], [2, 1, 1]);
 
+  for (const e of prisma.behaviorExample.rows) if (e.qcStatus === 'unchecked') await waitFor(e.id, 'passed');
   // approvals: clinical blocked, chat/code allowed
   assert.strictEqual((await call('POST', '/api/behavior/approve-passed', { profile_key: 'clinical' })).s, 403);
   assert.strictEqual((await call('POST', '/api/behavior/approve-passed', { profile_key: 'chat' })).j.approved, 1);

@@ -1616,8 +1616,9 @@ model BehaviorExample {
   source       String   @default("manual")   // manual | import | record
   sourceRef    String?  @map("source_ref")
   contentHash  String   @map("content_hash")
-  qcStatus     String   @default("unchecked") @map("qc_status")   // passed | review | failed
+  qcStatus     String   @default("unchecked") @map("qc_status")   // unchecked | passed | review | failed
   qcFlags      Json?    @map("qc_flags")
+  qcScore      Int?     @map("qc_score")
   reviewStatus String   @default("pending") @map("review_status") // pending | approved | rejected
   createdById  String?  @map("created_by_id")
   createdAt    DateTime @default(now()) @map("created_at")

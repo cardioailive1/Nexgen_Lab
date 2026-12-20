@@ -53,4 +53,18 @@ assert.strictEqual(s1.train.length + s1.eval.length, 400);
 assert.strictEqual(bp.preprocess(ex.slice(0, 1), profiles, { includeSystem: false, valFraction: 0 }).train[0].system, undefined);
 assert.strictEqual(bp.toJsonl(r.train).trim().split('\n').length, 3);
 assert.ok(bp.plan(s1.stats, { epochs: 3 }).steps > 0);
+// quality rules + scoring
+const rules = (q, a, prof) => bp.qualityRules(ok(q, a), prof).map(f => f.code);
+assert.deepStrictEqual(rules('Say hello to me', 'Say hello to me'), ['echo']);
+assert.ok(rules('Help me', "I'm sorry, but I can't help with that request at all.").includes('refusal'));
+assert.ok(rules('Explain DNS', 'DNS is the system that maps names to addresses and it works by asking servers in turn until').includes('truncated'));
+assert.ok(!rules('Code?', 'Here:\n```py\nprint(1)\n```').includes('truncated'));
+assert.ok(rules('Q', 'This answer is quite fine. This answer is quite fine. This answer is quite fine. This answer is quite fine. This answer is quite fine.').includes('repetitive'));
+assert.ok(rules('What dose?', 'Take two tablets every day for the pain.', { requiresExpert: true }).includes('no_safety_framing'));
+assert.ok(!rules('What dose?', 'Typical dosing is on the label; consult a clinician before changing it.', { requiresExpert: true }).includes('no_safety_framing'));
+const c1 = bp.combine([], { score: 5, issue: '' }, true); assert.deepStrictEqual([c1.status, c1.score], ['passed', 100]);
+const c2 = bp.combine([], { score: 3, issue: 'vague' }, true); assert.deepStrictEqual([c2.status, c2.score], ['review', 50]);
+const c3 = bp.combine([], { score: 2, issue: 'wrong' }, true); assert.strictEqual(c3.status, 'failed');
+const c4 = bp.combine([], null, true); assert.strictEqual(c4.status, 'review');   // judge expected but unavailable
+const c5 = bp.combine([], null, false); assert.deepStrictEqual([c5.status, c5.score], ['passed', 80]);
 console.log('behavior pipeline tests passed');
