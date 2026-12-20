@@ -2371,6 +2371,7 @@ function mkMsg(m,idx){
       +'<div class="macts">'
         +(isU?'<button class="mact" onclick="editMsg('+idx+')">&#x270F; Edit</button>':'')
         +'<button class="mact" onclick="copyTxt(document.getElementById(\'m'+idx+'\').querySelector(\'.mcontent\').innerText)">&#x2398; Copy</button>'
+        +(!isU&&m.model!=='error'?'<button class="mact" onclick="nxSpeak(this)">&#128266; Listen</button>':'')
         +(!isU?'<button class="mact" onclick="retry()">&#x21BA; Retry</button>':'')
         +(!isU?'<button class="mact" onclick="forkAt('+idx+')">&#x2387; Fork</button>':'')
       +'</div>'
@@ -2616,7 +2617,7 @@ function finalMsg(el,text,model,ms,tok,thinking){
   var th=thinking?'<div class="think-trace" onclick="this.classList.toggle(\'open\')"><div class="tt-hd"><span class="tt-lbl">&#129504; THINKING TRACE</span><span class="tt-arr">&#9658;</span></div><div class="tt-body">'+ex(thinking)+'</div></div>':'';
   b.innerHTML='<div class="mmeta"><span class="role">NexGen</span><span class="mdl">'+model+'</span>'+(showTok?'<span class="tm">'+ms+'ms &middot; '+tok+' tok</span>':'')+'</div>'
     +th+'<div class="mcontent">'+(useMD?nxBody(text,true):ex(text))+'</div>'
-    +'<div class="macts"><button class="mact" onclick="copyTxt(this.closest(\'.msg\').querySelector(\'.mcontent\').innerText)">&#x2398; Copy</button><button class="mact" onclick="retry()">&#x21BA; Retry</button><button class="mact" onclick="forkAt('+idx+')">&#x2387; Fork</button></div>';
+    +'<div class="macts"><button class="mact" onclick="copyTxt(this.closest(\'.msg\').querySelector(\'.mcontent\').innerText)">&#x2398; Copy</button><button class="mact" onclick="nxSpeak(this)">&#128266; Listen</button><button class="mact" onclick="retry()">&#x21BA; Retry</button><button class="mact" onclick="forkAt('+idx+')">&#x2387; Fork</button></div>';
   addCopyBtns();document.getElementById('msgs').scrollTop=99999;
 }
 function addErr(tab,msg,upg){tab.msgs.push({role:'assistant',content:'&#9888;&#65039; '+msg,model:'error',upgrade:upg||null});rMsgs(tab.msgs);}
@@ -3190,6 +3191,58 @@ function mdR(text){
 
 // ── UTILS ────────────────────────────────────────────────
 function ex(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+// ── Listen: read a reply aloud (POST /v1/audio/speech, a separate text-to-speech model) ─────────────────────────────
+var _nxAudio=null,_nxAudioBtn=null,_nxAudioUrl=null;
+function nxSpeakText(msgEl){
+  var c=msgEl.querySelector('.mcontent');if(!c)return '';
+  var k=c.cloneNode(true);
+  k.querySelectorAll('pre,.pcopy,.think-trace,script,style').forEach(function(n){n.remove();});
+  k.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,div,tr,br').forEach(function(n){n.append(' ');});   // keep a gap between paragraphs, since a detached copy has no line breaks
+  var t=(k.innerText||k.textContent||'').replace(/[`*_#>|~]/g,'').replace(/\s+/g,' ').trim();
+  if(t.length>3800){t=t.slice(0,3800);var cut=Math.max(t.lastIndexOf('. '),t.lastIndexOf('? '),t.lastIndexOf('! '));if(cut>1500)t=t.slice(0,cut+1);}
+  return t;
+}
+function nxSpeakStop(){
+  if(_nxAudio){try{_nxAudio.pause();}catch(_e){}_nxAudio=null;}
+  if(_nxAudioUrl){URL.revokeObjectURL(_nxAudioUrl);_nxAudioUrl=null;}
+  if(_nxAudioBtn){_nxAudioBtn.innerHTML='&#128266; Listen';_nxAudioBtn.disabled=false;_nxAudioBtn=null;}
+}
+async function nxSpeak(btn){
+  if(_nxAudioBtn===btn){nxSpeakStop();return;}   // pressing it again stops
+  nxSpeakStop();
+  var msg=btn.closest('.msg'),text=msg?nxSpeakText(msg):'';
+  if(!text){toast('Nothing to read aloud');return;}
+  var hdrs={'Content-Type':'application/json'},key=getNexGenKey();
+  if(key){hdrs['Authorization']='Bearer '+key;}
+  else{
+    var tok=await getSupabaseAccessToken();
+    if(!tok){toast('Please sign in first');return;}
+    if(!getActiveOrg()&&typeof loadOrgs==='function'){try{await loadOrgs();}catch(_e){}}
+    var org=getActiveOrg();
+    if(!org){toast('Create an organization first');return;}
+    hdrs['Authorization']='Bearer '+tok;hdrs['x-nexgen-org']=org.id;
+  }
+  _nxAudioBtn=btn;btn.innerHTML='&#8987; Loading...';
+  try{
+    var r=await fetch(getBackendUrl()+'/v1/audio/speech',{method:'POST',headers:hdrs,body:JSON.stringify({input:text})});
+    if(!r.ok){
+      var e=await r.json().catch(function(){return{};}),em=(e.error&&e.error.message)||('HTTP '+r.status);
+      if(r.status===503)em='Read aloud is not turned on for this server yet.';
+      else if(r.status===402)em='You are out of credit. Open the Usage tab to add credit.';
+      else if(r.status===403&&/paid plan/i.test(em))em='Read aloud is available on paid plans.';
+      else if(r.status===502)em='The speech model could not be reached. Try again in a moment.';
+      toast(em);nxSpeakStop();return;
+    }
+    if(_nxAudioBtn!==btn)return;   // stopped or replaced while loading
+    var blob=await r.blob();
+    if(_nxAudioBtn!==btn)return;
+    _nxAudioUrl=URL.createObjectURL(blob);_nxAudio=new Audio(_nxAudioUrl);
+    _nxAudio.onended=nxSpeakStop;_nxAudio.onerror=function(){toast('Could not play the audio');nxSpeakStop();};
+    btn.innerHTML='&#9632; Stop';
+    await _nxAudio.play();
+  }catch(err){toast('Read aloud failed');nxSpeakStop();}
+}
+
 function copyTxt(t){
   navigator.clipboard.writeText(t).then(function(){toast('Copied','ok');}).catch(function(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();toast('Copied','ok');});
 }

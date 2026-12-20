@@ -25,12 +25,26 @@ async function forward(url, apiKey, body) {
 // Auth for the media routes: a staff nxg- key goes to the normal /v1 check; a customer nxr_sk_ key (Console > API Keys) is
 // checked here like the Console chat route: active, not expired, organization found, credit above zero, plan rate limit.
 // There is no per-call charge on these routes yet (a pricing decision still to make).
-function makeKeyGuard({ prisma, hashKey, limits, requireApiKey }) {
+function makeKeyGuard({ prisma, hashKey, limits, requireApiKey, verifySession }) {
   return async function requireMediaKey(req, res, next) {
     const header = req.headers['authorization'] || req.headers['x-api-key'] || '';
     const key = String(header).replace(/^Bearer\s+/i, '').trim();
-    if (!key.startsWith('nxr_sk_')) return requireApiKey(req, res, next);
     const fail = (status, message) => res.status(status).json({ error: { message, type: status === 429 ? 'rate_limit_error' : status === 402 ? 'insufficient_credit' : 'authentication_error' } });
+    if (key.startsWith('nxg-') || !key) return requireApiKey(req, res, next);
+    if (!key.startsWith('nxr_sk_')) {
+      // A signed-in Console session (not an API key). Without a session checker, fall back to the staff check (which answers 401).
+      if (!verifySession) return requireApiKey(req, res, next);
+      try {
+        const r = await verifySession(key, String(req.headers['x-nexgen-org'] || '').trim());
+        if (!r || r.error) return fail(r && r.status || 401, r && r.error || 'Your sign-in expired. Please sign in again.');
+        const org = r.org;
+        if (!org || org.plan === 'free') return fail(403, 'Speech output is available on paid plans.');
+        const rate = limits.checkRate(org.id, org.plan);
+        if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return fail(429, rate.why + ` Try again in ${rate.retryAfter}s.`); }
+        req.organization = org; req.sessionUser = r.user || null;
+        return next();
+      } catch (e) { console.error('[media-session]', e.message); return fail(500, 'Could not check your sign-in.'); }
+    }
     try {
       let row = await prisma.customerApiKey.findUnique({ where: { keyHash: hashKey(key) } });
       if (!row) {   // a key created before hashing: accept it once and hash it now
@@ -64,7 +78,7 @@ function registerMediaOutput(app, { requireApiKey, screen, env = process.env }) 
     if (!FORMATS.includes(fmt)) return err(res, 422, 'response_format must be one of ' + FORMATS.join(', '));
     if (await guard(res, input)) return;
     try {
-      const up = await forward(root + '/v1/audio/speech', env.NEXGEN_TTS_API_KEY, { model: env.NEXGEN_TTS_MODEL || b.model || 'tts', input, voice: b.voice, language: b.language, response_format: fmt, instructions: b.instructions });
+      const up = await forward(root + '/v1/audio/speech', env.NEXGEN_TTS_API_KEY, { model: env.NEXGEN_TTS_MODEL || b.model || 'tts', input, voice: b.voice || env.NEXGEN_TTS_VOICE || undefined, language: b.language, response_format: fmt, instructions: b.instructions });
       if (!up.ok) return err(res, 502, 'The speech model returned an error (' + up.status + ').', 'api_error');
       res.set('Content-Type', up.headers.get('content-type') || 'audio/' + fmt);
       res.send(Buffer.from(await up.arrayBuffer()));
