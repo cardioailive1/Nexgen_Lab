@@ -21,6 +21,36 @@ async function forward(url, apiKey, body) {
   } finally { clearTimeout(t); }
 }
 
+
+// Auth for the media routes: a staff nxg- key goes to the normal /v1 check; a customer nxr_sk_ key (Console > API Keys) is
+// checked here like the Console chat route: active, not expired, organization found, credit above zero, plan rate limit.
+// There is no per-call charge on these routes yet (a pricing decision still to make).
+function makeKeyGuard({ prisma, hashKey, limits, requireApiKey }) {
+  return async function requireMediaKey(req, res, next) {
+    const header = req.headers['authorization'] || req.headers['x-api-key'] || '';
+    const key = String(header).replace(/^Bearer\s+/i, '').trim();
+    if (!key.startsWith('nxr_sk_')) return requireApiKey(req, res, next);
+    const fail = (status, message) => res.status(status).json({ error: { message, type: status === 429 ? 'rate_limit_error' : status === 402 ? 'insufficient_credit' : 'authentication_error' } });
+    try {
+      let row = await prisma.customerApiKey.findUnique({ where: { keyHash: hashKey(key) } });
+      if (!row) {   // a key created before hashing: accept it once and hash it now
+        const old = await prisma.customerApiKey.findFirst({ where: { key } });
+        if (old) row = await prisma.customerApiKey.update({ where: { id: old.id }, data: { keyHash: hashKey(key), key: null } }).catch(() => old);
+      }
+      if (!row || row.status !== 'active') return fail(401, 'Invalid or revoked API key.');
+      if (row.expiresAt && row.expiresAt < new Date()) return fail(401, 'This API key has expired.');
+      const org = await prisma.organization.findUnique({ where: { id: row.organizationId } });
+      if (!org) return fail(404, 'Organization not found.');
+      if (!(org.creditBalance > 0)) return fail(402, 'This organization has no remaining credit balance. Add credits to continue making calls.');
+      const rate = limits.checkRate(org.id, org.plan);
+      if (!rate.ok) { res.setHeader('Retry-After', String(rate.retryAfter)); return fail(429, rate.why + ` Try again in ${rate.retryAfter}s.`); }
+      await prisma.customerApiKey.update({ where: { id: row.id }, data: { usageCalls: { increment: 1 }, lastUsedAt: new Date() } }).catch(() => {});
+      req.customerKey = row; req.organization = org;
+      next();
+    } catch (e) { console.error('[media-key]', e.message); fail(500, 'Could not check the API key.'); }
+  };
+}
+
 function registerMediaOutput(app, { requireApiKey, screen, env = process.env }) {
   const guard = async (res, text) => { const s = screen ? await screen(text) : null; if (s) { res.status(s.status).json({ error: s.error }); return true; } return false; };
 
@@ -62,4 +92,4 @@ function registerMediaOutput(app, { requireApiKey, screen, env = process.env }) 
   });
 }
 
-module.exports = { registerMediaOutput, outputModalities, speechUrl, imageUrl };
+module.exports = { registerMediaOutput, makeKeyGuard, outputModalities, speechUrl, imageUrl };
