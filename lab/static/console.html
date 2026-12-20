@@ -659,6 +659,7 @@ textarea.ce-code::placeholder{color:var(--muted)}
 <script src="/code-runner.js"></script>
 <script src="/nx-workbench.js"></script>
 <script src="/nx-endpoints.js"></script>
+<script src="/nx-speech.js"></script>
 <script src="/nx-models.js"></script>
 <script src="/nx-wbtools.js"></script>
 <script src="/nx-knowledge.js"></script>
@@ -1568,6 +1569,7 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
         <button class="wb-btn" id="wbBtnKnowledge" onclick="wbSection('knowledge',this)">&#128218; Knowledge</button>
         <button class="wb-btn" id="wbBtnModels" onclick="wbSection('models',this)">&#128230; Models</button>
         <button class="wb-btn" id="wbBtnEndpoints" onclick="wbSection('endpoints',this)">&#128640; Endpoints</button>
+        <button class="wb-btn" id="wbBtnSpeech" onclick="wbSection('speech',this)">&#128266; Speech</button>
         </div>
         <button class="btn btn-primary btn-sm ws-run" onclick="wbRun()">&#9654; Run All</button>
       </div>
@@ -1744,6 +1746,19 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
             </div>
           </div>
           <div id="mdRoot"></div>
+        </div>
+      </div>
+
+      <!-- SPEECH SECTION -->
+      <div class="ng-section" id="wb-speech">
+        <div class="ng-page">
+          <div class="ng-page-header">
+            <div>
+              <div class="ng-page-title">&#128266; Speech</div>
+              <div class="ng-page-sub">Turn text into spoken audio. Also available as a Listen button under chat replies and through the API.</div>
+            </div>
+          </div>
+          <div id="spRoot"></div>
         </div>
       </div>
 
@@ -5305,6 +5320,7 @@ wbSection = function(key, btn) {
     if (key === 'shell' && window.wbShellInit) wbShellInit();
     if (key === 'jupyter' && window.wbJupyterInit) wbJupyterInit();
     if (key === 'endpoints' && window.wbEndpointsInit) wbEndpointsInit();
+    if (key === 'speech' && window.wbSpeechInit) wbSpeechInit();
     if (key === 'models' && window.wbModelsInit) wbModelsInit();
     if (key === 'knowledge' && window.wbKnowledgeInit) wbKnowledgeInit();
     if (key === 'evals' && window.wbEvalsInit) wbEvalsInit();
