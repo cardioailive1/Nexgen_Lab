@@ -20,6 +20,7 @@ const agentTools    = require('./agent-tools');  // tools agents can call: custo
 const knowledge     = require('./knowledge');   // knowledge bases: chunking and plan limits
 const limits        = require('./limits');       // plan limits: rate, concurrency, usage windows
 const structured    = require('./structured');   // tool calling + JSON output
+const thinkingMode = require('./thinking');
 const marketdata = require('./marketdata');
 const githubIntegration = require('./github-integration');   // GitHub tools for agents + nexgen.yaml sync
 const cookieParser  = require('cookie-parser');
@@ -3072,6 +3073,17 @@ app.get('/v1/models', requireApiKey, async (req, res) => {
       base_model:  t.base,
       max_tokens:  t.max_tokens,
       permission:  [],
+      // What the model can really do through this API (nothing here is aspirational).
+      capabilities: {
+        context_window_tokens: NEXGEN_CONTEXT_TOKENS,
+        input_modalities:      TIERS_WITHOUT_VISION.has(t.tier) ? ['text'] : ['text', 'image'],
+        output_modalities:     ['text'],
+        extended_thinking:     { supported: true, budget_tokens: { min: thinkingMode.MIN_BUDGET, max: thinkingMode.MAX_BUDGET }, request: 'thinking: { type: "enabled", budget_tokens: N }', note: 'Clamped to the plan\'s max_tokens; not combined with tools or JSON output.' },
+        tool_calling:          { supported: true, max_tools: 32, multiple_calls_per_turn: true },
+        json_output:           { json_object: true, json_schema: true, validated: true },
+        knowledge_bases:       true,
+        web_search:            'paid plans (needs BRAVE_API_KEY on the server)',
+      },
     })),
   });
 });
@@ -9316,6 +9328,13 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     if (!structuredPlan) { delete requestBody.tools; delete requestBody.tool_choice; delete requestBody.response_format; }
     if (!structuredPlan && Array.isArray(requestBody.messages) && requestBody.messages.some(m => m && (m.role === 'tool' || m.tool_calls))) requestBody.messages = structured.convertMessages(requestBody.messages);
 
+    // ── Extended thinking (all tiers): reason inside <think>, return it as a separate block. See thinking.js.
+    // Not combined with tool calling / JSON output (the reasoning would break the JSON), so those requests answer without it.
+    let thinkInfo = thinkingMode.parse(requestBody, requestBody.max_tokens);
+    delete requestBody.thinking;
+    if (thinkInfo && !thinkInfo.unavailable && (structuredPlan || agentToolRows.length || agentWebSearch || (agentForGithub && agentForGithub.githubConnectionId))) thinkInfo = { budget: 0, unavailable: 'Extended thinking is not combined with tools or JSON output; this request was answered without it.' };
+    if (thinkInfo && !thinkInfo.unavailable) requestBody.system = ((requestBody.system || '') + '\n\n' + thinkingMode.instruction(thinkInfo.budget)).trim();
+
     // ── GitHub: an agent linked to a connection can read (and, if allowed, open PRs in) the org's repos.
     let ghConn = null;
     if (agentForGithub && agentForGithub.githubConnectionId) {
@@ -9411,6 +9430,10 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       ]).catch(err => console.error('Failed to persist session turn:', err.message));
     }
 
+    if (thinkInfo && result.ok && data && typeof data === 'object') {
+      if (thinkInfo.unavailable) data.thinking_note = thinkInfo.unavailable;
+      else thinkingMode.apply(data, thinkInfo);
+    }
     if (resolved.wasFallback) res.setHeader('X-NexGen-Served-By', resolved.servedByTier);
     // Only ever forward the real upstream status on success. On failure,
     // never reuse it as-is — a 401 here would mean "the customer's own API
