@@ -65,5 +65,34 @@ up.listen(0, async () => {
   assert.strictEqual(ok.s, 502);   // passed the key check; the fake model server is unreachable
   assert.ok(updates >= 1);
   await withKey('nxg-staff'); assert.strictEqual(staffCalls, 1);   // staff keys still use the normal check
-  srv.close(); console.log('media key guard tests passed');
+  srv.close();
+  // signed-in Console session (no API key)
+  const sessions = { tokPro: { org: { id: 'o1', plan: 'pro', creditBalance: 0 }, user: { id: 'u1' } }, tokFree: { org: { id: 'o9', plan: 'free', creditBalance: 0 } }, tokLimited: { org: { id: 'o4', plan: 'pro' } }, tokNotMember: { status: 403, error: 'You are not a member of this organization.' } };
+  let seenOrg = null;
+  const guard2 = makeKeyGuard({ prisma, hashKey, limits, requireApiKey: (q, s, n) => { staffCalls++; n(); }, verifySession: async (t, o) => { seenOrg = o; return sessions[t] || null; } });
+  const app2 = express(); app2.use(express.json());
+  registerMediaOutput(app2, { requireApiKey: guard2, env: { NEXGEN_TTS_INFERENCE_URL: 'http://127.0.0.1:1', NEXGEN_TTS_VOICE: 'Vivian' } });
+  const srv2 = app2.listen(0), port2 = srv2.address().port;
+  const sess = (tok, org) => new Promise(ok => { const d = JSON.stringify({ input: 'hi' }); const r = http.request({ port: port2, path: '/v1/audio/speech', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(d), Authorization: 'Bearer ' + tok, ...(org ? { 'x-nexgen-org': org } : {}) } }, s => { const c = []; s.on('data', x => c.push(x)); s.on('end', () => ok({ s: s.statusCode, t: Buffer.concat(c).toString() })); }); r.end(d); });
+  const before = staffCalls;
+  assert.strictEqual((await sess('garbage')).s, 401);                    // not a valid session
+  assert.strictEqual((await sess('tokNotMember', 'o1')).s, 403);
+  assert.strictEqual((await sess('tokFree', 'o9')).s, 403);              // free plan: paid plans only
+  assert.strictEqual((await sess('tokLimited', 'o4')).s, 429);
+  assert.strictEqual((await sess('tokPro', 'o1')).s, 502);               // passed the check; fake model server unreachable
+  assert.strictEqual(seenOrg, 'o1');
+  assert.strictEqual(staffCalls, before);                                // sessions never reach the staff check
+  srv2.close();
+  // default voice comes from NEXGEN_TTS_VOICE when the request names none
+  const got = [];
+  const up2 = http.createServer((q, s) => { let b = ''; q.on('data', d => b += d); q.on('end', () => { got.push(JSON.parse(b)); s.setHeader('Content-Type', 'audio/wav'); s.end('RIFF'); }); });
+  await new Promise(r => up2.listen(0, r));
+  const app3 = express(); app3.use(express.json());
+  registerMediaOutput(app3, { requireApiKey: (q, s, n) => n(), env: { NEXGEN_TTS_INFERENCE_URL: 'http://127.0.0.1:' + up2.address().port, NEXGEN_TTS_VOICE: 'Vivian' } });
+  const srv3 = app3.listen(0);
+  const post = (body) => new Promise(ok => { const d = JSON.stringify(body); const r = http.request({ port: srv3.address().port, path: '/v1/audio/speech', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(d) } }, s => { s.resume(); s.on('end', () => ok(s.statusCode)); }); r.end(d); });
+  assert.strictEqual(await post({ input: 'hi' }), 200); assert.strictEqual(got[0].voice, 'Vivian');
+  assert.strictEqual(await post({ input: 'hi', voice: 'Other' }), 200); assert.strictEqual(got[1].voice, 'Other');
+  srv3.close(); up2.close();
+  console.log('media key guard tests passed');
 })();

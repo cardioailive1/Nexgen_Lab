@@ -3094,7 +3094,18 @@ app.get('/v1/models', requireApiKey, async (req, res) => {
 const mediaOutput = require('./media-output');
 // Speech and image output accept a staff nxg- key (like the other /v1 routes) or a customer nxr_sk_ key from the Console.
 // See media-output.js (makeKeyGuard) for the customer-key checks.
-const requireMediaKey = mediaOutput.makeKeyGuard({ prisma, hashKey: k => hashKey(k), limits, requireApiKey });   // hashKey is defined further down, so it is looked up on first use
+// A signed-in Console session (Supabase token + x-nexgen-org) also works, so the Console's "Listen" button can call the route.
+const verifyMediaSession = async (token, orgHeader) => {
+  const user = await verifySupabaseUser(token);
+  if (!user) return null;
+  let orgId = orgHeader;
+  if (!orgId) { const first = await prisma.organizationMember.findFirst({ where:{ supabaseUserId: user.id }, orderBy:{ joinedAt:'asc' } }); orgId = first ? first.organizationId : ''; }
+  if (!orgId) return { status: 403, error: 'Create an organization first.' };
+  if (!(await getMembership(orgId, user.id))) return { status: 403, error: 'You are not a member of this organization.' };
+  const org = await prisma.organization.findUnique({ where:{ id: orgId } });
+  return org ? { org, user } : { status: 404, error: 'Organization not found.' };
+};
+const requireMediaKey = mediaOutput.makeKeyGuard({ prisma, hashKey: k => hashKey(k), limits, requireApiKey, verifySession: verifyMediaSession });   // hashKey is defined further down, so it is looked up on first use
 mediaOutput.registerMediaOutput(app, { requireApiKey: requireMediaKey, screen: async text => { const r = await screenLegacyInput(text); return r; } });
 
 // ── POST /v1/chat/completions — OpenAI-compatible chat ───────────────────────
