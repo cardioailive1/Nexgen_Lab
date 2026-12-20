@@ -1,0 +1,23 @@
+# NexGen Flash: continued pre-training (CPT) on raw domain text, then evaluated with vLLM.
+# Base: Qwen/Qwen3.5-9B. Fits one 24-48GB GPU. See training/CPT_VLLM.md.
+#   python train_cpt.py --config config_flash_cpt.yaml --data corpus.jsonl --preview
+#   python train_cpt.py --config config_flash_cpt.yaml --data corpus.jsonl --max-steps 5
+#   python train_cpt.py --config config_flash_cpt.yaml --data corpus.jsonl
+base_model: "Qwen/Qwen3.5-9B"
+train_file: "corpus.jsonl"
+output_dir: "checkpoints/nexgen-flash-cpt"
+
+block_size: 4096
+use_4bit: true
+lora_r: 128
+lora_alpha: 256
+lora_target_regex: '.*language_model.*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)'
+train_embeddings: false
+
+learning_rate: 0.00005
+num_train_epochs: 1
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+eval_fraction: 0.02
+save_steps: 100
+eval_steps: 100

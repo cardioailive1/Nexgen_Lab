@@ -7315,13 +7315,18 @@ app.delete('/api/organizations/:orgId/datasets/:id', authenticateCustomer, requi
 function buildCustomerPipelineConfig(job, dataset, datasetDownloadUrl) {
   const config = {
     data: { source_type:'url', url:datasetDownloadUrl, format: dataset.sourceType==='csv'?'csv':'jsonl' },
-    model: { model_family:'transformer', base_model: job.baseTier, output_dir:`./output/${job.id}` },
+    model: { model_family:'transformer', base_model: job.baseTier, base_tier: job.baseTier, output_dir:`./output/${job.id}`, training_stage: customerJobStage(job) },
   };
   return yaml.dump(config, { noRefs:true });
 }
 
+// Training stage of a customer job: 'finetune' (instruction LoRA, the default) or 'cpt' (continued pre-training on raw text,
+// evaluated with vLLM). Kept in the job name prefix and the generated config, so no database change is needed.
+const CPT_PREFIX = '[CPT] ';
+const customerJobStage = j => (j && String(j.name || '').startsWith(CPT_PREFIX)) ? 'cpt' : 'finetune';
+
 const toCustomerTrainingJob = j => ({
-  id:j.id, name:j.name, dataset_id:j.datasetId, base_tier:j.baseTier, status:j.status,
+  id:j.id, name:j.name, training_stage: customerJobStage(j), dataset_id:j.datasetId, base_tier:j.baseTier, status:j.status,
   download_url: j.downloadToken ? buildAppUrl(`/api/organizations/${j.organizationId}/training-jobs/download/${j.downloadToken}`) : null,
   token_expired: j.tokenExpiresAt ? j.tokenExpiresAt < new Date() : false,
   runpod_pod_id: j.runpodPodId, gpu_type_id: j.gpuTypeId, cost_per_hr: j.costPerHr,
@@ -7335,9 +7340,15 @@ app.post('/api/organizations/:orgId/training-jobs', authenticateCustomer, requir
   const org = await prisma.organization.findUnique({ where:{ id:req.params.orgId } });
   if (!canOrgTrain(org.plan)) return res.status(403).json({ error:`Fine-tuning is not available on the ${org.plan} plan. Upgrade to Flash, Pro, or Ultra to train models.` });
 
-  const { dataset_id, name, base_tier='flash' } = req.body;
+  const { dataset_id, base_tier='flash', training_stage='finetune' } = req.body;
+  let { name } = req.body;
   if (!dataset_id) return res.status(400).json({ error:'dataset_id is required' });
   if (!['flash','pro','ultra'].includes(base_tier)) return res.status(400).json({ error:'base_tier must be flash, pro, or ultra' });
+  if (!['finetune','cpt'].includes(training_stage)) return res.status(400).json({ error:'training_stage must be "finetune" or "cpt"' });
+  if (training_stage === 'cpt') {
+    if (base_tier === 'ultra') return res.status(400).json({ error:'Continued pre-training is available for Flash and Pro. Ultra (multimodal) is not supported yet.' });
+    name = CPT_PREFIX + String(name || `${base_tier}-cpt-${Date.now()}`).replace(/^\[CPT\]\s*/, '');
+  }
 
   const dataset = await prisma.customerDataset.findUnique({ where:{ id:dataset_id } });
   if (!dataset || dataset.organizationId !== req.params.orgId) return res.status(404).json({ error:'Dataset not found' });
@@ -7427,6 +7438,14 @@ c.ServerProxy.servers = {
 PYCONF`,
       // Only fetch the training config into /workspace; training itself is started by the user from JupyterLab.
       `python -c "import urllib.request; urllib.request.urlretrieve('${buildAppUrl(`/api/organizations/${req.params.orgId}/training-jobs/download/${job.downloadToken}`)}', 'config.yaml')" || true`,
+      // Continued pre-training: put the training scripts on the pod and prepare vLLM (own venv) in the background.
+      // The user then runs `python Nexgen_Lab/training/run_cpt.py --lab-config config.yaml` from a JupyterLab terminal.
+      ...(customerJobStage(job) === 'cpt' ? [
+        `(test -d Nexgen_Lab || git clone --depth 1 ${process.env.NEXGEN_REPO_URL || 'https://github.com/cardioailive1/Nexgen_Lab.git'}) || true`,
+        `printf 'export REPORT_URL=%s\\nexport REPORT_TOKEN=%s\\n' '${buildAppUrl(`/api/organizations/${req.params.orgId}/training-jobs/${job.id}/report`)}' '${job.downloadToken}' > /workspace/.cpt_env`,
+        `grep -q cpt_env /root/.bashrc 2>/dev/null || echo 'source /workspace/.cpt_env' >> /root/.bashrc`,
+        `(cd /workspace/Nexgen_Lab/training && bash setup_cpt.sh > /workspace/cpt_setup.log 2>&1) &`,
+      ] : []),
       `exec jupyter lab --allow-root --no-browser --ip=0.0.0.0 --port=8888 --ServerApp.token="$JUPYTER_TOKEN" --ServerApp.allow_origin='*' --ServerApp.root_dir=/workspace`
         + ` --ServerApp.cookie_options='{"SameSite":"None","Secure":true}'`
         + ` --ServerApp.tornado_settings='{"headers":{"Content-Security-Policy":"frame-ancestors ${APP_FRAME_ORIGIN}"}}'`,

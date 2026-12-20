@@ -1621,6 +1621,13 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
             <div class="ng-card-body">
               <div class="ng-grid-2">
                 <div class="ng-field"><div class="ng-lbl">Job Name</div><input class="ng-inp" id="trainJobName" placeholder="e.g. clinical-ddx-v2"/></div>
+                <div class="ng-field"><div class="ng-lbl">Training Stage</div>
+                  <select class="ng-sel" id="trainStage" onchange="trainStageChanged()">
+                    <option value="finetune" selected>Fine-tune &mdash; teach behaviour (chat examples)</option>
+                    <option value="cpt">Continued pre-training &mdash; teach knowledge (raw text) + vLLM eval</option>
+                  </select>
+                  <div id="trainStageHint" style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);margin-top:4px;display:none">Dataset: raw domain text (a "text" column / field, or plain .txt). Needs a Flash or Pro base and a large GPU (80 GB for Pro). After training, the merged model is compared with the base model in vLLM: domain perplexity should fall, general perplexity should stay flat.</div>
+                </div>
                 <div class="ng-field"><div class="ng-lbl">Base Model</div>
                   <select class="ng-sel" id="trainBaseModel">
                     <option value="flash">NexGen Flash — fastest, cheapest</option>
@@ -5338,8 +5345,8 @@ async function renderTrainJobs() {
     var isProvisioning = _trainProvisioningJobId === j.id;
     return '<div class="ng-card" style="margin-bottom:10px">'
       + '<div class="ng-card-head">'
-        + '<div class="ng-card-icon" style="background:rgba(155,121,255,.1)">&#127919;</div>'
-        + '<div style="flex:1"><div class="ng-card-title">'+ex(j.name)+'</div><div class="ng-card-sub">NexGen '+ex(j.base_tier)+(j.runpod_pod_id?' &middot; pod: '+j.runpod_pod_id:'')+(j.cost_per_hr?' &middot; $'+j.cost_per_hr.toFixed(2)+'/hr':'')+'</div></div>'
+        + '<div class="ng-card-icon" style="background:rgba(155,121,255,.1)">'+(j.training_stage==='cpt'?'&#128214;':'&#127919;')+'</div>'
+        + '<div style="flex:1"><div class="ng-card-title">'+ex(j.name)+'</div><div class="ng-card-sub">'+(j.training_stage==='cpt'?'Continued pre-training &middot; ':'')+'NexGen '+ex(j.base_tier)+(j.runpod_pod_id?' &middot; pod: '+j.runpod_pod_id:'')+(j.cost_per_hr?' &middot; $'+j.cost_per_hr.toFixed(2)+'/hr':'')+'</div></div>'
         + '<span class="ng-status '+statusCls+'">'+j.status.toUpperCase()+'</span>'
       + '</div>'
       + '<div class="ng-card-actions">'
@@ -5348,6 +5355,7 @@ async function renderTrainJobs() {
         + (j.download_url && !j.token_expired ? '<button class="ng-btn ng-btn-secondary" onclick="copyTrainCurl(\''+j.download_url+'\')">&#128203; Copy pull command</button>' : '')
         + '<span style="font-family:var(--mono);font-size:9px;color:var(--muted,#4A6C84);margin-left:auto;align-self:center">'+new Date(j.created_at).toLocaleString()+'</span>'
       + '</div>'
+      + (j.training_stage==='cpt' && j.runpod_pod_id && !j.gpu_terminated_at ? '<div style="padding:10px 14px 12px;font-family:var(--mono);font-size:10px;color:var(--dim);line-height:1.7;border-top:1px solid var(--b)">Open JupyterLab, then in a terminal run:<br><code style="color:var(--accent)">cd /workspace/Nexgen_Lab/training &amp;&amp; python run_cpt.py --lab-config /workspace/config.yaml</code><br>It trains, merges, evaluates the result in vLLM and reports the metrics back here. Setup progress: <code>/workspace/cpt_setup.log</code>.</div>' : '')
       + (isProvisioning ? renderTrainGpuPanel(j) : '')
     + '</div>';
   }).join('');
@@ -5494,6 +5502,12 @@ function copyTrainCurl(url) {
   alert('Copied — paste into your GPU pod:\n\n'+cmd);
 }
 
+function trainStageChanged() {
+  var st = (document.getElementById('trainStage')||{}).value;
+  var h = document.getElementById('trainStageHint'); if (h) h.style.display = st==='cpt' ? '' : 'none';
+  var ul = document.querySelector('#trainBaseModel option[value="ultra"]'); if (ul) ul.disabled = true;
+}
+
 function trainNewJob() {
   var _o=getActiveOrg(); if(!_o||!_o.plan||_o.plan==='free'){toast('Fine-tuning needs a paid plan.','err');if(window.nxGoPlans)nxGoPlans();return;}
   var f = document.getElementById('trainNewForm');
@@ -5514,7 +5528,7 @@ async function trainSubmitJob() {
   try {
     var resp = await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/training-jobs', {
       method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+token },
-      body: JSON.stringify({ name: name.trim(), base_tier: baseTier, dataset_id: datasetId }),
+      body: JSON.stringify({ name: name.trim(), base_tier: baseTier, dataset_id: datasetId, training_stage: (document.getElementById('trainStage')||{}).value||'finetune' }),
     });
     var data = await resp.json();
     if (!resp.ok) { toast(data.error||'Could not create training job', 'err'); return; }
