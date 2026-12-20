@@ -1643,3 +1643,12 @@ model BehaviorDataset {
 
   @@map("behavior_datasets")
 }
+
+// Behavior Lab settings that are one document each: the data-mix plan and measured benchmark results.
+model BehaviorPlan {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("behavior_plan")
+}

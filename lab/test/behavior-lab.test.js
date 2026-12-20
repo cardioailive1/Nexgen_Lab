@@ -16,11 +16,13 @@ const table = () => {
     findUnique: async ({ where }) => rows.find(r => match(r, where)) || null,
     update: async ({ where, data }) => { const r = rows.find(x => match(x, where)); if (!r) throw Object.assign(new Error('nf'), { code: 'P2025' }); Object.assign(r, data); return r; },
     updateMany: async ({ where, data }) => { const m = rows.filter(r => match(r, where)); m.forEach(r => Object.assign(r, data)); return { count: m.length }; },
+    upsert: async ({ where, create, update }) => { const r = rows.find(x => match(x, where)); if (r) { Object.assign(r, update); return r; } const n = { ...create }; rows.push(n); return n; },
     delete: async ({ where }) => { const i = rows.findIndex(x => match(x, where)); if (i < 0) throw new Error('nf'); rows.splice(i, 1); },
     groupBy: async ({ by }) => { const m = {}; rows.forEach(r => { const k = by.map(b => r[b]).join('|'); m[k] = m[k] || { ...Object.fromEntries(by.map(b => [b, r[b]])), _count: { _all: 0 } }; m[k]._count._all++; }); return Object.values(m); },
   };
 };
-const prisma = { behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table() };
+const prisma = { behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
+  ultraRecord: { groupBy: async () => [{ modality: 'vision', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 7 } }, { modality: 'voice', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 5 } }, { modality: 'voice', reviewStatus: 'pending', qcStatus: 'review', _count: { _all: 2 } }], count: async ({ where }) => where.reviewStatus === 'approved' ? 3 : 1 } };
 const anthropic = { messages: { create: async ({ messages }) => {
   const t = messages[0].content;
   const score = /JUDGE_LOW/.test(t) ? 1 : /JUDGE_MID/.test(t) ? 3 : 5;
@@ -106,5 +108,25 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.strictEqual((await call('POST', '/api/behavior/profiles', { key: 'legal', name: 'Legal', system_prompt: 'You are NexGen.' })).s, 201);
   assert.strictEqual((await call('PUT', '/api/behavior/profiles/legal', { system_prompt: '  ' })).s, 400);
   assert.strictEqual((await call('DELETE', '/api/behavior/profiles/chat')).s, 409);
+  // pipelines, mix plan, benchmark targets
+  r = await call('GET', '/api/behavior/pipelines');
+  const pl = Object.fromEntries(r.j.pipelines.map(p => [p.id, p]));
+  assert.strictEqual(r.j.pipelines.length, 5); assert.strictEqual(pl.vision.approved, 7); assert.strictEqual(pl.voice_in.approved, 5); assert.strictEqual(pl.voice_in.pending, 2);
+  assert.strictEqual(pl.voice_out.approved, 3); assert.strictEqual(pl.collab.approved, 0); assert.ok(pl.text.approved >= 2);
+  assert.strictEqual(r.j.plan.shares.text, 40);
+  assert.strictEqual((await call('PUT', '/api/behavior/plan', { total_target: 5000, shares: { text: 50, vision: 50, voice_in: 10, voice_out: 0, collab: 0 } })).s, 400);   // sums to 110
+  assert.strictEqual((await call('PUT', '/api/behavior/plan', { total_target: 50, shares: { text: 100, vision: 0, voice_in: 0, voice_out: 0, collab: 0 } })).s, 400);   // total too small
+  assert.strictEqual((await call('PUT', '/api/behavior/plan', { total_target: 5000, shares: { text: 30, vision: 30, voice_in: 20, voice_out: 10, collab: 10 } })).s, 200);
+  assert.strictEqual((await call('GET', '/api/behavior/pipelines')).j.plan.shares.vision, 30);
+  r = await call('GET', '/api/behavior/targets');
+  assert.strictEqual(r.j.targets.length, 24); assert.strictEqual(r.j.tally.not_measured, 24); assert.ok(r.j.architecture.length === 5);
+  assert.ok(!JSON.stringify(r.j).match(/GPT-5|Gemini|Grok|Opus/), 'no competitor scores stored');
+  const hid = r.j.targets.find(t => t.metric === 'HumanEval').id, wid = r.j.targets.find(t => t.metric.startsWith('WER')).id;
+  assert.strictEqual((await call('PUT', '/api/behavior/targets/' + hid, { value: 90 })).s, 400);   // no source note
+  assert.strictEqual((await call('PUT', '/api/behavior/targets/' + hid, { value: 120, note: 'x' })).s, 400);
+  assert.strictEqual((await call('PUT', '/api/behavior/targets/' + hid, { value: 90, note: 'Flash r3, HumanEval v1, 2026-12-20' })).j.status, 'below');
+  assert.strictEqual((await call('PUT', '/api/behavior/targets/' + wid, { value: 1.9, note: 'LibriSpeech test-clean, Ultra r1' })).j.status, 'met');   // lower is better
+  assert.deepStrictEqual((await call('GET', '/api/behavior/targets')).j.tally, { met: 1, below: 1, not_measured: 22 });
+  assert.strictEqual((await call('PUT', '/api/behavior/targets/' + hid, { value: '' })).j.status, 'not_measured');
   srv.close(); console.log('behavior lab route tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

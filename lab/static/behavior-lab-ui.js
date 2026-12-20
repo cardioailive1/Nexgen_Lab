@@ -8,7 +8,7 @@
     col: { key: null, prompt: '', response: '', domain: '', domains: null },
     list: null, f: { review: 'pending', qc: '', page: 0 },
     opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
-    preview: null, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
+    preview: null, pipes: null, mix: null, targets: null, tEdit: {}, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
   };
   const mono = 'font-family:var(--mono);';
   const inputCss = 'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;' + mono + 'font-size:11px;outline:none;box-sizing:border-box';
@@ -60,15 +60,18 @@
     return async () => {
       if (B.busy) return; B.busy = name; B.err = null; B.msg = null; render();
       try { await fn(); } catch (e) { B.err = e.message; }
-      B.busy = ''; await load(); if (B.tab === 'collect') await loadList(); if (after) after();
+      B.busy = ''; await load(); if (B.tab === 'collect') await loadList(); if (B.tab === 'pipelines') await loadPipes(); if (B.tab === 'targets') await loadTargets(); if (after) after();
     };
   }
-  const go = tab => { B.tab = tab; B.err = null; B.msg = null; if (tab === 'collect') loadList(); else render(); };
+  const go = tab => { B.tab = tab; B.err = null; B.msg = null; if (tab === 'collect') loadList(); else if (tab === 'pipelines') loadPipes(); else if (tab === 'targets') loadTargets(); else render(); };
+  async function loadPipes() { try { B.pipes = await call('GET', '/api/behavior/pipelines'); B.mix = { total: B.pipes.plan.total_target, shares: { ...B.pipes.plan.shares } }; } catch (e) { B.err = e.message; } render(); }
+  async function loadTargets() { try { B.targets = await call('GET', '/api/behavior/targets'); } catch (e) { B.err = e.message; } render(); }
+  const openModule = m => { if (typeof setState === 'function') setState({ module: m }); };
   const cur = () => B.data && B.data.behaviors.find(b => b.key === B.col.key);
 
   // ── Steps bar ───────────────────────────────────────────────────────────────
   function stepsBar() {
-    const steps = [['behaviors', '1 · Behaviors'], ['collect', '2 · Collect'], ['preprocess', '3 · Preprocess'], ['train', '4 · Train']];
+    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['targets', 'Targets']];
     return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
       btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
   }
@@ -173,6 +176,71 @@
         btn('Next →', 'btn-sm btn-muted', () => { B.f.page++; loadList(); }, (B.f.page + 1) * l.page_size >= l.total)));
   }
 
+
+  // ── 2 · Pipelines & data mix ───────────────────────────────────────────────
+  function pipelinesTab() {
+    const P = B.pipes, M = B.mix;
+    if (!P || !M) return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…');
+    const sum = Object.values(M.shares).reduce((a, b) => a + (+b || 0), 0), okSum = Math.abs(sum - 100) <= 0.5;
+    const totalHave = P.pipelines.reduce((n, p) => n + p.approved, 0);
+    const openers = { text: () => go('collect'), vision: () => openModule('ultradata'), voice_in: () => openModule('ultradata'), voice_out: () => openModule('ultradata') };
+    const cards = P.pipelines.map(p => {
+      const need = Math.round((+M.shares[p.id] || 0) / 100 * (+M.total || 0)), pct = need ? Math.min(100, Math.round(100 * p.approved / need)) : 0;
+      const actual = totalHave ? Math.round(1000 * p.approved / totalHave) / 10 : 0;
+      return dc('div', { style: 'padding:14px;border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;gap:6px' },
+        row(dc('span', { style: 'font-size:14px;font-weight:700;color:var(--text)' }, p.name), pill(p.source, 'var(--text3)')),
+        hint(p.blurb),
+        dc('div', { style: 'display:flex;gap:14px;align-items:baseline' },
+          dc('span', { style: 'font-size:26px;font-weight:800;color:var(--text)' }, num(p.approved)), dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'approved'),
+          dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, num(p.pending) + ' waiting · ' + num(p.failed) + ' failed')),
+        dc('div', { style: 'height:6px;background:var(--panel);border-radius:6px;overflow:hidden' }, dc('div', { style: `height:100%;width:${pct}%;background:var(--accent,#00C8FF)` })),
+        dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, `Target ${num(need)} (${M.shares[p.id]}% of plan) · now ${actual}% of what is collected · ${pct}% there`),
+        row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Share %'), dc('div', { style: 'width:80px' }, textInput(M.shares[p.id], v => { M.shares[p.id] = v === '' ? 0 : +v; }, '', 'number')),
+          openers[p.id] ? btn('Open collection →', 'btn-sm btn-muted', openers[p.id]) : pill('NO COLLECTOR YET', 'var(--amber,#FFC85C)')));
+    });
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'ONE MODEL, FIVE DATA PIPELINES'),
+        hint('The model reads and writes text, sees images, listens to speech and answers in speech. Each of those is a pipeline of its own: collect, check, approve. The plan below divides the TRAINING DATA across them. A single model has no per-modality parameters to divide, so "how much of the model goes to each modality" is decided by this mix, and it is what a training run actually sees.'),
+        row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Total examples to collect'), dc('div', { style: 'width:130px' }, textInput(M.total, v => { M.total = +v; }, '', 'number')),
+          dc('span', { style: mono + `font-size:11px;font-weight:700;color:${okSum ? 'var(--green,#4FD6A5)' : 'var(--red,#FF8A8A)'}` }, 'Shares add up to ' + sum.toFixed(1) + '%' + (okSum ? '' : ' (must be 100%)')),
+          btn('Save plan', 'btn-sm btn-cyan', run('Saving plan', async () => { await call('PUT', '/api/behavior/plan', { total_target: M.total, shares: M.shares }); B.msg = 'Plan saved.'; }), !!B.busy)),
+        dc('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-top:6px' }, ...cards)),
+      card(dc('div', { className: 'card-label' }, 'WHAT IS AND IS NOT COLLECTED TODAY'),
+        hint('Text is collected, checked and trained from this Lab. Vision and voice come from Ultra Data, which has its own upload, transcription, quality checks and export. ' + (P.ultra_available ? '' : 'Ultra Data tables were not found, so those counts show 0. ')),
+        note('Voice out: Ultra Data stores the spoken prompt and the reply as TEXT. The reply AUDIO is not stored, so a model cannot yet be trained to speak its answers from this data. That needs reply recordings and a speech-output model.', 'var(--amber,#FFC85C)'),
+        note('Collaborative: one conversation that mixes text, an image and speech. Ultra Data keeps one modality per record, so there is no collector for this yet. It is in the plan so the share is visible, and it will read 0 until one is built.', 'var(--amber,#FFC85C)'),
+        P.text_records_available > 0 && hint(num(P.text_records_available) + ' approved text records in Data Collection can be copied into a behavior from the Collect tab.'),
+        row(btn('Train the multimodal model (Ultra Data) →', 'btn-sm btn-cyan', () => openModule('ultradata')))));
+  }
+
+  // ── Targets: benchmark goals vs measured, architecture vs reality ──────────
+  function targetsTab() {
+    const T = B.targets;
+    if (!T) return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…');
+    const stCol = { met: 'var(--green,#4FD6A5)', below: 'var(--red,#FF8A8A)', not_measured: 'var(--text3)' }, stTxt = { met: 'MET', below: 'BELOW TARGET', not_measured: 'NOT MEASURED' };
+    const areas = [...new Set(T.targets.map(t => t.area))];
+    const archCol = { partial: 'var(--amber,#FFC85C)', gap: 'var(--red,#FF8A8A)', live: 'var(--green,#4FD6A5)' };
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'CAPABILITY TARGETS'),
+        hint('These are goals for the NexGen model, not results. A score only appears after someone runs the benchmark and records it here with how it was measured (model, benchmark version, date). Competitor scores are not tracked because we have no verified numbers for them.'),
+        row(pill(T.tally.met + ' met', 'var(--green,#4FD6A5)'), pill(T.tally.below + ' below target', 'var(--red,#FF8A8A)'), pill(T.tally.not_measured + ' not measured', 'var(--text3)')),
+        ...areas.map(area => dc('div', { style: 'margin-top:14px' },
+          dc('div', { style: 'font-size:13px;font-weight:700;color:var(--text);margin-bottom:6px' }, area),
+          ...T.targets.filter(t => t.area === area).map(t => {
+            const e = B.tEdit[t.id] || (B.tEdit[t.id] = { value: t.measured ? t.measured.value : '', note: t.measured ? t.measured.note : '' });
+            return dc('div', { style: 'display:grid;grid-template-columns:150px 80px 110px 1fr auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border)' },
+              dc('span', { style: 'font-size:12.5px;color:var(--text2)' }, t.metric), dc('span', { style: mono + 'font-size:11px;color:var(--text3)' }, 'target ' + t.target + (t.better === 'low' ? ' or less' : '')),
+              textInput(e.value, v => { e.value = v; }, 'measured', 'number'), textInput(e.note, v => { e.note = v; }, 'How measured (model, benchmark version, date)'),
+              dc('span', { style: 'display:flex;gap:6px;align-items:center' }, pill(stTxt[t.status], stCol[t.status]),
+                btn('Save', 'btn-sm btn-muted', run('Saving', async () => { await call('PUT', '/api/behavior/targets/' + t.id, { value: e.value === '' ? null : +e.value, note: e.note }); delete B.tEdit[t.id]; }), !!B.busy)));
+          })))),
+      card(dc('div', { className: 'card-label' }, 'ARCHITECTURE: PLANNED VS WHAT THE LAB CAN TRAIN AND SERVE'),
+        ...T.architecture.map(a => dc('div', { style: 'padding:12px 0;border-top:1px solid var(--border)' },
+          row(dc('span', { style: 'font-size:13px;font-weight:700;color:var(--text)' }, a.layer), pill(a.status === 'gap' ? 'GAP' : 'PARTLY BUILT', archCol[a.status] || 'var(--text3)')),
+          dc('div', { style: 'font-size:12.5px;color:var(--text3);margin:4px 0' }, 'Planned: ' + a.planned),
+          dc('div', { style: 'font-size:12.5px;color:var(--text2)' }, 'Today: ' + a.actual)))));
+  }
+
   // ── 3 · Preprocess ──────────────────────────────────────────────────────────
   function preprocessTab() {
     const d = B.data; if (!d) return dc('div', {}, 'Loading…');
@@ -249,7 +317,7 @@
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
     if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
-    c.append(stepsBar(), B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    c.append(stepsBar(), B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };
 })();

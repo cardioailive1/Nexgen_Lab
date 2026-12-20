@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 const bp = require('./behavior-pipeline');
+const bt = require('./behavior-targets');
 
 const TRAIN_TIERS = {
   flash: { base: 'Qwen/Qwen3.5-9B-Instruct', gpu: '1x 48GB GPU', loraR: 16, lr: 0.0002 },
@@ -343,6 +344,74 @@ module.exports = function registerBehaviorLab(app, deps) {
     if (d && d.jobId) return res.status(409).json({ error: 'A training job uses this dataset. Cancel or delete that job first.' });
     await prisma.behaviorDataset.delete({ where: { id: req.params.id } }).catch(() => {});
     res.json({ ok: true });
+  }));
+
+  // ── Pipelines & data mix ─────────────────────────────────────────────────────
+  // One view over every way data gets in: Behavior Lab text, and the Ultra Data vision/voice collectors.
+  // The mix is a share of the training DATA. A unified model has no per-modality parameters to divide.
+  const getDoc = async key => { const r = await prisma.behaviorPlan.findUnique({ where: { key } }); return r ? r.value : null; };
+  const putDoc = (key, value) => prisma.behaviorPlan.upsert({ where: { key }, create: { key, value }, update: { value } });
+  const defaultPlan = () => ({ total_target: 20000, shares: Object.fromEntries(bt.PIPELINES.map(p => [p.id, p.share])) });
+
+  async function pipelineCounts() {
+    const empty = () => ({ approved: 0, pending: 0, failed: 0 });
+    const out = Object.fromEntries(bt.PIPELINES.map(p => [p.id, empty()]));
+    const ex = await prisma.behaviorExample.groupBy({ by: ['reviewStatus', 'qcStatus'], _count: { _all: true } });
+    ex.forEach(g => { const c = g._count._all; if (g.reviewStatus === 'approved') out.text.approved += c; else if (g.qcStatus === 'failed') out.text.failed += c; else if (g.reviewStatus === 'pending') out.text.pending += c; });
+    let extra = { text_records_available: 0, ultra_available: true };
+    try { extra.text_records_available = await prisma.record.count({ where: { reviewStatus: 'approved' } }); } catch (_) {}
+    try {
+      const u = await prisma.ultraRecord.groupBy({ by: ['modality', 'reviewStatus', 'qcStatus'], _count: { _all: true } });
+      const map = { vision: 'vision', voice: 'voice_in' };
+      u.forEach(g => { const k = map[g.modality]; if (!k) return; const c = g._count._all;
+        if (g.reviewStatus === 'approved') out[k].approved += c; else if (g.qcStatus === 'failed') out[k].failed += c; else if (g.reviewStatus === 'pending') out[k].pending += c; });
+      out.voice_out.approved = await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'approved', response: { not: null }, NOT: { response: '' } } });
+      out.voice_out.pending = await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'pending', response: { not: null }, NOT: { response: '' } } });
+    } catch (e) { extra.ultra_available = false; }
+    return { counts: out, extra };
+  }
+
+  app.get('/api/behavior/pipelines', ...read, wrap(async (req, res) => {
+    const [{ counts, extra }, plan] = await Promise.all([pipelineCounts(), getDoc('mix')]);
+    res.json({
+      pipelines: bt.PIPELINES.map(p => ({ id: p.id, name: p.name, source: p.source, blurb: p.blurb, ...counts[p.id] })),
+      plan: plan || defaultPlan(), ...extra,
+    });
+  }));
+
+  app.put('/api/behavior/plan', ...write, wrap(async (req, res) => {
+    const total = Math.round(+req.body.total_target), sh = req.body.shares || {};
+    if (!(total >= 100 && total <= 100000000)) return res.status(400).json({ error: 'Total target must be between 100 and 100,000,000 examples.' });
+    const shares = {}; let sum = 0;
+    for (const p of bt.PIPELINES) { const v = +sh[p.id]; if (!(v >= 0 && v <= 100)) return res.status(400).json({ error: 'Each share must be 0 to 100.' }); shares[p.id] = Math.round(v * 10) / 10; sum += shares[p.id]; }
+    if (Math.abs(sum - 100) > 0.5) return res.status(400).json({ error: 'Shares add up to ' + sum.toFixed(1) + '%. They must add up to 100%.' });
+    const plan = { total_target: total, shares };
+    await putDoc('mix', plan);
+    res.json(plan);
+  }));
+
+  // ── Capability targets: goals, with measured results entered by whoever ran the benchmark ──
+  const statusOf = (t, m) => !m || m.value == null ? 'not_measured' : (t.better === 'low' ? m.value <= t.target : m.value >= t.target) ? 'met' : 'below';
+  app.get('/api/behavior/targets', ...read, wrap(async (req, res) => {
+    const measured = (await getDoc('measured')) || {};
+    const rows = bt.flatTargets().map(t => ({ ...t, measured: measured[t.id] || null, status: statusOf(t, measured[t.id]) }));
+    const tally = { met: 0, below: 0, not_measured: 0 }; rows.forEach(r => tally[r.status]++);
+    res.json({ targets: rows, tally, architecture: bt.ARCHITECTURE });
+  }));
+  app.put('/api/behavior/targets/:id', ...write, wrap(async (req, res) => {
+    const t = bt.flatTargets().find(x => x.id === req.params.id);
+    if (!t) return res.status(404).json({ error: 'Unknown benchmark.' });
+    const measured = (await getDoc('measured')) || {};
+    if (req.body.value === null || req.body.value === '') delete measured[t.id];
+    else {
+      const v = Number(req.body.value);
+      if (!Number.isFinite(v) || v < 0 || v > 100) return res.status(400).json({ error: 'Enter a score between 0 and 100.' });
+      const note = String(req.body.note || '').trim().slice(0, 300);
+      if (!note) return res.status(400).json({ error: 'Say how this was measured (model, benchmark version, date). Scores without a source are not stored.' });
+      measured[t.id] = { value: v, note, measured_at: new Date().toISOString() };
+    }
+    await putDoc('measured', measured);
+    res.json({ ...t, measured: measured[t.id] || null, status: statusOf(t, measured[t.id]) });
   }));
 
   // ── Train: turns a dataset into a normal Job (token download + GPU provisioning in Training Jobs). ──

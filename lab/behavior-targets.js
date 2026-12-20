@@ -1,0 +1,51 @@
+'use strict';
+// Capability targets for the NexGen foundation model, and the pipelines that feed them.
+// These are GOALS set by the team (from the NexGen platform page), not results. Nothing here is a claim that
+// a model reached them: the "measured" values are entered by whoever ran the benchmark, with a source note.
+// Competitor scores are deliberately not stored: we have no verified numbers for them.
+
+const PIPELINES = [
+  { id: 'text',    name: 'Text',               share: 40, source: 'Behavior Lab · Collect',
+    blurb: 'Instruction, reasoning, code, tool-use and clinical conversations, one behavior (system prompt) each.' },
+  { id: 'vision',  name: 'Vision',             share: 25, source: 'Ultra Data · vision',
+    blurb: 'Images, charts, documents and diagrams with captions or question/answer pairs.' },
+  { id: 'voice_in', name: 'Voice in',          share: 15, source: 'Ultra Data · voice',
+    blurb: 'Spoken clips with transcripts, so the model can listen.' },
+  { id: 'voice_out', name: 'Voice out',        share: 10, source: 'Ultra Data · voice (replies)',
+    blurb: 'Spoken prompts paired with the reply the model should give back. Reply text is collected today; reply audio is not.' },
+  { id: 'collab',  name: 'Collaborative',      share: 10, source: 'Not collected yet',
+    blurb: 'One conversation that mixes text, an image and speech at the same time. Ultra Data stores one modality per record, so this needs its own collector.' },
+];
+
+// metric: name, target, unit, better ('high'|'low'), pipeline it depends on.
+const TARGETS = [
+  { area: 'Mathematical reasoning', pipeline: 'text', metrics: [['MATH-500', 98.4], ['ARC-AGI', 87.3]] },
+  { area: 'Code & debug', pipeline: 'text', metrics: [['HumanEval', 97.2], ['SWE-Bench', 63.4], ['LiveCode', 91.8]] },
+  { area: 'Scientific reasoning', pipeline: 'text', metrics: [['GPQA', 95.8], ['MMLU-Pro', 92.1], ['PubMedQA', 94.7], ['SciFact', 96.2]] },
+  { area: 'Vision & documents', pipeline: 'vision', metrics: [['MMMU', 96.3], ['DocVQA', 97.1], ['ChartQA', 95.4]] },
+  { area: 'Audio & speech', pipeline: 'voice_in', metrics: [['WER (lower is better)', 2.1, 'low']] },
+  { area: 'Tools & agents', pipeline: 'text', metrics: [['ToolBench', 94.3], ['WebArena', 71.2]] },
+  { area: 'Structured data', pipeline: 'text', metrics: [['Spider', 91.7], ['WikiSQL', 97.4], ['JSON schema compliance', 100]] },
+  { area: 'Multilingual', pipeline: 'text', metrics: [['FLORES+', 94.8]] },
+  { area: 'Safety & alignment', pipeline: 'text', metrics: [['HarmBench', 99.1], ['TruthfulQA', 94.7]] },
+  { area: 'Clinical analysis', pipeline: 'text', metrics: [['MedQA', 96.8], ['ClinicalBench', 94.2], ['ICD-10 F1', 97.4]] },
+];
+const flatTargets = () => TARGETS.flatMap(t => t.metrics.map(m => ({
+  id: (t.area + '|' + m[0]).toLowerCase().replace(/[^a-z0-9]+/g, '_'), area: t.area, pipeline: t.pipeline, metric: m[0], target: m[1], better: m[2] || 'high',
+})));
+
+// The architecture on the platform page, set against what the Lab can actually train and serve today.
+const ARCHITECTURE = [
+  { layer: 'Input', planned: 'Unified multimodal encoder: text, image, audio, video, structured data.',
+    actual: 'Ultra (Qwen3-Omni 30B-A3B) takes text, images and audio. Video and 4K frame analysis are not trained here.', status: 'partial' },
+  { layer: 'Core', planned: 'Sparse MoE transformer, 1.8T parameters, 512 experts, 8 active per token.',
+    actual: 'Ultra is a sparse MoE (30B total, about 3B active) fine-tuned with LoRA. Flash is 9B and Pro is 27B, both dense. The Lab cannot pretrain or host 1.8T parameters.', status: 'gap' },
+  { layer: 'Context', planned: '10M-token hierarchical attention.',
+    actual: 'Serving context is set by NEXGEN_CONTEXT_TOKENS (8,192 by default). Longer contexts need a long-context checkpoint and GPU memory for the KV cache.', status: 'gap' },
+  { layer: 'Reasoning', planned: 'Extended thinking up to 100K tokens, search and self-critique.',
+    actual: 'Extended thinking is live (budget up to 16,000 tokens, set per request). No tree search or self-critique loop.', status: 'partial' },
+  { layer: 'Output', planned: 'One decoder for text, code, JSON, tool calls, image and audio tokens.',
+    actual: 'Text, code, JSON-schema output and tool calls are live. Image and speech output are not enabled.', status: 'partial' },
+];
+
+module.exports = { PIPELINES, TARGETS, ARCHITECTURE, flatTargets };
