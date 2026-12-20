@@ -8,7 +8,7 @@
     col: { key: null, prompt: '', response: '', domain: '', domains: null },
     list: null, f: { review: 'pending', qc: '', page: 0 },
     opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
-    preview: null, pipes: null, mix: null, targets: null, tEdit: {}, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
+    preview: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
   };
   const mono = 'font-family:var(--mono);';
   const inputCss = 'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;' + mono + 'font-size:11px;outline:none;box-sizing:border-box';
@@ -71,7 +71,7 @@
 
   // ── Steps bar ───────────────────────────────────────────────────────────────
   function stepsBar() {
-    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['targets', 'Targets']];
+    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['targets', 'Targets'], ['scale', 'Scale planner']];
     return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
       btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
   }
@@ -241,6 +241,54 @@
           dc('div', { style: 'font-size:12.5px;color:var(--text2)' }, 'Today: ' + a.actual)))));
   }
 
+  // ── Scale planner: what a model of a given size needs ───────────────────────
+  function scaleTab() {
+    const S = window.ScaleCalc, X = B.sc;
+    if (!S) return note('The scale calculator did not load.', 'var(--red,#FF8A8A)');
+    const apply = key => { const p = S.PRESETS[key]; X.preset = key; Object.assign(X, { totalB: p.totalB, activeB: p.activeB, layers: p.layers, kvHeads: p.kvHeads, headDim: p.headDim, tokensB: p.tokensB }); if (key === 'target') { X.context = 10000000; X.mode = 'serve'; X.tokensB = 15000; } else { X.context = 8192; } render(); };
+    const set = (k, v) => { X[k] = v; render(); };
+    const nf = (label_, k, w) => dc('div', { style: `width:${w || 110}px` }, label(label_), textInput(X[k], v => { X[k] = v === '' ? 0 : +v; }, '', 'number'));
+    const e = S.estimate({ ...X });
+    const gb = n => n >= 1000 ? (n / 1000).toFixed(1) + ' TB' : Math.round(n) + ' GB';
+    const stat = (k, v, sub) => dc('div', { style: 'padding:12px;border:1px solid var(--border);border-radius:12px;min-width:150px;flex:1' },
+      dc('div', { style: mono + 'font-size:10px;color:var(--text3);letter-spacing:.12em;text-transform:uppercase' }, k),
+      dc('div', { style: 'font-size:22px;font-weight:800;color:var(--text);margin-top:4px' }, v), sub && dc('div', { style: mono + 'font-size:10px;color:var(--text3);margin-top:2px' }, sub));
+    const training = X.mode !== 'serve';
+    const modeOpts = [['serve', 'Serve (inference)'], ['lora', 'Fine-tune with LoRA'], ['full', 'Full fine-tune'], ['pretrain', 'Pretrain']];
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'WHY SIZE DECIDES WHAT THE LAB CAN DO'),
+        hint('Pick a model, a context length and a job. The numbers are estimates from standard rules of thumb (weights, key-value cache, 6 x active parameters x tokens, GPU peak speed at a realistic utilisation). Architecture numbers for presets are approximate. For the planned NexGen row, the page gives the layer count only; active parameters and KV heads are assumptions you can edit.'),
+        row(...Object.entries(S.PRESETS).map(([k, p]) => btn(p.name, 'btn-sm ' + (X.preset === k ? 'btn-cyan' : 'btn-muted'), () => apply(k)))),
+        hint(S.PRESETS[X.preset].note),
+        row(nf('Total params (B)', 'totalB'), nf('Active params (B)', 'activeB'), nf('Layers', 'layers', 80), nf('KV heads', 'kvHeads', 80), nf('Head dim', 'headDim', 80), nf('Context (tokens)', 'context', 140), nf('Parallel chats', 'concurrency', 100)),
+        row(dc('div', {}, label('JOB'), select(modeOpts, X.mode, v => set('mode', v))), dc('div', {}, label('WEIGHTS'), select([['bf16', 'bf16 (2 bytes)'], ['fp8', 'fp8 (1 byte)'], ['int4', '4-bit (0.5 byte)']], X.weightPrec, v => set('weightPrec', v))),
+          dc('div', {}, label('KV CACHE'), select([['bf16', 'bf16'], ['fp8', 'fp8']], X.kvPrec, v => set('kvPrec', v))), dc('div', {}, label('GPU'), select(Object.entries(S.GPUS).map(([k, g]) => [k, g.name]), X.gpu, v => set('gpu', v))),
+          nf('GPUs (0 = minimum)', 'gpuCount', 130), nf('$ / GPU-hour (0 = default)', 'price', 150), training && nf('Training tokens (B)', 'tokensB', 140)),
+        btn('Recalculate', 'btn-sm btn-cyan', render)),
+      card(dc('div', { className: 'card-label' }, 'RESULT'),
+        dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
+          stat('Weights', gb(e.weightsGB), X.totalB + 'B params at ' + X.weightPrec),
+          stat('KV cache', gb(e.kvGB), Math.round(e.kvPerTokenKB) + ' KB per token × ' + S.human(X.context) + ' tokens' + (X.concurrency > 1 ? ' × ' + X.concurrency : '')),
+          stat('Memory needed', gb(e.memGB), X.mode === 'serve' ? 'weights + cache + 10%' : X.mode === 'lora' ? 'frozen weights + adapters' : '16 bytes per parameter + activations'),
+          stat('Minimum GPUs', e.minGpus.toLocaleString(), e.gpu + (e.fitsOneGpu ? ' · fits on one' : ' · ' + Math.ceil(e.minGpus / 8) + ' machines of 8'))),
+        training && dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:10px' },
+          stat('Compute', S.human(e.flops) + ' FLOPs', (X.mode === 'lora' ? '4' : '6') + ' × active params × tokens'),
+          stat('GPU-hours', S.human(e.gpuHours), 'at ' + Math.round(e.mfu * 100) + '% of peak speed'),
+          stat('Wall-clock time', S.duration(e.wallHours), 'on ' + e.gpuCount.toLocaleString() + ' GPUs'),
+          stat('GPU cost', '$' + S.human(e.cost), '$' + e.price + ' per GPU-hour')),
+        !training && dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:10px' }, stat('Serving cost', '$' + S.human(e.hourlyCost) + ' / hour', e.gpuCount + ' × $' + e.price)),
+        ...e.notes.map(n => dc('div', { style: 'margin-top:10px' }, note(n, 'var(--amber,#FFC85C)'))),
+        hint('GPU prices change and differ between RunPod pricing pages; the defaults are mid-range placeholders, so enter the current rate. RunPod Instant Clusters are advertised up to 64 GPUs self-serve; beyond that needs a reserved contract.')),
+      card(dc('div', { className: 'card-label' }, 'WHAT THE LAB CAN DO TODAY, AND WHAT WOULD EXPAND IT'),
+        dc('div', { style: 'display:flex;flex-direction:column;gap:10px' },
+          ...[
+            ['Today', 'LoRA fine-tuning of Flash (9B), Pro (27B) and Ultra (30B MoE) on a single RunPod GPU; serving them with vLLM; extended thinking up to 16,000 tokens; 8,192-token context by default.', 'var(--green,#4FD6A5)'],
+            ['Within reach', 'Multi-GPU / multi-node LoRA or full fine-tuning of a larger open model (for example a 235B MoE) on RunPod Instant Clusters, using FSDP or DeepSpeed. Choose "Large open MoE" above to see the size of that job.', 'var(--amber,#FFC85C)'],
+            ['Within reach', 'Longer context (128K to 1M tokens) by serving a long-context open checkpoint with YaRN scaling and fp8 KV cache, and training on long documents. Set the context above to see the cache cost per conversation.', 'var(--amber,#FFC85C)'],
+            ['Out of reach', 'Pretraining a 1.8T model from scratch or serving a 10M-token context: select "Planned NexGen" with Pretrain or Serve to see the memory, GPU count, years and cost.', 'var(--red,#FF8A8A)'],
+          ].map(([t, d, c]) => dc('div', { style: 'display:flex;gap:12px;align-items:flex-start' }, dc('div', { style: 'min-width:110px' }, pill(t.toUpperCase(), c)), dc('div', { style: 'font-size:13px;color:var(--text2);line-height:1.6' }, d))))));
+  }
+
   // ── 3 · Preprocess ──────────────────────────────────────────────────────────
   function preprocessTab() {
     const d = B.data; if (!d) return dc('div', {}, 'Loading…');
@@ -317,7 +365,7 @@
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
     if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
-    c.append(stepsBar(), B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    c.append(stepsBar(), B.tab === 'scale' ? scaleTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };
 })();
