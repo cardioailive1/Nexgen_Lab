@@ -173,6 +173,12 @@
   const generateOne = id => run('Generating', async () => { await post('/api/ultra-data/' + id + '/generate'); })();
   const checkOne = id => run('Checking', async () => { await post('/api/ultra-data/' + id + '/check'); })();
   const decide = (id, review_status) => run('Saving', async () => { await patch('/api/ultra-data/' + id, { review_status }); })();
+  const uploadReply = (id, file) => run('Uploading spoken reply', async () => {
+    const fd = new FormData(); fd.append('file', file);
+    const out = await postForm('/api/ultra-data/' + id + '/reply-audio', fd);
+    U.msg = 'Spoken reply saved (' + (out.reply_duration_ms / 1000).toFixed(1) + ' s).' + ((out.warnings || []).length ? ' Warning: ' + out.warnings.map(w => w.message).join(' ') : '');
+  })();
+  const removeReply = id => run('Removing spoken reply', async () => { await api('DELETE', '/api/ultra-data/' + id + '/reply-audio'); })();
   const removeOne = id => { if (!confirm('Delete this item permanently?')) return; run('Deleting', async () => { await api('DELETE', '/api/ultra-data/' + id); })(); };
   const saveEdit = (r) => run('Saving edit', async () => {
     const e = U.edit[r.id]; if (!e) return;
@@ -227,7 +233,8 @@
         btn('✎ Generate Captions / Transcripts', 'btn-sm btn-cyan', generateAll, b),
         btn('✔ Re-run Checks Now', 'btn-sm btn-muted', checkAll, b),
         btn('★ Approve All Passed', 'btn-sm btn-cyan', approvePassed, b),
-        dc('a', { href: base() + '/api/ultra-data/export' + (U.scope ? '?modality=' + U.scope : ''), style: 'text-decoration:none' }, btn('⬇ Export Approved', 'btn-sm btn-muted'))),
+        dc('a', { href: base() + '/api/ultra-data/export' + (U.scope ? '?modality=' + U.scope : ''), style: 'text-decoration:none' }, btn('⬇ Export Approved', 'btn-sm btn-muted')),
+        dc('a', { href: base() + '/api/ultra-data/export-speech', style: 'text-decoration:none', title: 'Approved voice records that have a spoken reply and reply text, for fine-tuning a separate text-to-speech model' }, btn('⬇ Speech-output set', 'btn-sm btn-muted'))),
       dc('div', { style: mono + 'font-size:9px;color:var(--text3);margin-top:10px;line-height:1.7' },
         'Checks run automatically after every upload, caption and edit. They apply hard rules (text length, duplicates, placeholders; image size and caption sanity; audio duration 1-120 s, decodable, not silent, transcript length vs. duration) and an AI judge score. FAILED items cannot be approved. REVIEW items (warnings) need your decision.'),
       U.busy && dc('div', { style: mono + 'font-size:10px;color:var(--cyan,#00CFFF);margin-top:10px' }, '⟳ ' + U.busy));
@@ -334,6 +341,10 @@
       : r.modality === 'voice' ? dc('div', { style: 'width:200px;flex-shrink:0' }, dc('audio', { src: base() + '/api/ultra-data/' + r.id + '/media', controls: true, preload: 'none', style: 'width:200px' }),
         dc('div', { style: mono + 'font-size:8px;color:var(--text3)' }, r.duration_ms ? (r.duration_ms / 1000).toFixed(1) + ' s' : ''))
         : null;
+    const replyBox = r.modality === 'voice' ? dc('div', { style: 'margin-top:6px' }, lbl('SPOKEN REPLY (voice output, optional)'),
+      r.has_reply_audio ? dc('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, dc('audio', { src: base() + '/api/ultra-data/' + r.id + '/reply-media', controls: true, preload: 'none', style: 'width:220px' }),
+        dc('span', { style: mono + 'font-size:9px;color:var(--text3)' }, (r.reply_duration_ms / 1000).toFixed(1) + ' s'), btn('Remove', 'btn-sm btn-muted', () => removeReply(r.id), !!U.busy))
+      : dc('input', { type: 'file', accept: 'audio/*,.wav,.mp3,.m4a,.ogg,.webm,.flac,.opus', style: 'width:auto;font-size:11px', onChange: e => { const f = e.target.files[0]; if (f) uploadReply(r.id, f); } })) : null;
     const fields = [];
     if (r.modality === 'text') { fields.push(lbl('PROMPT'), ta(2, val('prompt', r.prompt), v => setEdit(r.id, 'prompt', v)), lbl('RESPONSE'), ta(4, val('response', r.response), v => setEdit(r.id, 'response', v))); }
     else if (r.modality === 'vision') fields.push(lbl('CAPTION'), ta(3, val('response', r.response), v => setEdit(r.id, 'response', v), 'No caption yet'));
@@ -345,7 +356,7 @@
           dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, `${MOD_ICON[r.modality]} ${r.domain} · ${r.language || 'en'}${r.original_name ? ' · ' + r.original_name : ''}`),
           pill(r.qc_status.toUpperCase() + (r.qc_score != null ? ' ' + r.qc_score : ''), QC_COLOR[r.qc_status] || 'var(--text3)'),
           r.review_status !== 'pending' && pill(r.review_status.toUpperCase(), r.review_status === 'approved' ? 'var(--cyan,#00CFFF)' : 'var(--text3)')),
-        ...fields, ...flagLines(r),
+        ...fields, replyBox, ...flagLines(r),
         dc('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap' },
           dirty && btn('Save edit', 'btn-sm btn-cyan', () => saveEdit(r), b),
           r.modality !== 'text' && r.content_status !== 'ready' && btn(r.modality === 'vision' ? 'Generate caption' : 'Generate transcript', 'btn-sm btn-cyan', () => generateOne(r.id), b),

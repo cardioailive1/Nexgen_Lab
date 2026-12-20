@@ -556,6 +556,9 @@ model UltraRecord {
   height        Int?
   durationMs    Int?     @map("duration_ms")
   sampleRate    Int?     @map("sample_rate")
+  replyStorageKey  String? @map("reply_storage_key")      // optional spoken assistant reply (voice records)
+  replyPersistent  Boolean @default(false) @map("reply_persistent")
+  replyDurationMs  Int?    @map("reply_duration_ms")
   prompt        String?  @db.Text
   response      String?  @db.Text
   transcript    String?  @db.Text
@@ -1373,6 +1376,7 @@ model ModelEndpoint {
   trainingJobId  String?  @map("training_job_id")          // set when the model came from one of the organization's fine-tuning jobs
   gpuTypeId      String   @map("gpu_type_id")
   maxModelLen    Int      @default(8192) @map("max_model_len")
+  nativeModelLen Int?     @map("native_model_len")         // set when the context is stretched with YaRN: the length the model was trained for
   status         String   @default("starting")             // "starting" | "running" | "paused" | "failed"
   runpodPodId    String?  @map("runpod_pod_id")
   costPerHr      Float?   @map("cost_per_hr")              // RunPod's price; the customer is charged this x GPU_MARKUP
@@ -1616,6 +1620,7 @@ model BehaviorExample {
   source       String   @default("manual")   // manual | import | record
   sourceRef    String?  @map("source_ref")
   contentHash  String   @map("content_hash")
+  media        Json?                                            // collaborative sessions: [{msg, kind, ref, tag}] pointing at Ultra records
   qcStatus     String   @default("unchecked") @map("qc_status")   // unchecked | passed | review | failed
   qcFlags      Json?    @map("qc_flags")
   qcScore      Int?     @map("qc_score")

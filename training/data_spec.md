@@ -128,3 +128,7 @@ marketing copy unless you've actually run them. If you want comparable
 numbers, run your fine-tuned model against real public benchmarks
 (MMLU, GSM8K/MATH, HumanEval, MedQA, etc.) using their standard public
 eval harnesses, and report only what you actually measured.
+
+## Ultra voice records with a spoken reply
+A voice line in the Ultra export may carry `"reply_audio": "audio/<id>.reply.wav"` (16 kHz mono WAV) next to the usual `messages`.
+`train_omni_lora.py` ignores it (the talker is not trained). Speech output is trained separately: export the speech-output set (`/api/ultra-data/export-speech`) and run `prepare_speech_output.py`, which prepares a one-speaker Qwen3-TTS fine-tune.

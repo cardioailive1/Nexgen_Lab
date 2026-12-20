@@ -22,7 +22,7 @@ const table = () => {
   };
 };
 const prisma = { behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
-  ultraRecord: { groupBy: async () => [{ modality: 'vision', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 7 } }, { modality: 'voice', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 5 } }, { modality: 'voice', reviewStatus: 'pending', qcStatus: 'review', _count: { _all: 2 } }], count: async ({ where }) => where.reviewStatus === 'approved' ? 3 : 1 } };
+  ultraRecord: { findMany: async ({ where }) => where.id.in.map(id => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png' } })[id]).filter(Boolean), findUnique: async ({ where }) => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png', response: 'a bar chart of sales', reviewStatus: 'approved', qcStatus: 'passed' }, u2: { id: 'u2', modality: 'voice', transcript: '', reviewStatus: 'pending', qcStatus: 'unchecked' } })[where.id] || null, groupBy: async () => [{ modality: 'vision', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 7 } }, { modality: 'voice', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 5 } }, { modality: 'voice', reviewStatus: 'pending', qcStatus: 'review', _count: { _all: 2 } }], count: async ({ where }) => where.reviewStatus === 'approved' ? 3 : 1 } };
 const anthropic = { messages: { create: async ({ messages }) => {
   const t = messages[0].content;
   const score = /JUDGE_LOW/.test(t) ? 1 : /JUDGE_MID/.test(t) ? 3 : 5;
@@ -31,14 +31,14 @@ const anthropic = { messages: { create: async ({ messages }) => {
 const GEN = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-'));
 const app = express(); app.use(express.json());
 const pass = (q, s, n) => n();
-require('../behavior-lab')(app, { prisma, authenticate: pass, authorize: () => pass, anthropic, askNexgenJudge: async body => { global.__nexgenCalls = (global.__nexgenCalls || 0) + 1; const t = body.messages[0].content; return 'Sure: ' + JSON.stringify({ score: /JUDGE_LOW/.test(t) ? 1 : /JUDGE_MID/.test(t) ? 3 : 5, issue: '' }); }, storeGeneratedFile: async (p, f) => ({ storageKey: f, persistent: false }), GENERATED_DIR: GEN, buildDatasetExportUrl: t => 'https://x/api/jobs/dataset/' + t, isS3Configured: () => false, getS3PresignedGetUrl: async () => '' });
+require('../behavior-lab')(app, { prisma, readVisionImageBuffer: async r => Buffer.from('bytes-of-' + r.id), authenticate: pass, authorize: () => pass, anthropic, askNexgenJudge: async body => { global.__nexgenCalls = (global.__nexgenCalls || 0) + 1; const t = body.messages[0].content; return 'Sure: ' + JSON.stringify({ score: /JUDGE_LOW/.test(t) ? 1 : /JUDGE_MID/.test(t) ? 3 : 5, issue: '' }); }, storeGeneratedFile: async (p, f) => ({ storageKey: f, persistent: false }), GENERATED_DIR: GEN, buildDatasetExportUrl: t => 'https://x/api/jobs/dataset/' + t, isS3Configured: () => false, getS3PresignedGetUrl: async () => '' });
 
 const long = ' This is a long enough answer to pass the quality bar.';
 (async () => {
   const srv = http.createServer(app).listen(0); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
   let r = await call('GET', '/api/behavior/overview'), ov;
-  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 5);
+  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 6);
   assert.ok(r.j.behaviors.find(b => b.key === 'clinical').requires_expert);
 
   r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'What is DNS?', response: 'DNS maps names to IP addresses.' + long });
@@ -128,5 +128,28 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.strictEqual((await call('PUT', '/api/behavior/targets/' + wid, { value: 1.9, note: 'LibriSpeech test-clean, Ultra r1' })).j.status, 'met');   // lower is better
   assert.deepStrictEqual((await call('GET', '/api/behavior/targets')).j.tally, { met: 1, below: 1, not_measured: 22 });
   assert.strictEqual((await call('PUT', '/api/behavior/targets/' + hid, { value: '' })).j.status, 'not_measured');
+  // collaborative sessions
+  const turns = [{ speaker: 'Alex', text: 'Can you plan Friday for us?', attachments: [{ ref: 'u1' }] }, { speaker: 'Sam', text: 'Before noon please, I have a call', overlap: true }, { speaker: 'assistant', text: 'Alex and Sam: Friday works if we start at 9am, review the chart first, and finish before Sam\'s call at noon.' }];
+  r = await call('POST', '/api/behavior/collab', { turns });
+  assert.strictEqual(r.s, 201, JSON.stringify(r.j)); assert.strictEqual(r.j.profile_key, 'collab'); assert.deepStrictEqual(r.j.participants, ['Alex', 'Sam']);
+  assert.ok(r.j.messages[0].content.includes('[image: a bar chart of sales]'));
+  assert.strictEqual((await call('POST', '/api/behavior/collab', { turns })).s, 409);
+  assert.strictEqual((await call('POST', '/api/behavior/collab', { turns: [{ speaker: 'Alex', text: 'x', attachments: [{ ref: 'nope' }] }, ...turns.slice(1)] })).s, 400);
+  assert.strictEqual((await call('POST', '/api/behavior/collab', { turns: [{ speaker: 'Alex', text: 'x', attachments: [{ ref: 'u2' }] }, ...turns.slice(1)] })).s, 400);   // no transcript yet
+  assert.strictEqual((await call('POST', '/api/behavior/collab', { turns: turns.slice(1) })).s, 400);   // one person only
+  assert.ok((await call('GET', '/api/behavior/overview')).j.behaviors.some(b => b.key === 'collab'));
+  // multimodal export of approved sessions
+  const sess = prisma.behaviorExample.rows.find(x => x.profileKey === 'collab');
+  assert.strictEqual((await call('GET', '/api/behavior/collab/export')).s, 400);   // nothing approved yet
+  sess.reviewStatus = 'approved'; sess.qcStatus = 'passed';
+  const zr = await new Promise(ok => http.get({ port: srv.address().port, path: '/api/behavior/collab/export' }, r => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => ok({ s: r.statusCode, b: Buffer.concat(c) })); }));
+  assert.strictEqual(zr.s, 200);
+  const Z = new (require('adm-zip'))(zr.b), names = Z.getEntries().map(e => e.entryName);
+  assert.ok(names.includes('images/u1.png') && names.includes('train.jsonl') && names.includes('manifest.json'), names.join());
+  const line = JSON.parse(Z.readAsText('train.jsonl').trim());
+  assert.deepStrictEqual(line.messages[0].content[0], { type: 'image', image: 'images/u1.png' });
+  const ut = line.messages[0].content[1].text;
+  assert.ok(!ut.includes('[image:') && ut.includes('[Alex]') && ut.includes('speaking at the same time'), ut);
+  assert.strictEqual(typeof line.messages[1].content, 'string');
   srv.close(); console.log('behavior lab route tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -74,7 +74,7 @@ module.exports = function registerUltraData(app, deps) {
   const toDto = r => ({
     id: r.id, modality: r.modality, domain: r.domain, group_id: r.groupId,
     group_name: VISION_DOMAIN_GROUPS.find(g => g.id === r.groupId)?.name || r.groupId,
-    original_name: r.originalName, has_media: !!r.storageKey, width: r.width, height: r.height,
+    original_name: r.originalName, has_media: !!r.storageKey, has_reply_audio: !!r.replyStorageKey, reply_duration_ms: r.replyDurationMs, width: r.width, height: r.height,
     duration_ms: r.durationMs, prompt: r.prompt, response: r.response, transcript: r.transcript,
     content_status: r.contentStatus, qc_status: r.qcStatus, qc_score: r.qcScore, qc_flags: parseFlags(r),
     language: r.language, review_status: r.reviewStatus, source_doc: r.sourceDoc, created_at: r.createdAt,
@@ -537,6 +537,43 @@ module.exports = function registerUltraData(app, deps) {
     } catch (e) { res.status(404).json({ error: e.message }); }
   });
 
+
+  // Voice output: the spoken assistant reply that goes with a voice record (for speech-output training).
+  const replyRef = r => ({ storageKey: r.replyStorageKey, persistent: r.replyPersistent });
+  app.post('/api/ultra-data/:id/reply-audio', authenticate, uploader(audioUpload.single('file')), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'file is required (field "file")' });
+    try {
+      const r = await prisma.ultraRecord.findUnique({ where: { id: req.params.id } });
+      if (!r) return res.status(404).json({ error: 'Record not found' });
+      if (r.modality !== 'voice') return res.status(400).json({ error: 'Reply audio can only be added to voice records.' });
+      const a = await analyzeAudio(req.file.buffer, req.file.originalname || 'reply.webm');
+      if (!a.ok) return res.status(400).json({ error: a.reason });
+      if (a.durationMs < AUDIO_MIN_MS) return res.status(400).json({ error: `Reply too short (${(a.durationMs / 1000).toFixed(1)} s); minimum is 1 s.` });
+      if (a.durationMs > AUDIO_MAX_MS) return res.status(400).json({ error: `Reply too long (${Math.round(a.durationMs / 1000)} s); maximum is 120 s.` });
+      if (a.meanDb != null && a.meanDb < AUDIO_SILENCE_DB) return res.status(400).json({ error: `Reply is silent or nearly silent (mean ${a.meanDb.toFixed(0)} dB).` });
+      const { storageKey, persistent } = await storeBuffer(a.wav, '.wav');
+      const saved = await prisma.ultraRecord.update({ where: { id: r.id }, data: { replyStorageKey: storageKey, replyPersistent: persistent, replyDurationMs: a.durationMs } });
+      const warnings = [];
+      if (a.maxDb != null && a.maxDb >= AUDIO_CLIP_DB) warnings.push(flag('warn', 'clipping', `Reply peaks at ${a.maxDb.toFixed(1)} dB; it may be clipped.`));
+      res.json({ ...toDto(saved), warnings });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.get('/api/ultra-data/:id/reply-media', authenticate, async (req, res) => {
+    try {
+      const r = await prisma.ultraRecord.findUnique({ where: { id: req.params.id } });
+      if (!r || !r.replyStorageKey) return res.status(404).json({ error: 'No reply audio for this record' });
+      res.set('Content-Type', 'audio/wav'); res.set('Cache-Control', 'private, max-age=3600');
+      res.send(await readVisionImageBuffer(replyRef(r)));
+    } catch (e) { res.status(404).json({ error: e.message }); }
+  });
+  app.delete('/api/ultra-data/:id/reply-audio', authenticate, async (req, res) => {
+    try {
+      const r = await prisma.ultraRecord.findUnique({ where: { id: req.params.id } });
+      if (!r) return res.status(404).json({ error: 'Record not found' });
+      res.json(toDto(await prisma.ultraRecord.update({ where: { id: r.id }, data: { replyStorageKey: null, replyPersistent: false, replyDurationMs: null } })));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   // Text
   app.post('/api/ultra-data/text', authenticate, async (req, res) => {
     const d = await pickDomain(req, res); if (!d) return;
@@ -695,6 +732,38 @@ module.exports = function registerUltraData(app, deps) {
   });
 
   // Export: approved + not-failed records only, as train.jsonl plus images/ and audio/.
+  // Speech-output training set: approved voice records that have a spoken reply AND the reply's text.
+  // Layout follows the open Qwen3-TTS fine-tuning input: train_raw.jsonl lines {audio, text, ref_audio}.
+  // That recipe trains ONE speaker, so only export replies recorded by the same voice (filter by domain if needed).
+  app.get('/api/ultra-data/export-speech', authenticate, async (req, res) => {
+    try {
+      const AdmZip = require('adm-zip');
+      const where = { modality: 'voice', reviewStatus: 'approved', qcStatus: { in: ['passed', 'review'] }, replyStorageKey: { not: null }, response: { not: null } };
+      if (req.query.domain) where.domain = String(req.query.domain);
+      if (req.query.language) where.language = String(req.query.language);
+      const rows = (await prisma.ultraRecord.findMany({ where, orderBy: { createdAt: 'asc' } })).filter(r => (r.response || '').trim());
+      if (rows.length < 1) return res.status(400).json({ error: 'No approved voice records have both a spoken reply and the reply text. Add reply audio in Ultra Data first.' });
+      const zip = new AdmZip(), lines = [];
+      // The reference clip fixes the speaker's voice: use the reply closest to 8 s (long enough to carry the voice, short enough to be clean).
+      const ref = rows.reduce((b, r) => Math.abs((r.replyDurationMs || 0) - 8000) < Math.abs((b.replyDurationMs || 0) - 8000) ? r : b, rows[0]);
+      zip.addFile('ref.wav', await readVisionImageBuffer(replyRef(ref)));
+      let skipped = 0, seconds = 0;
+      for (const r of rows) {
+        try {
+          const name = `audio/${r.id}.wav`;
+          zip.addFile(name, await readVisionImageBuffer(replyRef(r)));
+          lines.push({ audio: name, text: r.response.trim(), ref_audio: 'ref.wav', language: r.language });
+          seconds += (r.replyDurationMs || 0) / 1000;
+        } catch (e) { skipped++; }
+      }
+      if (!lines.length) return res.status(500).json({ error: 'None of the replies had readable audio.' });
+      zip.addFile('train_raw.jsonl', Buffer.from(lines.map(l => JSON.stringify(l)).join('\n') + '\n'));
+      zip.addFile('manifest.json', Buffer.from(JSON.stringify({ kind: 'speech-output', exported_at: new Date().toISOString(), clips: lines.length, minutes: Math.round(seconds / 6) / 10, skipped, audio_format: 'wav 16 kHz mono PCM16 (resample to 24 kHz before training; see training/prepare_speech_output.py)', single_speaker_required: true, ref_clip: ref.id }, null, 2)));
+      res.set('Content-Type', 'application/zip'); res.set('Content-Disposition', 'attachment; filename="speech-output-export.zip"');
+      res.send(zip.toBuffer());
+    } catch (e) { res.status(500).json({ error: 'Export failed: ' + e.message }); }
+  });
+
   app.get('/api/ultra-data/export', authenticate, async (req, res) => {
     try {
       const AdmZip = require('adm-zip');
@@ -716,7 +785,9 @@ module.exports = function registerUltraData(app, deps) {
             const name = `audio/${r.id}.wav`;
             zip.addFile(name, await readVisionImageBuffer(r));
             const userContent = r.response ? [{ type: 'audio', audio: name }] : [{ type: 'audio', audio: name }, { type: 'text', text: 'Transcribe this audio.' }];
-            lines.push({ system, language: r.language, messages: [{ role: 'user', content: userContent }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript });
+            const line = { system, language: r.language, messages: [{ role: 'user', content: userContent }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript };
+            if (r.replyStorageKey) { const rn = `audio/${r.id}.reply.wav`; zip.addFile(rn, await readVisionImageBuffer(replyRef(r))); line.reply_audio = rn; }
+            lines.push(line);
           }
           counts[r.modality]++;
         } catch (e) { console.error(`Ultra export: skipping ${r.id} (${e.message})`); }
@@ -784,7 +855,9 @@ module.exports = function registerUltraData(app, deps) {
           const name = `audio/${r.id}.wav`;
           await addMedia(name, await readVisionImageBuffer(r));
           const user = r.response ? [{ type: 'audio', audio: name }] : [{ type: 'audio', audio: name }, { type: 'text', text: 'Transcribe this audio.' }];
-          lines.push({ system, language: r.language, messages: [{ role: 'user', content: user }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript });
+          const line = { system, language: r.language, messages: [{ role: 'user', content: user }, { role: 'assistant', content: r.response || r.transcript }], transcript: r.transcript };
+          if (r.replyStorageKey) { const rn = `audio/${r.id}.reply.wav`; await addMedia(rn, await readVisionImageBuffer(replyRef(r))); line.reply_audio = rn; }
+          lines.push(line);
         }
         counts[r.modality]++; languages[r.language || 'en'] = (languages[r.language || 'en'] || 0) + 1;
       } catch (e) { skipped++; console.error(`Ultra snapshot ${jobId}: skipping ${r.id} (${e.message})`); }

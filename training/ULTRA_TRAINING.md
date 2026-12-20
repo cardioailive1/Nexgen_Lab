@@ -9,7 +9,7 @@ Status: scripts written and unit-tested with stub models. **Not yet run on the r
 4. Serve the BASE model with vLLM (thinker only) and run `eval_omni_baseline.py` to get a baseline report.
 5. `python train_omni_lora.py --config config_ultra_omni.yaml --preview` (no GPU), then `--max-steps 5`, then a full run.
 6. Serve the tuned model and run the same eval with `--out report_tuned.json`. Compare per modality and language.
-7. Custom voice comes afterwards, as a separate step (separate TTS, or talker fine-tune).
+7. Custom voice is a separate step: collect spoken replies in Ultra Data, export the speech-output set, and fine-tune an open TTS model with `prepare_speech_output.py` (one speaker; Qwen3-TTS recipe). Not run on a GPU yet. Fine-tuning the Omni talker itself is not supported.
 
 ## Things to verify on the first GPU run
 - `Qwen3OmniMoeForConditionalGeneration` loads and `model.thinker` exists (transformers from source).

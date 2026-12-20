@@ -67,4 +67,17 @@ const c2 = bp.combine([], { score: 3, issue: 'vague' }, true); assert.deepStrict
 const c3 = bp.combine([], { score: 2, issue: 'wrong' }, true); assert.strictEqual(c3.status, 'failed');
 const c4 = bp.combine([], null, true); assert.strictEqual(c4.status, 'review');   // judge expected but unavailable
 const c5 = bp.combine([], null, false); assert.deepStrictEqual([c5.status, c5.score], ['passed', 80]);
+// collaborative sessions
+const S = t => bp.sessionToMessages({ turns: t });
+let ss = S([{ speaker: 'Alex', text: 'Can you plan Friday?' }, { speaker: 'Sam', text: 'I need it before noon', overlap: true }, { speaker: 'assistant', text: 'Alex, Sam: lets do 9am.' }]);
+assert.deepStrictEqual(ss.messages.map(m => m.role), ['user', 'assistant']);
+assert.ok(ss.messages[0].content.includes('[Alex] Can you plan Friday?\n[Sam, speaking at the same time] I need it before noon'));
+assert.deepStrictEqual(ss.participants, ['Alex', 'Sam']);
+ss = S([{ speaker: 'Alex', text: 'Look at this', attachments: [{ kind: 'image', text: 'a bar chart of sales' }] }, { speaker: 'Sam', text: 'ok' }, { speaker: 'assistant', text: 'one' }, { speaker: 'assistant', text: 'two' }, { speaker: 'Sam', text: 'more' }, { speaker: 'assistant', text: 'sure' }]);
+assert.strictEqual(ss.messages.length, 4); assert.ok(ss.messages[0].content.includes('[image: a bar chart of sales]')); assert.strictEqual(ss.messages[1].content, 'one\n\ntwo');
+assert.ok(S([{ speaker: 'Alex', text: 'hi' }, { speaker: 'assistant', text: 'hello there' }]).error.includes('two different'));
+assert.ok(S([{ speaker: 'assistant', text: 'hi' }, { speaker: 'Alex', text: 'a' }, { speaker: 'Sam', text: 'b' }, { speaker: 'assistant', text: 'c' }]).error.includes('start with a person'));
+assert.ok(S([{ speaker: 'Alex', text: 'a' }, { speaker: 'Sam', text: 'b' }]).error.includes('end with an assistant'));
+assert.ok(S([{ speaker: 'Alex', text: '' }, { speaker: 'Sam', text: 'b' }, { speaker: 'assistant', text: 'c' }]).error.includes('empty'));
+assert.ok(S([{ speaker: 'Alex', text: 'a', attachments: [{ kind: 'image', text: ' ' }] }, { speaker: 'Sam', text: 'b' }, { speaker: 'assistant', text: 'c' }]).error.includes('attachment'));
 console.log('behavior pipeline tests passed');

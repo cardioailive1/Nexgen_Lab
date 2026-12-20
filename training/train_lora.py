@@ -109,6 +109,17 @@ class NexGenTrainConfig:
     seed: int = 42
     report_to: str = "none"  # set to "wandb" for experiment tracking
 
+    # ── Multi-GPU / multi-node (large models). UNTESTED on real GPUs; see CLUSTER_TRAINING.md ──
+    # "none": one process, layers spread over the visible GPUs with device_map="auto" (the default above).
+    # "fsdp": launch with torchrun/accelerate; weights are sharded across every GPU in every node.
+    distributed: str = "none"
+    # Class name of one transformer block, for FSDP auto-wrapping. Find it with inspect_modules.py.
+    fsdp_layer_cls: Optional[str] = None
+
+    # ── Long context (YaRN). UNTESTED on real GPUs; see LONG_CONTEXT.md ──
+    # e.g. {rope_type: yarn, factor: 4.0, original_max_position_embeddings: 32768}
+    rope_scaling: Optional[Dict[str, Any]] = None
+
 
 def load_config(path: Optional[str]) -> NexGenTrainConfig:
     cfg = NexGenTrainConfig()
@@ -210,8 +221,19 @@ def load_base_model(cfg, quant_config):
     """Qwen3.8 is a native vision-language checkpoint: AutoModelForCausalLM may
     not map its config, so try the causal-LM class first and fall back."""
     import transformers
-    kwargs = dict(quantization_config=quant_config, device_map="auto",
-                  torch_dtype=torch.bfloat16)
+    kwargs = dict(quantization_config=quant_config, torch_dtype=torch.bfloat16)
+    if cfg.distributed == "fsdp":
+        # Every process must hold only a shard: no device_map, load on CPU, let FSDP place the shards.
+        kwargs["low_cpu_mem_usage"] = True
+    else:
+        kwargs["device_map"] = "auto"
+    if cfg.rope_scaling:
+        from transformers import AutoConfig
+        mc = AutoConfig.from_pretrained(cfg.base_model)
+        mc.rope_scaling = dict(cfg.rope_scaling)
+        mc.max_position_embeddings = max(cfg.max_seq_len, getattr(mc, "max_position_embeddings", 0) or 0)
+        kwargs["config"] = mc
+        print(f"Long context: rope_scaling={mc.rope_scaling}, max_position_embeddings={mc.max_position_embeddings}")
     names = ["AutoModelForCausalLM", "AutoModelForMultimodalLM",
              "AutoModelForImageTextToText"]
     last = None
@@ -231,6 +253,15 @@ def load_base_model(cfg, quant_config):
 
 def build_model(cfg: NexGenTrainConfig):
     quant_config = None
+    if cfg.distributed == "fsdp" and cfg.use_4bit:
+        raise ValueError("distributed: fsdp trains bf16 LoRA on sharded weights; set use_4bit: false.")
+    if cfg.distributed not in ("none", "fsdp"):
+        raise ValueError("distributed must be 'none' or 'fsdp'")
+    if cfg.distributed == "fsdp" and not cfg.fsdp_layer_cls:
+        raise ValueError("distributed: fsdp needs fsdp_layer_cls (the decoder block class name; see inspect_modules.py).")
+    for k in ("base_model", "fsdp_layer_cls"):
+        if "REPLACE" in str(getattr(cfg, k) or ""):
+            raise ValueError(f"{k} is still a placeholder in the config; fill it in first.")
     if cfg.use_4bit:
         quant_config = BitsAndBytesConfig(
             load_in_4bit=True,
@@ -255,6 +286,24 @@ def build_model(cfg: NexGenTrainConfig):
     model = get_peft_model(model, lora_config)
     model.print_trainable_parameters()
     return model
+
+
+def fsdp_args(cfg) -> dict:
+    """TrainingArguments extras for sharded multi-GPU training. Empty for the single-process path."""
+    if cfg.distributed != "fsdp":
+        return {}
+    return dict(
+        fsdp="full_shard auto_wrap",
+        fsdp_config={
+            "transformer_layer_cls_to_wrap": [cfg.fsdp_layer_cls],
+            "use_orig_params": True,            # needed so frozen base weights and trainable LoRA weights can share one shard
+            "cpu_ram_efficient_loading": True,  # only rank 0 reads the checkpoint; the rest receive their shard
+            "sync_module_states": True,
+            "state_dict_type": "SHARDED_STATE_DICT",
+            "limit_all_gathers": True,
+        },
+        ddp_find_unused_parameters=False,
+    )
 
 
 def preview(cfg, tokenizer, n=3):
@@ -345,6 +394,7 @@ def main():
         remove_unused_columns=False,
         report_to=cfg.report_to,
         seed=cfg.seed,
+        **fsdp_args(cfg),
     )
 
     trainer = Trainer(

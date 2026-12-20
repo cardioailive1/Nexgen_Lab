@@ -79,7 +79,9 @@ print("model downloaded", flush=True)
 PY
 touch "$D/.nexgen_complete"
 fi
-exec python3 -m vllm.entrypoints.openai.api_server --model "$D" --served-model-name "$SERVED_NAME" --api-key "$VLLM_API_KEY" --max-model-len "$MAX_LEN" --host 0.0.0.0 --port 8000
+set --
+if [ -n "$ROPE_OVERRIDES" ]; then set -- --hf-overrides "$ROPE_OVERRIDES"; fi
+exec python3 -m vllm.entrypoints.openai.api_server --model "$D" --served-model-name "$SERVED_NAME" --api-key "$VLLM_API_KEY" --max-model-len "$MAX_LEN" "$@" --host 0.0.0.0 --port 8000
 `;
 
 module.exports = function mount(app, d) {

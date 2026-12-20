@@ -12,9 +12,9 @@ const PIPELINES = [
   { id: 'voice_in', name: 'Voice in',          share: 15, source: 'Ultra Data · voice',
     blurb: 'Spoken clips with transcripts, so the model can listen.' },
   { id: 'voice_out', name: 'Voice out',        share: 10, source: 'Ultra Data · voice (replies)',
-    blurb: 'Spoken prompts paired with the reply the model should give back. Reply text is collected today; reply audio is not.' },
-  { id: 'collab',  name: 'Collaborative',      share: 10, source: 'Not collected yet',
-    blurb: 'One conversation that mixes text, an image and speech at the same time. Ultra Data stores one modality per record, so this needs its own collector.' },
+    blurb: 'Spoken prompts paired with a spoken reply. Add the reply audio to a voice record in Ultra Data. Export it as a speech-output set and fine-tune a separate open text-to-speech model (training/prepare_speech_output.py). The Qwen3-Omni talker itself is not fine-tuned.' },
+  { id: 'collab',  name: 'Collaborative',      share: 10, source: 'Behavior Lab · Collaborative',
+    blurb: 'Several people in one conversation, some talking at the same time, some sharing an image or a voice note. Saved as text with speaker labels; the attached image or clip is summarised by its approved caption or transcript.' },
 ];
 
 // metric: name, target, unit, better ('high'|'low'), pipeline it depends on.
@@ -41,7 +41,7 @@ const ARCHITECTURE = [
   { layer: 'Core', planned: 'Sparse MoE transformer, 1.8T parameters, 512 experts, 8 active per token.',
     actual: 'Ultra is a sparse MoE (30B total, about 3B active) fine-tuned with LoRA. Flash is 9B and Pro is 27B, both dense. The Lab cannot pretrain or host 1.8T parameters.', status: 'gap' },
   { layer: 'Context', planned: '10M-token hierarchical attention.',
-    actual: 'Serving context is set by NEXGEN_CONTEXT_TOKENS (8,192 by default). Longer contexts need a long-context checkpoint and GPU memory for the KV cache.', status: 'gap' },
+    actual: 'Chat context is set by NEXGEN_CONTEXT_TOKENS (8,192 by default). Hosted endpoints can be created with up to 131,072 tokens if the model and GPU allow it, and training/config_pro_long.yaml fine-tunes with YaRN scaling (written, not yet run on a GPU). 10M tokens is far beyond this.', status: 'gap' },
   { layer: 'Reasoning', planned: 'Extended thinking up to 100K tokens, search and self-critique.',
     actual: 'Extended thinking is live (budget up to 16,000 tokens, set per request). No tree search or self-critique loop.', status: 'partial' },
   { layer: 'Output', planned: 'One decoder for text, code, JSON, tool calls, image and audio tokens.',

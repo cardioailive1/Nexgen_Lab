@@ -19,13 +19,16 @@ const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 const MAX_IMPORT_ROWS = 20000;
 
 module.exports = function registerBehaviorLab(app, deps) {
-  const { prisma, authenticate, authorize, anthropic, askNexgenJudge, storeGeneratedFile, GENERATED_DIR, buildDatasetExportUrl, isS3Configured, getS3PresignedGetUrl } = deps;
+  const { prisma, authenticate, authorize, anthropic, askNexgenJudge, readVisionImageBuffer, storeGeneratedFile, GENERATED_DIR, buildDatasetExportUrl, isS3Configured, getS3PresignedGetUrl } = deps;
   const read = [authenticate, authorize('jobs:read')], write = [authenticate, authorize('jobs:write')];
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMPORT_BYTES } });
   const wrap = fn => async (req, res) => { try { await fn(req, res); } catch (e) { console.error('behavior-lab:', e); res.status(500).json({ error: e.message }); } };
 
   async function ensureSeeds() {
-    if (await prisma.behaviorProfile.count() > 0) return;
+    if (await prisma.behaviorProfile.count() > 0) {   // existing installs: add behaviors introduced later
+      for (const p of bp.SEED_PROFILES.filter(x => x.key === 'collab')) if (!(await prisma.behaviorProfile.findUnique({ where: { key: p.key } }))) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
+      return;
+    }
     for (const p of bp.SEED_PROFILES) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
   }
   const publicProfile = (p, counts) => ({ key: p.key, name: p.name, description: p.description, system_prompt: p.systemPrompt, requires_expert: p.requiresExpert, enabled: p.enabled, target_examples: p.targetExamples, counts: counts || {} });
@@ -107,7 +110,7 @@ module.exports = function registerBehaviorLab(app, deps) {
     const rules = ruleFlags(messages, profile), failed = rules.some(f => f.level === 'error');
     const early = failed ? bp.combine(rules, null, false) : null;
     const row = await prisma.behaviorExample.create({ data: {
-      profileKey: profile.key, messages, contentHash, source: meta.source || 'manual', sourceRef: meta.sourceRef || null, createdById: meta.userId || null,
+      profileKey: profile.key, messages, contentHash, media: meta.media && meta.media.length ? meta.media : undefined, source: meta.source || 'manual', sourceRef: meta.sourceRef || null, createdById: meta.userId || null,
       qcStatus: failed ? 'failed' : 'unchecked', qcScore: early ? early.score : null, qcFlags: failed ? early.flags : rules,
     } });
     if (!failed) kick();
@@ -184,6 +187,71 @@ module.exports = function registerBehaviorLab(app, deps) {
     const r = await addExample(p, messages, { source: 'manual', userId: req.user && req.user.id });
     if (r.duplicate) return res.status(409).json({ error: 'This exact example already exists in this behavior.' });
     res.status(201).json(publicExample(r.example));
+  }));
+
+
+  // Collaborative sessions: turns by several people (and the assistant), optionally with attached Ultra records.
+  app.post('/api/behavior/collab', ...write, wrap(async (req, res) => {
+    await ensureSeeds();
+    const p = await prisma.behaviorProfile.findUnique({ where: { key: 'collab' } });
+    if (!p) return res.status(500).json({ error: 'The Collaborative behavior is missing.' });
+    const turns = Array.isArray(req.body.turns) ? req.body.turns : [];
+    const resolved = [];
+    const refs = [];
+    for (let i = 0; i < turns.length; i++) {
+      const t = turns[i] || {}, attachments = [];
+      for (const a of Array.isArray(t.attachments) ? t.attachments : []) {
+        const rec = a && a.ref ? await prisma.ultraRecord.findUnique({ where: { id: String(a.ref) } }) : null;
+        if (!rec) return res.status(400).json({ error: 'Turn ' + (i + 1) + ': the attached record was not found.' });
+        if (rec.reviewStatus === 'rejected' || rec.qcStatus === 'failed') return res.status(400).json({ error: 'Turn ' + (i + 1) + ': the attached record was rejected or failed its check.' });
+        const kind = rec.modality === 'vision' ? 'image' : rec.modality === 'voice' ? 'voice' : null;
+        const text = kind === 'image' ? rec.response : rec.transcript;
+        if (!kind || !(text || '').trim()) return res.status(400).json({ error: 'Turn ' + (i + 1) + ': the attached record has no caption or transcript yet.' });
+        attachments.push({ kind, text, ref: rec.id }); refs.push(rec.id);
+      }
+      resolved.push({ speaker: t.speaker, text: t.text, overlap: !!t.overlap, attachments });
+    }
+    const out = bp.sessionToMessages({ turns: resolved });
+    if (out.error) return res.status(400).json({ error: out.error });
+    const r = await addExample(p, out.messages, { source: 'collab', media: out.media, sourceRef: refs.join(',') || null, userId: req.user && req.user.id });
+    if (r.duplicate) return res.status(409).json({ error: 'This exact session already exists.' });
+    res.status(201).json({ ...publicExample(r.example), participants: out.participants });
+  }));
+
+
+  // Multimodal export of approved collaborative sessions: the real images and clips, in the Ultra training layout
+  // (train.jsonl + images/ + audio/), so train_omni_lora.py can learn from them instead of from captions.
+  app.get('/api/behavior/collab/export', ...read, wrap(async (req, res) => {
+    if (!readVisionImageBuffer) return res.status(501).json({ error: 'Media storage is not available on this server.' });
+    const AdmZip = require('adm-zip');
+    const p = await prisma.behaviorProfile.findUnique({ where: { key: 'collab' } });
+    const rows = await prisma.behaviorExample.findMany({ where: { profileKey: 'collab', reviewStatus: 'approved' } });
+    const zip = new AdmZip(), lines = [], seen = new Set(), counts = { sessions: 0, images: 0, clips: 0, skipped: 0 };
+    for (const ex of rows) {
+      if (ex.qcStatus === 'failed') { counts.skipped++; continue; }
+      const media = Array.isArray(ex.media) ? ex.media : [];
+      const recs = media.length ? await prisma.ultraRecord.findMany({ where: { id: { in: [...new Set(media.map(m => m.ref))] } } }) : [];
+      const byId = Object.fromEntries(recs.map(r => [r.id, r]));
+      if (media.some(m => !byId[m.ref] || !byId[m.ref].storageKey)) { counts.skipped++; continue; }   // an attached record was deleted
+      const messages = ex.messages.map(m => ({ role: m.role, content: m.content }));
+      const blocksByMsg = {};
+      try {
+        for (const m of media) {
+          const r = byId[m.ref], name = m.kind === 'image' ? `images/${r.id}${path.extname(r.originalName || '') || '.jpg'}` : `audio/${r.id}.wav`;
+          if (!seen.has(name)) { zip.addFile(name, await readVisionImageBuffer(r)); seen.add(name); if (m.kind === 'image') counts.images++; else counts.clips++; }
+          (blocksByMsg[m.msg] = blocksByMsg[m.msg] || []).push(m.kind === 'image' ? { type: 'image', image: name } : { type: 'audio', audio: name });
+          messages[m.msg].content = messages[m.msg].content.replace(m.tag, '').replace(/ {2,}/g, ' ');
+        }
+      } catch (e) { counts.skipped++; continue; }
+      for (const [i, blocks] of Object.entries(blocksByMsg)) messages[i].content = [...blocks, { type: 'text', text: messages[i].content.trim() }];
+      lines.push({ system: p ? p.systemPrompt : undefined, language: 'en', messages });
+      counts.sessions++;
+    }
+    if (!lines.length) return res.status(400).json({ error: 'No approved collaborative sessions with readable media. Approve some in Collect text > Collaborative first.' });
+    zip.addFile('train.jsonl', Buffer.from(lines.map(l => JSON.stringify(l)).join('\n') + '\n'));
+    zip.addFile('manifest.json', Buffer.from(JSON.stringify({ kind: 'collab', exported_at: new Date().toISOString(), counts, audio_format: 'wav 16 kHz mono PCM16' }, null, 2)));
+    res.set('Content-Type', 'application/zip'); res.set('Content-Disposition', 'attachment; filename="collab-multimodal-export.zip"');
+    res.send(zip.toBuffer());
   }));
 
   // Bulk import: .jsonl / .json (array) / .csv (columns prompt,response). Rows that fail the hard checks are counted, not stored.
@@ -356,8 +424,8 @@ module.exports = function registerBehaviorLab(app, deps) {
   async function pipelineCounts() {
     const empty = () => ({ approved: 0, pending: 0, failed: 0 });
     const out = Object.fromEntries(bt.PIPELINES.map(p => [p.id, empty()]));
-    const ex = await prisma.behaviorExample.groupBy({ by: ['reviewStatus', 'qcStatus'], _count: { _all: true } });
-    ex.forEach(g => { const c = g._count._all; if (g.reviewStatus === 'approved') out.text.approved += c; else if (g.qcStatus === 'failed') out.text.failed += c; else if (g.reviewStatus === 'pending') out.text.pending += c; });
+    const ex = await prisma.behaviorExample.groupBy({ by: ['profileKey', 'reviewStatus', 'qcStatus'], _count: { _all: true } });
+    ex.forEach(g => { const o = g.profileKey === 'collab' ? out.collab : out.text, c = g._count._all; if (g.reviewStatus === 'approved') o.approved += c; else if (g.qcStatus === 'failed') o.failed += c; else if (g.reviewStatus === 'pending') o.pending += c; });
     let extra = { text_records_available: 0, ultra_available: true };
     try { extra.text_records_available = await prisma.record.count({ where: { reviewStatus: 'approved' } }); } catch (_) {}
     try {
@@ -365,8 +433,9 @@ module.exports = function registerBehaviorLab(app, deps) {
       const map = { vision: 'vision', voice: 'voice_in' };
       u.forEach(g => { const k = map[g.modality]; if (!k) return; const c = g._count._all;
         if (g.reviewStatus === 'approved') out[k].approved += c; else if (g.qcStatus === 'failed') out[k].failed += c; else if (g.reviewStatus === 'pending') out[k].pending += c; });
-      out.voice_out.approved = await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'approved', response: { not: null }, NOT: { response: '' } } });
-      out.voice_out.pending = await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'pending', response: { not: null }, NOT: { response: '' } } });
+      // Voice out = a spoken prompt paired with a spoken reply (reply audio uploaded in Ultra Data).
+      out.voice_out.approved = await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'approved', replyStorageKey: { not: null } } });
+      out.voice_out.pending = await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'pending', replyStorageKey: { not: null } } });
     } catch (e) { extra.ultra_available = false; }
     return { counts: out, extra };
   }
