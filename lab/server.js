@@ -3094,7 +3094,7 @@ app.get('/v1/models', requireApiKey, async (req, res) => {
 const mediaOutput = require('./media-output');
 // Speech and image output accept a staff nxg- key (like the other /v1 routes) or a customer nxr_sk_ key from the Console.
 // See media-output.js (makeKeyGuard) for the customer-key checks.
-const requireMediaKey = mediaOutput.makeKeyGuard({ prisma, hashKey, limits, requireApiKey });
+const requireMediaKey = mediaOutput.makeKeyGuard({ prisma, hashKey: k => hashKey(k), limits, requireApiKey });   // hashKey is defined further down, so it is looked up on first use
 mediaOutput.registerMediaOutput(app, { requireApiKey: requireMediaKey, screen: async text => { const r = await screenLegacyInput(text); return r; } });
 
 // ── POST /v1/chat/completions — OpenAI-compatible chat ───────────────────────
