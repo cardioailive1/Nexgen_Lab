@@ -256,6 +256,7 @@
             row(dc('div', { style: 'font-weight:700;color:var(--text);min-width:90px' }, o.name), pill(t, c),
               d && d.approved != null && dc('span', { style: mono + 'font-size:10px;color:var(--text2)' }, d.approved + ' approved' + (d.awaiting_review ? ' · ' + d.awaiting_review + ' awaiting review' : '') + (d.voice_records_without_reply ? ' · ' + d.voice_records_without_reply + ' voice records have no spoken reply yet' : ''))),
             dc('div', { style: 'font-size:12px;color:var(--text2);line-height:1.6' }, o.how), o.note && hint(o.note),
+            o.api_route && dc('div', { style: mono + 'font-size:10px;color:' + (o.api_route.enabled ? 'var(--green,#4ade80)' : 'var(--text3)') + ';margin-top:6px' }, 'API route ' + o.api_route.path + ': ' + (o.api_route.enabled ? 'connected to a model' : 'built, off until a model server is set (' + (o.id === 'speech' ? 'NEXGEN_TTS_INFERENCE_URL' : 'NEXGEN_IMAGE_INFERENCE_URL') + ')')),
             o.next && dc('div', { style: mono + 'font-size:10px;color:var(--text3);line-height:1.6;margin-top:6px' }, 'Next: ' + o.next),
             o.export_url && row(d && d.approved ? dc('a', { href: base() + o.export_url, style: 'text-decoration:none' }, btn('⬇ Export training set', 'btn-sm btn-muted', () => {})) : btn('⬇ Export training set', 'btn-sm btn-muted', () => {}, true)));
         }))));

@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const bp = require('./behavior-pipeline');
 const bt = require('./behavior-targets');
+const media = require('./media-output');
 
 const TRAIN_TIERS = {
   flash: { base: 'Qwen/Qwen3.5-9B-Instruct', gpu: '1x 48GB GPU', loraR: 16, lr: 0.0002 },
@@ -474,7 +475,7 @@ module.exports = function registerBehaviorLab(app, deps) {
       awaiting_review: await prisma.ultraRecord.count({ where: { modality: 'vision', reviewStatus: 'pending', response: { not: null } } }),
     }));
     const tool = await prisma.behaviorExample.count({ where: { profileKey: 'tools', reviewStatus: 'approved' } }).catch(() => 0);
-    res.json({ outputs: bt.OUTPUTS.map(o => ({ ...o, data: o.id === 'speech' ? speech : o.id === 'image' ? image : o.id === 'tools' ? { approved: tool } : null })), ultra_available: !!(speech && image) });
+    res.json({ outputs: bt.OUTPUTS.map(o => ({ ...o, data: o.id === 'speech' ? speech : o.id === 'image' ? image : o.id === 'tools' ? { approved: tool } : null, api_route: o.id === 'speech' ? { path: '/v1/audio/speech', enabled: !!media.speechUrl() } : o.id === 'image' ? { path: '/v1/images/generations', enabled: !!media.imageUrl() } : null })), ultra_available: !!(speech && image) });
   }));
 
   // ── Capability targets: goals, with measured results entered by whoever ran the benchmark ──

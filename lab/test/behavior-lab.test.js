@@ -144,6 +144,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.strictEqual(om.text.status, 'live'); assert.strictEqual(om.speech.status, 'data_ready'); assert.strictEqual(om.image.status, 'data_ready');
   assert.ok(om.speech.export_url.endsWith('export-speech') && om.image.export_url.endsWith('export-image-output'));
   assert.ok(!JSON.stringify(ou.j).includes('Opus'));
+  assert.deepStrictEqual([om.speech.api_route.path, om.speech.api_route.enabled, om.image.api_route.enabled], ['/v1/audio/speech', false, false]);
   // multimodal export of approved sessions
   const sess = prisma.behaviorExample.rows.find(x => x.profileKey === 'collab');
   assert.strictEqual((await call('GET', '/api/behavior/collab/export')).s, 400);   // nothing approved yet
