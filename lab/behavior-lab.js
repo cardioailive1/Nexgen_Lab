@@ -459,6 +459,24 @@ module.exports = function registerBehaviorLab(app, deps) {
     res.json(plan);
   }));
 
+  // ── Output: what the model can produce, and the data each kind of output is trained on ──
+  // Text, code, JSON and tool calls come out of the chat model and are shaped by behaviors. Speech and image output
+  // are NOT produced by the same decoder: each needs its own model, trained on its own data collected in Ultra Data.
+  app.get('/api/behavior/output', ...read, wrap(async (req, res) => {
+    const safe = async fn => { try { return await fn(); } catch (_) { return null; } };
+    const speech = await safe(async () => ({
+      approved: await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'approved', replyStorageKey: { not: null }, response: { not: null } } }),
+      awaiting_review: await prisma.ultraRecord.count({ where: { modality: 'voice', reviewStatus: 'pending', replyStorageKey: { not: null } } }),
+      voice_records_without_reply: await prisma.ultraRecord.count({ where: { modality: 'voice', replyStorageKey: null } }),
+    }));
+    const image = await safe(async () => ({
+      approved: await prisma.ultraRecord.count({ where: { modality: 'vision', reviewStatus: 'approved', response: { not: null } } }),
+      awaiting_review: await prisma.ultraRecord.count({ where: { modality: 'vision', reviewStatus: 'pending', response: { not: null } } }),
+    }));
+    const tool = await prisma.behaviorExample.count({ where: { profileKey: 'tools', reviewStatus: 'approved' } }).catch(() => 0);
+    res.json({ outputs: bt.OUTPUTS.map(o => ({ ...o, data: o.id === 'speech' ? speech : o.id === 'image' ? image : o.id === 'tools' ? { approved: tool } : null })), ultra_available: !!(speech && image) });
+  }));
+
   // ── Capability targets: goals, with measured results entered by whoever ran the benchmark ──
   const statusOf = (t, m) => !m || m.value == null ? 'not_measured' : (t.better === 'low' ? m.value <= t.target : m.value >= t.target) ? 'met' : 'below';
   app.get('/api/behavior/targets', ...read, wrap(async (req, res) => {

@@ -138,6 +138,12 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.strictEqual((await call('POST', '/api/behavior/collab', { turns: [{ speaker: 'Alex', text: 'x', attachments: [{ ref: 'u2' }] }, ...turns.slice(1)] })).s, 400);   // no transcript yet
   assert.strictEqual((await call('POST', '/api/behavior/collab', { turns: turns.slice(1) })).s, 400);   // one person only
   assert.ok((await call('GET', '/api/behavior/overview')).j.behaviors.some(b => b.key === 'collab'));
+  // output tab
+  const ou = await call('GET', '/api/behavior/output'); assert.strictEqual(ou.s, 200);
+  const om = Object.fromEntries(ou.j.outputs.map(o => [o.id, o]));
+  assert.strictEqual(om.text.status, 'live'); assert.strictEqual(om.speech.status, 'data_ready'); assert.strictEqual(om.image.status, 'data_ready');
+  assert.ok(om.speech.export_url.endsWith('export-speech') && om.image.export_url.endsWith('export-image-output'));
+  assert.ok(!JSON.stringify(ou.j).includes('Opus'));
   // multimodal export of approved sessions
   const sess = prisma.behaviorExample.rows.find(x => x.profileKey === 'collab');
   assert.strictEqual((await call('GET', '/api/behavior/collab/export')).s, 400);   // nothing approved yet
