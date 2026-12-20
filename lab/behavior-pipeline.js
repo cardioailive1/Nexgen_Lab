@@ -13,6 +13,9 @@ const SEED_PROFILES = [
   { key: 'chat', name: 'General chat', requiresExpert: false, targetExamples: 500,
     description: 'Open-domain questions and everyday reasoning.',
     systemPrompt: 'You are NexGen, a helpful, precise AI assistant.' },
+  { key: 'collab', name: 'Collaborative', requiresExpert: false, targetExamples: 300,
+    description: 'Several people in one conversation, sometimes talking at once, sometimes sharing an image or a voice note.',
+    systemPrompt: 'You are NexGen, an assistant in a conversation with several people. Messages are labelled with the speaker, like [Name]. Address each person by name, keep track of who asked what, resolve conflicting requests openly, and treat [image: ...] and [voice: ...] as what that person shared.' },
   { key: 'code', name: 'Code', requiresExpert: false, targetExamples: 500,
     description: 'Writing, debugging and explaining code.',
     systemPrompt: 'You are NexGen, an assistant specialised in producing clean, production-ready code with appropriate error handling and comments.' },
@@ -147,6 +150,50 @@ function preprocess(examples, profiles, opt) {
   };
 }
 
+// Collaborative sessions: several people (and the assistant) in one conversation, some speaking at the same time,
+// some turns carrying an image or a spoken clip. The model trains on alternating user/assistant text, so each run
+// of human turns is merged into one user message with speaker labels, and attachments become [image: ...] / [voice: ...]
+// tags built from the approved caption or transcript. Returns { messages } or { error }.
+const COLLAB_MAX_TURNS = 60, COLLAB_MAX_NAME = 40;
+function sessionToMessages(session) {
+  const turns = Array.isArray(session && session.turns) ? session.turns : [];
+  if (turns.length < 2) return { error: 'A session needs at least one person turn and one assistant turn.' };
+  if (turns.length > COLLAB_MAX_TURNS) return { error: 'At most ' + COLLAB_MAX_TURNS + ' turns per session.' };
+  const people = new Map();
+  const messages = [];
+  let prevHuman = false;
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i] || {};
+    const who = String(t.speaker || '').trim();
+    if (!who) return { error: 'Turn ' + (i + 1) + ' has no speaker.' };
+    if (who.length > COLLAB_MAX_NAME) return { error: 'Turn ' + (i + 1) + ': speaker name is too long.' };
+    const parts = [];
+    const text = String(t.text || '').trim();
+    if (text) parts.push(text);
+    for (const a of Array.isArray(t.attachments) ? t.attachments : []) {
+      if (!a || !['image', 'voice'].includes(a.kind) || !String(a.text || '').trim()) return { error: 'Turn ' + (i + 1) + ': an attachment has no caption or transcript.' };
+      parts.push('[' + (a.kind === 'image' ? 'image' : 'voice') + ': ' + String(a.text).trim() + ']');
+    }
+    if (!parts.length) return { error: 'Turn ' + (i + 1) + ' is empty.' };
+    const body = parts.join(' ');
+    if (who.toLowerCase() === 'assistant') {
+      const last = messages[messages.length - 1];
+      if (last && last.role === 'assistant') last.content += '\n\n' + body; else messages.push({ role: 'assistant', content: body });
+      prevHuman = false;
+    } else {
+      people.set(who.toLowerCase(), who);
+      const label = t.overlap && prevHuman ? '[' + who + ', speaking at the same time] ' : '[' + who + '] ';
+      const last = messages[messages.length - 1];
+      if (last && last.role === 'user') last.content += '\n' + label + body; else messages.push({ role: 'user', content: label + body });
+      prevHuman = true;
+    }
+  }
+  if (people.size < 2) return { error: 'A collaborative session needs at least two different people.' };
+  if (messages[0].role !== 'user') return { error: 'The session must start with a person, not the assistant.' };
+  if (messages[messages.length - 1].role !== 'assistant') return { error: 'The session must end with an assistant turn.' };
+  return { messages, participants: [...people.values()] };
+}
+
 const toJsonl = rows => rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : '');
 
 // Rough training-cost planning from the dataset size. Estimates only; the GPU tables live in server.js.
@@ -157,4 +204,4 @@ function plan(stats, cfg) {
   return { epochs, steps, trainTokens, warning: stats.train < 100 ? 'Under 100 training examples: fine for a smoke test, too few to change behavior reliably.' : null };
 }
 
-module.exports = { qualityRules, combine, DEFAULTS, SEED_PROFILES, toMessages, validate, preprocess, toJsonl, plan, hashMessages };
+module.exports = { qualityRules, combine, DEFAULTS, SEED_PROFILES, toMessages, sessionToMessages, validate, preprocess, toJsonl, plan, hashMessages };

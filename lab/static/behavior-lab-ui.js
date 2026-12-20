@@ -8,6 +8,7 @@
     col: { key: null, prompt: '', response: '', domain: '', domains: null },
     list: null, f: { review: 'pending', qc: '', page: 0 },
     opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
+    cs: { people: ['Alex', 'Sam'], turns: [], draft: { speaker: 'Alex', text: '', overlap: false, attach: '' }, ultra: null },
     preview: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
   };
   const mono = 'font-family:var(--mono);';
@@ -71,7 +72,7 @@
 
   // ── Steps bar ───────────────────────────────────────────────────────────────
   function stepsBar() {
-    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['targets', 'Targets'], ['scale', 'Scale planner']];
+    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['targets', 'Targets'], ['scale', 'Scale planner']];
     return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
       btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
   }
@@ -241,6 +242,50 @@
           dc('div', { style: 'font-size:12.5px;color:var(--text2)' }, 'Today: ' + a.actual)))));
   }
 
+  // ── Collaborative sessions: several people, overlapping turns, shared images and voice notes ──
+  function collabTab() {
+    const C = B.cs;
+    if (!C.ultra) {
+      C.ultra = [];
+      call('GET', '/api/ultra-data?review=approved&limit=200').then(x => { C.ultra = (x.records || []).filter(r => (r.modality === 'vision' && r.response) || (r.modality === 'voice' && r.transcript)); if (B.tab === 'collab') render(); }).catch(() => {});
+    }
+    const people = C.people.filter(n => n.trim());
+    const speakers = [...people, 'assistant'];
+    if (!speakers.includes(C.draft.speaker)) C.draft.speaker = speakers[0];
+    const short = t => (t.length > 60 ? t.slice(0, 57) + '…' : t);
+    const addTurn = () => {
+      const d = C.draft;
+      if (!d.text.trim() && !d.attach) { B.err = 'Write what was said, or attach an image or voice note.'; return render(); }
+      const rec = d.attach && C.ultra.find(r => r.id === d.attach);
+      C.turns.push({ speaker: d.speaker, text: d.text.trim(), overlap: d.overlap && d.speaker !== 'assistant', attachments: rec ? [{ ref: rec.id, label: (rec.modality === 'vision' ? 'image: ' : 'voice: ') + short(rec.modality === 'vision' ? rec.response : rec.transcript) }] : [] });
+      d.text = ''; d.attach = ''; d.overlap = false; B.err = null; render();
+    };
+    const peopleRow = row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'People'),
+      ...C.people.map((n, i) => dc('div', { style: 'width:120px' }, textInput(n, v => { C.people[i] = v; }, 'Name'))),
+      C.people.length < 4 && btn('+ person', 'btn-sm btn-muted', () => { C.people.push(''); render(); }),
+      btn('Update names', 'btn-sm btn-muted', render));
+    const attachOpts = [['', 'No attachment'], ...C.ultra.map(r => [r.id, (r.modality === 'vision' ? '🖼 ' : '🎙 ') + short(r.modality === 'vision' ? r.response : r.transcript)])];
+    const draft = dc('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:8px' },
+      row(select(speakers.map(x => [x, x]), C.draft.speaker, v => { C.draft.speaker = v; render(); }),
+        dc('label', { style: mono + 'font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center' }, (() => { const el = dc('input', { type: 'checkbox', style: 'width:auto;flex:none;margin:0' }); el.checked = C.draft.overlap; el.disabled = C.draft.speaker === 'assistant'; el.addEventListener('change', e => { C.draft.overlap = e.target.checked; }); return el; })(), 'speaking at the same time as the previous person'),
+        select(attachOpts, C.draft.attach, v => { C.draft.attach = v; })),
+      textarea(3, C.draft.text, v => { C.draft.text = v; }, C.draft.speaker === 'assistant' ? 'What the assistant replies' : 'What this person says'),
+      row(btn('Add turn', 'btn-sm btn-cyan', addTurn)));
+    const list = C.turns.length ? dc('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:12px' }, ...C.turns.map((t, i) => dc('div', { style: 'padding:8px 10px;border:1px solid var(--border);border-radius:6px;display:flex;gap:10px;align-items:flex-start' },
+      dc('div', { style: 'flex:1;min-width:0' },
+        dc('div', { style: mono + 'font-size:10px;color:var(--text3);margin-bottom:2px' }, (t.speaker === 'assistant' ? 'ASSISTANT' : t.speaker.toUpperCase()) + (t.overlap ? ' · at the same time' : '')),
+        dc('div', { style: 'font-size:12px;color:var(--text);white-space:pre-wrap' }, t.text), ...t.attachments.map(a => dc('div', { style: mono + 'font-size:10px;color:var(--cyan,#00CFFF)' }, '[' + a.label + ']'))),
+      btn('Remove', 'btn-sm btn-muted', () => { C.turns.splice(i, 1); render(); })))) : hint('No turns yet.');
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'COLLABORATIVE SESSIONS'),
+        hint('Record one conversation with at least two people and the assistant. Mark turns that overlap, and attach an approved image or voice note from Ultra Data. The session is saved as text: each person\'s lines are labelled with their name, overlapping speech is marked, and an attachment becomes [image: caption] or [voice: transcript]. It then goes through the same automatic checks as any example. The model hears and sees nothing new from this; the multimodal files themselves still train through Ultra Data.'),
+        qcBanner(), peopleRow, draft, list,
+        row(btn('Save session', 'btn-sm btn-cyan', run('Saving', async () => {
+          const o = await call('POST', '/api/behavior/collab', { turns: C.turns.map(t => ({ speaker: t.speaker, text: t.text, overlap: t.overlap, attachments: t.attachments.map(a => ({ ref: a.ref })) })) });
+          C.turns = []; B.msg = 'Session saved with ' + o.participants.join(' and ') + '. It will appear under the Collaborative behavior in Collect text once the check finishes.';
+        }), !!B.busy || C.turns.length < 2), C.turns.length ? btn('Clear', 'btn-sm btn-muted', () => { C.turns = []; render(); }) : null)));
+  }
+
   // ── Scale planner: what a model of a given size needs ───────────────────────
   function scaleTab() {
     const S = window.ScaleCalc, X = B.sc;
@@ -365,7 +410,7 @@
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
     if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
-    c.append(stepsBar(), B.tab === 'scale' ? scaleTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    c.append(stepsBar(), B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };
 })();

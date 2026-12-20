@@ -12,9 +12,9 @@ const PIPELINES = [
   { id: 'voice_in', name: 'Voice in',          share: 15, source: 'Ultra Data · voice',
     blurb: 'Spoken clips with transcripts, so the model can listen.' },
   { id: 'voice_out', name: 'Voice out',        share: 10, source: 'Ultra Data · voice (replies)',
-    blurb: 'Spoken prompts paired with the reply the model should give back. Reply text is collected today; reply audio is not.' },
-  { id: 'collab',  name: 'Collaborative',      share: 10, source: 'Not collected yet',
-    blurb: 'One conversation that mixes text, an image and speech at the same time. Ultra Data stores one modality per record, so this needs its own collector.' },
+    blurb: 'Spoken prompts paired with a spoken reply. Add the reply audio to a voice record in Ultra Data; the exported file carries both. The speech-output model itself (the talker) is not trained by the Lab yet.' },
+  { id: 'collab',  name: 'Collaborative',      share: 10, source: 'Behavior Lab · Collaborative',
+    blurb: 'Several people in one conversation, some talking at the same time, some sharing an image or a voice note. Saved as text with speaker labels; the attached image or clip is summarised by its approved caption or transcript.' },
 ];
 
 // metric: name, target, unit, better ('high'|'low'), pipeline it depends on.

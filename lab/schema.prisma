@@ -556,6 +556,9 @@ model UltraRecord {
   height        Int?
   durationMs    Int?     @map("duration_ms")
   sampleRate    Int?     @map("sample_rate")
+  replyStorageKey  String? @map("reply_storage_key")      // optional spoken assistant reply (voice records)
+  replyPersistent  Boolean @default(false) @map("reply_persistent")
+  replyDurationMs  Int?    @map("reply_duration_ms")
   prompt        String?  @db.Text
   response      String?  @db.Text
   transcript    String?  @db.Text
