@@ -1098,11 +1098,45 @@ html[data-theme="light"] .slid input[type=range]{accent-color:#0096C7}
 html[data-theme="light"] .topbar :is(.tbtn,.ttab){color:var(--body)}
 html[data-theme="light"] .topbar .ttab.active{color:#fff}
 </style>
+<style id="nx-layout">
+/* ── WORKSPACE LAYOUT: fixed left navigation + slim top bar (NexGen Study style) ── */
+body{display:grid!important;grid-template-columns:252px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr);height:100vh}
+.main-tab-bar{grid-column:1;grid-row:1/-1;flex-direction:column;align-items:stretch;gap:2px;padding:0 12px 16px;overflow-y:auto;overflow-x:hidden;background:var(--navy)!important;border-right:1px solid rgba(0,200,255,.12);border-bottom:0;z-index:5}
+.topbar{grid-column:2;grid-row:1;min-width:0}
+.menubar{grid-column:2;grid-row:2;min-width:0}
+.main-view{grid-column:2;grid-row:3;min-width:0;min-height:0}
+.nx-brand{display:flex;align-items:center;gap:12px;height:64px;margin:0 -12px 8px;padding:0 20px;border-right:0!important;border-bottom:1px solid rgba(0,200,255,.12);text-decoration:none;flex-shrink:0}
+.nx-grp{font-family:var(--mono)!important;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:#6F9CBD;padding:16px 12px 6px}
+.main-tab-bar .main-tab{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;border-radius:10px;font-size:14px;color:#A9C2D6;position:relative}
+.main-tab-bar .main-tab:hover{background:rgba(0,200,255,.07);color:#fff}
+.main-tab-bar .main-tab.active{background:rgba(0,200,255,.14);color:#fff;box-shadow:none}
+.main-tab-bar .main-tab.active::before{content:'';position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:#00C8FF;box-shadow:0 0 12px rgba(0,200,255,.7)}
+.nx-navfoot{margin-top:auto;padding:18px 12px 0}
+.nx-navfoot a{font-size:12.5px;color:#8FB0C9;text-decoration:none}
+.nx-navfoot a:hover{color:#00C8FF}
+.topbar{padding-left:16px}
+.top-tabs{flex:1;min-width:0}
+.top-right{flex-shrink:0}
+html[data-theme="light"] .main-tab-bar{background:var(--navy)!important}
+html[data-theme="light"] .main-tab-bar .main-tab:hover{background:rgba(0,200,255,.08);color:#fff}
+html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,255,.14);color:#fff;box-shadow:none}
+@media (max-width:1560px){.sidebar{width:236px}.rpanel{width:276px}.msgs{padding:28px 32px}}
+@media (max-width:1280px){body{grid-template-columns:216px minmax(0,1fr)}.top-right .tbtn{padding:0 10px}}
+@media (max-width:860px){
+  body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(0,1fr)}
+  .main-tab-bar{grid-column:1;grid-row:1;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:0 8px;align-items:center;border-right:0;border-bottom:1px solid rgba(0,200,255,.12)}
+  .nx-grp,.nx-navfoot{display:none}
+  .nx-brand{margin:0;height:52px;padding:0 10px}.nx-brand .brand-sub{display:none}
+  .main-tab-bar .main-tab{width:auto;white-space:nowrap}
+  .main-tab-bar .main-tab.active::before{display:none}
+  .topbar{grid-column:1;grid-row:2}.menubar{grid-column:1;grid-row:3}.main-view{grid-column:1;grid-row:4}
+}
+</style>
 </head>
 <body>
 
 <div class="topbar">
-  <a class="brand" href="/product"><div class="brand-dot"><svg width="38" height="38" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#00C8FF" stroke-linejoin="round"><polygon points="32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5" stroke-width="2.4"/><polygon points="32,15 46.5,23.5 46.5,40.5 32,49 17.5,40.5 17.5,23.5" stroke-width="1.8" opacity=".75"/><g stroke-width="1.4" opacity=".55"><path d="M32 3v12M57 17.5L46.5 23.5M57 46.5L46.5 40.5M32 61V49M7 46.5l10.5-6M7 17.5l10.5 6M32 24v8M32 32l-8 5M32 32l8 5"/></g><circle cx="32" cy="32" r="4.5" stroke-width="2.2"/><g fill="#00C8FF" stroke="none"><circle cx="32" cy="3" r="3"/><circle cx="57" cy="17.5" r="3"/><circle cx="57" cy="46.5" r="3"/><circle cx="32" cy="61" r="3"/><circle cx="7" cy="46.5" r="3"/><circle cx="7" cy="17.5" r="3"/></g></svg></div><div class="brand-txt"><span class="brand-name">NexGen <b>Console</b></span><span class="brand-sub">CORVERXIS</span></div></a>
+  
   <div class="top-tabs" id="topTabs"></div>
   <button class="tab-add" onclick="newTab()" title="New (⌘K)">+</button>
   <div class="top-right">
@@ -1131,19 +1165,25 @@ html[data-theme="light"] .topbar .ttab.active{color:#fff}
 
 
 <!-- MAIN VIEW TABS -->
-<div class="main-tab-bar">
+<div class="main-tab-bar" id="nxNav">
+  <a class="brand nx-brand" href="/product"><div class="brand-dot"><svg width="38" height="38" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#00C8FF" stroke-linejoin="round"><polygon points="32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5" stroke-width="2.4"/><polygon points="32,15 46.5,23.5 46.5,40.5 32,49 17.5,40.5 17.5,23.5" stroke-width="1.8" opacity=".75"/><g stroke-width="1.4" opacity=".55"><path d="M32 3v12M57 17.5L46.5 23.5M57 46.5L46.5 40.5M32 61V49M7 46.5l10.5-6M7 17.5l10.5 6M32 24v8M32 32l-8 5M32 32l8 5"/></g><circle cx="32" cy="32" r="4.5" stroke-width="2.2"/><g fill="#00C8FF" stroke="none"><circle cx="32" cy="3" r="3"/><circle cx="57" cy="17.5" r="3"/><circle cx="57" cy="46.5" r="3"/><circle cx="32" cy="61" r="3"/><circle cx="7" cy="46.5" r="3"/><circle cx="7" cy="17.5" r="3"/></g></svg></div><div class="brand-txt"><span class="brand-name">NexGen <b>Console</b></span><span class="brand-sub">CORVERXIS</span></div></a>
+  <div class="nx-grp">Workspace</div>
   <button class="main-tab active" onclick="mainTab('chat',this)">&#128172; Chat</button>
   <button class="main-tab" onclick="mainTab('code',this)">&#128187; Code</button>
+  <div class="nx-grp">Manage</div>
   <button class="main-tab" onclick="mainTab('organization',this)">&#127970; Organization</button>
   <button class="main-tab" onclick="mainTab('agents',this)">&#129302; Agents</button>
   <button class="main-tab" onclick="mainTab('usage',this)">&#128176; Usage</button>
   <button class="main-tab" onclick="mainTab('analytics',this)">&#128202; Analytics</button>
+  <div class="nx-grp">Build &amp; test</div>
   <button class="main-tab" onclick="mainTab('docs',this)">&#128214; Docs</button>
   <button class="main-tab" onclick="mainTab('apikeys',this)">&#128273; API Keys</button>
   <button class="main-tab" onclick="mainTab('workbench',this)">&#128736; Workbench</button>
   <button class="main-tab" onclick="mainTab('terminal',this)">&#9166; Terminal</button>
   <button class="main-tab" onclick="mainTab('livetest',this)" style="color:#22D3A5">&#9654; Live Test</button>
+  <div class="nx-grp">Corverxis</div>
   <button class="main-tab" onclick="mainTab('enterprise',this)">&#127970; Enterprise</button>
+  <div class="nx-navfoot"><a href="/product">&larr; Back to NexGen home</a></div>
 </div>
 
 <!-- CHAT VIEW -->
