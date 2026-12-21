@@ -1,0 +1,60 @@
+# The NexGen model, TARGET design: multimodal sparse MoE from scratch (about 700B parameters, about 16B active per token). A SPEC, not a runnable job.
+#   brain: 96 layers, each with 512 experts of which 8 are used per token
+#   eyes : vision encoder, 448x448 images -> 1,024 tokens each
+#   ears : audio encoder (log-mel, one token per 40 ms)
+#   voice: the decoder writes speech as audio-codec codes (8 codes per frame)
+# STATUS: spec_only. The training script refuses to start it unless you pass --allow-spec-only.
+# Never run at this size. Rough size of the job (estimates, see the Scale planner in the Behavior Lab):
+#   - weights, gradients and optimizer state: about 11 TB, i.e. about 100 H200 GPUs before speed is considered
+#   - about 10 trillion tokens: roughly 256 H200 GPUs for about 4 months, around $3M or more in GPU rental (at 35% of peak speed, $4.40 per GPU-hour)
+# What is missing before this could run: sharding of the dense weights (attention, embeddings), grouped expert kernels,
+# pipeline/context parallelism, FP8, a data pipeline for trillions of tokens, fault-tolerant checkpoints. See MOE_FROM_SCRATCH.md.
+status: spec_only
+data_dir: data/moe_target
+output_dir: checkpoints/moe-target
+
+model:
+  vocab_size: 128000
+  d_model: 4096
+  n_layers: 96
+  n_heads: 32
+  n_kv_heads: 8
+  n_experts: 512
+  top_k: 8
+  expert_dim: 1152
+  max_seq_len: 8192          # long context is a later stage: continue training with a larger rope_theta and a longer seq_len
+  rope_theta: 500000.0
+  aux_loss_coef: 0.01
+  z_loss_coef: 0.001
+  multimodal: true
+  image_size: 448
+  patch_size: 14
+  vision_dim: 1280
+  vision_layers: 24
+  vision_heads: 16
+  n_mels: 128
+  audio_dim: 1024
+  audio_layers: 24
+  audio_heads: 16
+  audio_codebooks: 8
+  audio_codebook_size: 2048
+  audio_loss_coef: 1.0
+  activation_checkpointing: true
+  expert_impl: batched
+
+shard_dense: true            # FSDP: attention, embeddings, routers and the eyes/ears/voice are split across all GPUs too
+
+seq_len: 8192
+# 256 GPUs x 1 sequence x 8192 tokens x 2 accumulation = about 4.2M tokens per step; 2.4M steps = about 10T tokens
+micro_batch_size: 1
+grad_accum: 2
+max_steps: 2400000
+lr: 0.0002
+min_lr_ratio: 0.1
+warmup_steps: 2000
+weight_decay: 0.1
+grad_clip: 1.0
+bf16: true
+log_every: 10
+save_every: 500
+seed: 1

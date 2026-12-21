@@ -9,7 +9,7 @@
     list: null, f: { review: 'pending', qc: '', page: 0 },
     opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
     cs: { people: ['Alex', 'Sam'], turns: [], draft: { speaker: 'Alex', text: '', overlap: false, attach: '' }, ultra: null },
-    preview: null, outs: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
+    preview: null, outs: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, moe: null, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
   };
   const mono = 'font-family:var(--mono);';
   const inputCss = 'width:100%;padding:6px 10px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;' + mono + 'font-size:11px;outline:none;box-sizing:border-box';
@@ -72,7 +72,7 @@
 
   // ── Steps bar ───────────────────────────────────────────────────────────────
   function stepsBar() {
-    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['output', 'Output'], ['targets', 'Targets'], ['scale', 'Scale planner']];
+    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['output', 'Output'], ['targets', 'Targets'], ['moe', 'Pretrain MoE'], ['scale', 'Scale planner']];
     return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
       btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
   }
@@ -307,6 +307,79 @@
           dc('a', { href: base() + '/api/behavior/collab/export', style: 'text-decoration:none' }, btn('⬇ Multimodal export (approved)', 'btn-sm btn-muted')))));
   }
 
+  // ── Pretrain MoE: a sparse Mixture-of-Experts model trained from scratch (training/moe_model.py) ───────────
+  function moeTab() {
+    const S = window.ScaleCalc;
+    if (!S || !S.estimateMoe) return note('The scale calculator did not load.', 'var(--red,#FF8A8A)');
+    if (!B.moe) B.moe = { preset: 'proof', gpu: 'a100', gpuCount: 0, price: 0, mfu: 0, ...S.MOE_PRESETS.proof };
+    const X = B.moe;
+    const apply = key => { X.preset = key; Object.assign(X, S.MOE_PRESETS[key]); X.gpu = key === 'proof' ? 'a100' : 'h200'; X.gpuCount = key === 'proof' ? 0 : 256; render(); };
+    const nf = (label_, k, w) => dc('div', { style: `width:${w || 100}px` }, label(label_), textInput(X[k], v => { X[k] = v === '' ? 0 : +v; }, '', 'number'));
+    let e, bad = null;
+    try {
+      if (X.experts % 1 || X.topK > X.experts || X.heads % X.kvHeads) bad = 'Experts, top-k, heads and KV heads must be whole numbers with top-k no larger than the experts and heads a multiple of KV heads.';
+      else e = S.estimateMoe({ ...X });
+    } catch (_e) { bad = 'Check the numbers.'; }
+    const gb = n => n >= 1000 ? (n / 1000).toFixed(1) + ' TB' : Math.round(n) + ' GB';
+    const sci = n => { const x = Math.floor(Math.log10(n)); return (n / Math.pow(10, x)).toFixed(1) + ' × 10^' + x; };
+    const stat = (k, v, sub) => dc('div', { style: 'padding:12px;border:1px solid var(--border);border-radius:12px;min-width:150px;flex:1' },
+      dc('div', { style: mono + 'font-size:10px;color:var(--text3);letter-spacing:.12em;text-transform:uppercase' }, k),
+      dc('div', { style: 'font-size:22px;font-weight:800;color:var(--text);margin-top:4px' }, v), sub && dc('div', { style: mono + 'font-size:10px;color:var(--text3);margin-top:2px' }, sub));
+    const code = t => dc('pre', { style: mono + 'font-size:10px;line-height:1.6;white-space:pre-wrap;padding:10px;background:var(--panel);border-radius:6px;color:var(--text2);margin:6px 0' }, t);
+    const G = 'var(--green,#4FD6A5)', A = 'var(--amber,#FFC85C)', R = 'var(--red,#FF8A8A)';
+    const built = [
+      ['Brain: sparse MoE decoder with attention, rotary positions, router, top-k experts and load-balance loss', 'BUILT · CPU-TESTED', G],
+      ['Eyes, ears and voice in the same model: images, video frames and speech become tokens, speech is written as codec codes. On a toy task the model names the picture and the tone it is shown, changes its answer when the picture changes, and says the requested speech frames exactly', 'BUILT · CPU-TESTED', G],
+      ['Expert parallelism: same output and gradients as the single-process model, with pictures and speech in the batch', 'BUILT · CPU-TESTED', G],
+      ['Memory and speed switches: FSDP sharding of the non-expert weights (shard_dense), activation checkpointing, batched experts. Each gives the same loss and gradients as the plain model, and training resumes from a sharded checkpoint', 'BUILT · CPU-TESTED', G],
+      ['Speech pipeline: wav replies to codec codes (encode_speech_pairs.py), training, merging a checkpoint (export_full.py), and speak.py turning a text prompt into a .wav. The whole chain is tested with a stand-in tone codec; the model also learns when to stop talking', 'BUILT · CPU-TESTED', G],
+      ['Mimi codec wrapper (open codec, CC-BY 4.0, 8 x 2048 codes): runs against the real transformers code with a tiny random model. NOT tried with the real downloaded Mimi weights, so speech quality is unknown', 'PARTLY TESTED', A],
+      ['Optional pretrained eyes (SigLIP-style) and ears (Whisper-style) instead of from scratch, frozen or trained. Tested with tiny random towers; not with the real checkpoints. Check each model\'s licence', 'PARTLY TESTED', A],
+      ['Sharded, resumable tokeniser for large text corpora, read directly by the trainer', 'BUILT · CPU-TESTED', G],
+      ['A run on a real GPU, even at the 1B proof size (speed of batched experts, NCCL, FSDP and bf16 on GPUs are all unmeasured)', 'NOT DONE', A],
+      ['The corpus itself: trillions of licensed tokens of text, images and speech, and the hundreds of terabytes of storage for it', 'NOT AVAILABLE', R],
+      ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
+    ];
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'PRETRAIN THE MULTIMODAL MODEL FROM SCRATCH'),
+        hint('One model that thinks, sees, hears and speaks, with its weights starting random: this is not fine-tuning. Brain: a decoder-only transformer where every layer\'s feed-forward is a Mixture-of-Experts, so a router picks a few of many experts for each token and only a small part of the model works on each token. Eyes: a vision encoder turns each image into tokens. Ears: an audio encoder turns speech into tokens. Voice: the model writes speech as audio-codec codes. All of them live in one sequence and train together. The code is in training/ (moe_model.py, train_moe_scratch.py). Prove it at the 1B size first; the large design is sized here and written as a spec, but a model of that size needs a cluster, months and a large budget. Numbers below are estimates.'),
+        row(...Object.entries(S.MOE_PRESETS).map(([k, p]) => btn(p.name, 'btn-sm ' + (X.preset === k ? 'btn-cyan' : 'btn-muted'), () => apply(k)))),
+        hint(S.MOE_PRESETS[X.preset] ? S.MOE_PRESETS[X.preset].note : 'Custom numbers.'),
+        row(nf('Layers', 'layers', 80), nf('Experts per layer', 'experts', 120), nf('Used per token (top-k)', 'topK', 130), nf('Hidden size', 'd', 90), nf('Expert width', 'expertDim', 100), nf('Heads', 'heads', 70), nf('KV heads', 'kvHeads', 80), nf('Vocabulary', 'vocab', 100)),
+        row(dc('div', {}, label('EYES, EARS AND VOICE'), select([[true, 'On (text, vision, speech in, speech out)'], [false, 'Off (text only)']], X.multimodal, v => { X.multimodal = v === true || v === 'true'; render(); })),
+          dc('div', {}, label('SHARD NON-EXPERT WEIGHTS (FSDP)'), select([[true, 'On'], [false, 'Off']], X.shardDense, v => { X.shardDense = v === true || v === 'true'; render(); })),
+          dc('div', {}, label('ACTIVATION CHECKPOINTING'), select([[true, 'On'], [false, 'Off']], X.checkpointing, v => { X.checkpointing = v === true || v === 'true'; render(); })),
+          ...(X.multimodal ? [nf('Image size', 'imageSize', 90), nf('Patch', 'patchSize', 70), nf('Vision layers', 'visionLayers', 100), nf('Audio layers', 'audioLayers', 100), nf('Speech codes per frame', 'codebooks', 150)] : [])),
+        row(nf('Context (tokens)', 'seqLen', 120), nf('Training tokens (B)', 'tokensB', 140), nf('Sequences per GPU step', 'microBatch', 150),
+          dc('div', {}, label('GPU'), select(Object.entries(S.GPUS).map(([k, g]) => [k, g.name]), X.gpu, v => { X.gpu = v; render(); })), nf('GPUs (0 = minimum)', 'gpuCount', 120), nf('$ / GPU-hour (0 = default)', 'price', 150)),
+        btn('Recalculate', 'btn-sm btn-cyan', render)),
+      bad ? note(bad, 'var(--amber,#FFC85C)') : card(dc('div', { className: 'card-label' }, 'RESULT'),
+        dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
+          stat('Total parameters', S.human(e.params.total), S.human(e.params.experts) + ' of them in experts'),
+          stat('Active per token', S.human(e.params.active), (e.params.active / e.params.total * 100).toFixed(1) + '% of the model works on each token'),
+          stat('Training state', gb(e.statesGB), 'weights, gradients, Adam: 16 bytes per parameter'),
+          stat('Minimum GPUs', e.minGpusShipped ? e.minGpusShipped.toLocaleString() : 'Does not fit', e.gpu + ' · with the code as written · about ' + e.minGpusIdeal.toLocaleString() + ' with perfect sharding')),
+        X.multimodal && dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:10px' },
+          stat('Eyes (vision)', S.human(e.params.vision), (X.imageSize / X.patchSize) ** 2 + ' tokens per ' + X.imageSize + '-pixel image'),
+          stat('Ears (speech in)', S.human(e.params.audioIn), 'one token per 40 ms of speech'),
+          stat('Voice (speech out)', S.human(e.params.audioOut), X.codebooks + ' codec codes per speech frame')),
+        dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:10px' },
+          stat('Compute', sci(e.flops) + ' FLOPs', '6 × active parameters × tokens'),
+          stat('GPU-hours', S.human(e.gpuHours), 'at ' + Math.round(e.mfu * 100) + '% of peak speed'),
+          stat('Wall-clock time', S.duration(e.wallHours), 'on ' + e.gpuCount.toLocaleString() + ' GPUs'),
+          stat('GPU cost', '$' + S.human(e.cost), '$' + e.price + ' per GPU-hour'),
+          stat('Tokens per active parameter', Math.round(e.tokensPerParam).toLocaleString(), 'large runs usually use 20 or more')),
+        ...e.notes.map(n => dc('div', { style: 'margin-top:10px' }, note(n, 'var(--amber,#FFC85C)'))),
+        hint('Estimates from standard rules of thumb. GPU prices change; enter the current rate. A short smoke run of the 1B proof (a few hundred steps) costs a dollar or two of GPU time; training it on a few billion tokens costs tens of dollars; the large design costs millions.')),
+      card(dc('div', { className: 'card-label' }, 'HOW TO RUN THE PROOF'),
+        hint('On a RunPod pod with one GPU (40-80 GB). Training is not started from this page; these are shell commands. Use text you have the right to train on, for example the approved Behavior Lab examples or your own documents.'),
+        code('cd training\npip install torch pyyaml numpy pillow\n# 1. unzip Behavior Lab > Collaborative > Multimodal export into collab-export/\npython prepare_multimodal.py --export collab-export --text your_text.jsonl --out data/mm_proof --tokenizer byte\n# 2. check the numbers (no GPU needed), then train\npython train_moe_scratch.py --config config_moe_proof.yaml --dry-run\npython train_moe_scratch.py --config config_moe_proof.yaml --max-steps 20\n# several GPUs, experts split across them (same command on every node):\nbash launch_moe.sh config_moe_proof.yaml --max-steps 20\n# teach it to speak: encode spoken replies, add them with --speech-pairs, train, then hear it\npython encode_speech_pairs.py --pairs pairs.jsonl --out data/speech --codec mimi\npython export_full.py --run checkpoints/moe-proof-mm\npython speak.py --model checkpoints/moe-proof-mm/model_full_step200.pt --prompt "Hello" --codec mimi --out reply.wav\n# a big text corpus: python prepare_tokens_sharded.py --input \'corpus/*.jsonl\' --out data/big --workers 8\n# the quickest text-only check: config_moe_proof_text.yaml'),
+        hint('It worked if the text loss (ce) falls from about ln(vocabulary) toward a lower number, the speech loss (audio_ce) falls once you have given it speech replies as codec codes, and "busiest_expert_x" stays well under 3 (1.0 is perfectly even). The model sees pictures and hears speech from the export; to teach it to SPEAK, give it recorded spoken replies: encode_speech_pairs.py turns them into codes with the open Mimi codec (you download it; check its licence). The first real GPU run will tell you the actual speed and whether the settings need changes. The byte tokenizer needs no download but is a smoke test; use a licensed tokenizer for a model you intend to keep. Read training/MOE_FROM_SCRATCH.md first.')),
+      card(dc('div', { className: 'card-label' }, 'WHAT IS BUILT AND WHAT IS NOT'),
+        dc('div', { style: 'display:flex;flex-direction:column;gap:10px' },
+          ...built.map(([d, t, c]) => dc('div', { style: 'display:flex;gap:12px;align-items:flex-start' }, dc('div', { style: 'min-width:150px' }, pill(t, c)), dc('div', { style: 'font-size:13px;color:var(--text2);line-height:1.6' }, d))))));
+  }
+
   // ── Scale planner: what a model of a given size needs ───────────────────────
   function scaleTab() {
     const S = window.ScaleCalc, X = B.sc;
@@ -431,7 +504,7 @@
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
     if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
-    c.append(stepsBar(), B.tab === 'output' ? outputTab() : B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    c.append(stepsBar(), B.tab === 'output' ? outputTab() : B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'moe' ? moeTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };
 })();
