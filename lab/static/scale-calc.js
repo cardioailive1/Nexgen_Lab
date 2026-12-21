@@ -65,9 +65,11 @@
   // Same parameter formula as moe_model.count_params(); the node test checks the two agree on the shipped configs.
   const MOE_PRESETS = {
     proof:  { name: 'Proof size (about 1B)',      vocab: 32000,  d: 768,  layers: 16, heads: 12, kvHeads: 4, headDim: 0, experts: 64,  topK: 8, expertDim: 384,  tied: false, tokensB: 4,     seqLen: 2048, microBatch: 4,
-              note: 'config_moe_proof.yaml. Runs on one 40-80 GB GPU. Its job is to show the code trains before money goes into a cluster.' },
+              multimodal: true, imageSize: 64, patchSize: 8, visionDim: 256, visionLayers: 4, nMels: 80, audioDim: 256, audioLayers: 4, codebooks: 4, codebookSize: 1024,
+              note: 'config_moe_proof.yaml: text, vision, speech in and speech out. Runs on one 40-80 GB GPU. Its job is to show the code trains before money goes into a cluster.' },
     target: { name: 'Target design (about 700B)', vocab: 128000, d: 4096, layers: 96, heads: 32, kvHeads: 8, headDim: 0, experts: 512, topK: 8, expertDim: 1152, tied: false, tokensB: 10000, seqLen: 8192, microBatch: 1,
-              note: 'config_moe_target.yaml. A design spec: 96 layers, 512 experts, 8 used per token. Never run at this size.' },
+              multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048,
+              note: 'config_moe_target.yaml. A design spec: 96 layers, 512 experts, 8 used per token, with eyes, ears and a voice. Never run at this size.' },
   };
   function moeParams(a) {
     const hd = a.headDim > 0 ? a.headDim : Math.floor(a.d / a.heads);
@@ -75,7 +77,16 @@
     const attn = a.d * a.heads * hd + 2 * a.d * a.kvHeads * hd + a.heads * hd * a.d;
     const dense = embed + head + a.layers * (attn + 2 * a.d + a.d * a.experts) + a.d;
     const perExpert = 3 * a.d * a.expertDim, experts = a.layers * a.experts * perExpert;
-    return { total: dense + experts, active: dense + a.layers * a.topK * perExpert, dense, experts, perExpert, attention: a.layers * attn, embedding: embed + head, headDim: hd };
+    // eyes, ears and voice (same formulas as moe_model.multimodal_params)
+    let vision = 0, audioIn = 0, audioOut = 0;
+    if (a.multimodal) {
+      const blk = dim => 12 * dim * dim + 2 * dim, vd = a.visionDim, ad = a.audioDim, patches = Math.pow(a.imageSize / a.patchSize, 2);
+      vision = 3 * a.patchSize * a.patchSize * vd + patches * vd + a.visionLayers * blk(vd) + vd + vd * a.d;
+      audioIn = a.nMels * ad * 3 + ad * ad * 3 + a.audioLayers * blk(ad) + ad + ad * a.d;
+      audioOut = 2 * a.codebooks * a.codebookSize * a.d;
+    }
+    const denseAll = dense + vision + audioIn + audioOut;
+    return { total: denseAll + experts, active: denseAll + a.layers * a.topK * perExpert, dense: denseAll, experts, perExpert, attention: a.layers * attn, embedding: embed + head, headDim: hd, vision, audioIn, audioOut };
   }
   // a: architecture (see MOE_PRESETS) plus {tokensB, seqLen, microBatch, gpu, gpuCount, mfu, price}
   function estimateMoe(a) {

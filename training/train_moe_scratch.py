@@ -23,6 +23,7 @@ import torch.distributed as dist
 import yaml
 
 from moe_model import MoEConfig, MoETransformer, count_params, sync_gradients
+from mm_data import collate
 
 
 def load_config(path):
@@ -60,7 +61,31 @@ class Shards:
         starts = self.rng.integers(0, self.n - self.seq_len - 1, size=bs)
         x = np.stack([self.arr[s:s + self.seq_len + 1].astype(np.int64) for s in starts])
         t = torch.from_numpy(x)
-        return t[:, :-1].to(device), t[:, 1:].to(device)
+        return t[:, :-1].to(device), t[:, 1:].to(device), None
+
+
+class MMExamples:
+    """Multimodal examples written by prepare_multimodal.py (lists of examples, held in memory: proof scale)."""
+
+    def __init__(self, d, split, mc: MoEConfig, seed):
+        meta = json.load(open(Path(d) / 'meta.json'))
+        if not meta.get('multimodal'):
+            raise SystemExit(f'{d} was made by prepare_tokens.py (text only). A multimodal model needs prepare_multimodal.py.')
+        for k_data, k_model in (('image_size', 'image_size'), ('patch_size', 'patch_size'), ('n_mels', 'n_mels'), ('audio_codebooks', 'audio_codebooks'), ('audio_codebook_size', 'audio_codebook_size')):
+            if meta[k_data] != getattr(mc, k_model):
+                raise SystemExit(f'{d}/meta.json has {k_data}={meta[k_data]} but the model has {getattr(mc, k_model)}. Make them match.')
+        p = Path(d) / f'{split}.pt'
+        self.items = torch.load(p, weights_only=False) if p.exists() else []
+        if not self.items:
+            raise SystemExit(f'{p} is missing or empty. Run prepare_multimodal.py first.')
+        longest = max(len(e['ids']) for e in self.items)
+        if longest > mc.max_seq_len:
+            raise SystemExit(f'The longest example has {longest} tokens but max_seq_len is {mc.max_seq_len}. Raise max_seq_len or re-run prepare_multimodal.py with a smaller --max-len.')
+        self.mc, self.vocab, self.rng = mc, int(meta['vocab_size']), np.random.default_rng(seed)
+
+    def batch(self, bs, device):
+        pick = self.rng.integers(0, len(self.items), size=bs)
+        return collate([self.items[i] for i in pick], self.mc, device)
 
 
 def lr_at(step, cfg):
@@ -120,6 +145,9 @@ def main():
     if rank == 0:
         print(f"model: {c['total'] / 1e9:.3f}B parameters, {c['active'] / 1e9:.3f}B active per token ({c['active_fraction'] * 100:.1f}%); "
               f"{mc.n_layers} layers, {mc.n_experts} experts, top-{mc.top_k}, vocab {mc.vocab_size}")
+        if mc.multimodal:
+            print(f"  eyes (vision) {c['vision'] / 1e6:.1f}M, ears (audio in) {c['audio_in'] / 1e6:.1f}M, voice (audio out) {c['audio_out'] / 1e6:.1f}M parameters; "
+                  f"{mc.image_tokens} tokens per image, {mc.audio_codebooks} audio codes per speech frame")
         print(f"each of {world} GPU(s) holds {mem['held_params'] / 1e9:.3f}B parameters; rough memory {mem['states_gb']:.1f} GB for weights, gradients and Adam "
               f"+ about {mem['activations_gb']:.1f} GB activations (estimate)")
         tokens_step = micro_bs * accum * seq_len * world
@@ -156,8 +184,12 @@ def main():
         if rank == 0:
             print(f'resumed from step {step0}')
 
-    train = Shards(cfg['data_dir'], 'train', seq_len, 100 + rank)
-    val = Shards(cfg['data_dir'], 'val', seq_len, 7) if (Path(cfg['data_dir']) / 'val.bin').exists() else None
+    if mc.multimodal:
+        train = MMExamples(cfg['data_dir'], 'train', mc, 100 + rank)
+        val = MMExamples(cfg['data_dir'], 'val', mc, 7) if (Path(cfg['data_dir']) / 'val.pt').exists() and torch.load(Path(cfg['data_dir']) / 'val.pt', weights_only=False) else None
+    else:
+        train = Shards(cfg['data_dir'], 'train', seq_len, 100 + rank)
+        val = Shards(cfg['data_dir'], 'val', seq_len, 7) if (Path(cfg['data_dir']) / 'val.bin').exists() else None
     if train.vocab != mc.vocab_size:
         raise SystemExit(f'Data vocab ({train.vocab}) does not match the model vocab ({mc.vocab_size}). Set vocab_size: auto or re-run prepare_tokens.py.')
     amp = torch.autocast(device_type='cuda' if device.startswith('cuda') else 'cpu', dtype=torch.bfloat16, enabled=use_bf16 and device.startswith('cuda'))
@@ -172,24 +204,33 @@ def main():
             dist.all_reduce(t); t /= world
         return float(t)
 
+    def speech_loss(total, n):
+        t = torch.tensor([total, float(n)], device=device)
+        if world > 1:
+            dist.all_reduce(t)
+        return round(float(t[0] / t[1]), 4) if float(t[1]) > 0 else None
+
     for step in range(step0, cfg['max_steps']):
         model.train()
         for gp in opt.param_groups:
             gp['lr'] = lr_at(step, cfg)
         acc = {'ce': 0.0, 'aux': 0.0, 'z': 0.0}
+        a_sum, a_n = 0.0, 0
         for _ in range(accum):
-            x, y = train.batch(micro_bs, device)
+            x, y, media = train.batch(micro_bs, device)
             with amp:
-                _, loss, parts = model(x, y)
+                _, loss, parts = model(x, y, media)
             (loss / accum).backward()
             for k in acc:
                 acc[k] += float(parts[k]) / accum
+            if 'audio_ce' in parts:                       # only batches that contain speech to be spoken have a speech loss
+                a_sum, a_n = a_sum + float(parts['audio_ce']), a_n + 1
             tok_seen += x.numel() * world
         sync_gradients(model, world)
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.get('grad_clip', 1.0))
         opt.step(); opt.zero_grad(set_to_none=True)
         if (step + 1) % log_every == 0 or step + 1 == cfg['max_steps']:
-            row = {'step': step + 1, 'ce': round(reduce_mean(acc['ce']), 4), 'aux': round(reduce_mean(acc['aux']), 4), 'z': round(reduce_mean(acc['z']), 4),
+            row = {'step': step + 1, 'ce': round(reduce_mean(acc['ce']), 4), **({'audio_ce': speech_loss(a_sum, a_n)} if mc.multimodal else {}), 'aux': round(reduce_mean(acc['aux']), 4), 'z': round(reduce_mean(acc['z']), 4),
                    'lr': round(opt.param_groups[0]['lr'], 7), 'grad_norm': round(float(gn), 3),
                    'busiest_expert_x': round(max(model.load_stats()), 2), 'tokens_per_s': int(tok_seen / max(1e-9, time.time() - t0))}
             if rank == 0:
@@ -199,9 +240,9 @@ def main():
             with torch.no_grad():
                 ces = []
                 for _ in range(cfg.get('eval_batches', 8)):
-                    x, y = val.batch(micro_bs, device)
+                    x, y, media = val.batch(micro_bs, device)
                     with amp:
-                        _, _, parts = model(x, y)
+                        _, _, parts = model(x, y, media)
                     ces.append(float(parts['ce']))
             v = reduce_mean(sum(ces) / len(ces))
             if rank == 0:

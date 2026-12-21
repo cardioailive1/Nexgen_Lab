@@ -1,5 +1,8 @@
-# Sparse MoE from scratch: the TARGET design (about 700B parameters, about 16B active per token). A SPEC, not a runnable job.
-#   96 layers, each with 512 experts of which 8 are used per token.
+# The NexGen model, TARGET design: multimodal sparse MoE from scratch (about 700B parameters, about 16B active per token). A SPEC, not a runnable job.
+#   brain: 96 layers, each with 512 experts of which 8 are used per token
+#   eyes : vision encoder, 448x448 images -> 1,024 tokens each
+#   ears : audio encoder (log-mel, one token per 40 ms)
+#   voice: the decoder writes speech as audio-codec codes (8 codes per frame)
 # STATUS: spec_only. The training script refuses to start it unless you pass --allow-spec-only.
 # Never run at this size. Rough size of the job (estimates, see the Scale planner in the Behavior Lab):
 #   - weights, gradients and optimizer state: about 11 TB, i.e. about 100 H200 GPUs before speed is considered
@@ -23,6 +26,19 @@ model:
   rope_theta: 500000.0
   aux_loss_coef: 0.01
   z_loss_coef: 0.001
+  multimodal: true
+  image_size: 448
+  patch_size: 14
+  vision_dim: 1280
+  vision_layers: 24
+  vision_heads: 16
+  n_mels: 128
+  audio_dim: 1024
+  audio_layers: 24
+  audio_heads: 16
+  audio_codebooks: 8
+  audio_codebook_size: 2048
+  audio_loss_coef: 1.0
 
 seq_len: 8192
 # 256 GPUs x 1 sequence x 8192 tokens x 2 accumulation = about 4.2M tokens per step; 2.4M steps = about 10T tokens

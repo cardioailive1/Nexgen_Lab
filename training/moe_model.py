@@ -8,8 +8,17 @@ Design (one config describes every size, from a 1B proof model to a 96-layer, 51
   - Expert parallelism: with `ep_size` > 1 each rank holds n_experts / ep_size experts and tokens are sent to the
     rank that owns their expert with an all-to-all (and back). Everything else is replicated on every rank.
 
-STATUS: tested on CPU (shapes, parameter count, a short training run, and expert-parallel output and gradients equal
-to the single-process model on 2 processes). NEVER run on a GPU or a cluster. Read MOE_FROM_SCRATCH.md.
+Multimodal (config `multimodal: true`): one decoder reads and writes everything as tokens in a single sequence.
+  - Eyes:  a vision encoder (patchify + transformer, trained from scratch) turns each image into `(image_size/patch_size)^2` tokens
+           that replace <image> placeholders in the text sequence.
+  - Ears:  an audio encoder (log-mel + two strided convolutions + transformer) turns speech into tokens that replace <audio_in> placeholders.
+  - Voice: the decoder writes speech as discrete audio codes (`audio_codebooks` codes per frame, from an audio codec). Each frame is one
+           position; a frame's input is the sum of its code embeddings and one head per codebook predicts the next frame's codes.
+           The codes must be turned back into a waveform by an audio codec decoder, which this repository does not contain.
+  - Brain: the sparse MoE decoder below, shared by all of them.
+
+STATUS: tested on CPU (shapes, parameter count, short training runs, each modality changing the output, and expert-parallel
+output and gradients equal to the single-process model on 2 processes). NEVER run on a GPU or a cluster. Read MOE_FROM_SCRATCH.md.
 
 What is NOT here: sharding of the non-expert weights (attention, embeddings), pipeline or context parallelism,
 grouped GEMM kernels (experts run in a Python loop, fine for a proof, slow at 512 experts), FP8 training.
@@ -43,12 +52,38 @@ class MoEConfig:
     aux_loss_coef: float = 0.01
     z_loss_coef: float = 0.001
     init_std: float = 0.02
+    # ── multimodal (off by default). The last 4 ids of the vocabulary are reserved: <image>, <audio_in>, <audio_out>, </audio_out>.
+    multimodal: bool = False
+    image_size: int = 64          # eyes
+    patch_size: int = 8
+    vision_dim: int = 256
+    vision_layers: int = 4
+    vision_heads: int = 4
+    n_mels: int = 80              # ears
+    audio_dim: int = 256
+    audio_layers: int = 4
+    audio_heads: int = 4
+    audio_codebooks: int = 4      # voice
+    audio_codebook_size: int = 1024
+    audio_loss_coef: float = 1.0
 
     def __post_init__(self):
         if self.head_dim <= 0:
             self.head_dim = self.d_model // self.n_heads
         assert self.n_heads % self.n_kv_heads == 0, 'n_heads must be a multiple of n_kv_heads'
         assert 1 <= self.top_k <= self.n_experts, 'top_k must be between 1 and n_experts'
+
+    @property
+    def image_tokens(self) -> int:
+        return (self.image_size // self.patch_size) ** 2
+
+    def audio_tokens(self, frames: int) -> int:
+        return -(-(-(-frames // 2)) // 2)          # two stride-2 convolutions: ceil(ceil(frames / 2) / 2)
+
+    @property
+    def special(self) -> dict:
+        v = self.vocab_size
+        return {'image': v - 4, 'audio_in': v - 3, 'audio_out': v - 2, 'audio_end': v - 1}
 
     @classmethod
     def from_dict(cls, d: dict) -> 'MoEConfig':
@@ -70,11 +105,28 @@ def count_params(cfg: MoEConfig) -> dict:
     router = d * E
     expert = 3 * d * f
     dense = embed + head + L * (attn + norms + router) + d          # everything except the experts
+    mm = multimodal_params(cfg) if cfg.multimodal else {'vision': 0, 'audio_in': 0, 'audio_out': 0}
+    dense += mm['vision'] + mm['audio_in'] + mm['audio_out']
     total = dense + L * E * expert
     active = dense + L * cfg.top_k * expert
     return {'total': total, 'active': active, 'dense': dense, 'experts': L * E * expert,
             'embedding': embed + head, 'attention': L * attn, 'router': L * router,
-            'per_expert': expert, 'active_fraction': active / total}
+            'per_expert': expert, 'active_fraction': active / total, **mm}
+
+
+def _enc_block_params(dim):
+    return 12 * dim * dim + 2 * dim        # qkv + out (4 dim^2), two-layer MLP at 4x width (8 dim^2), two norms
+
+
+def multimodal_params(cfg: MoEConfig) -> dict:
+    """Parameters of the eyes, ears and voice parts, from the config alone."""
+    vd, ad, d = cfg.vision_dim, cfg.audio_dim, cfg.d_model
+    P = cfg.image_tokens
+    vision = 3 * cfg.patch_size ** 2 * vd + P * vd + cfg.vision_layers * _enc_block_params(vd) + vd + vd * d
+    audio_in = cfg.n_mels * ad * 3 + ad * ad * 3 + cfg.audio_layers * _enc_block_params(ad) + ad + ad * d
+    C, K = cfg.audio_codebooks, cfg.audio_codebook_size
+    audio_out = C * K * d + d * C * K        # code embeddings and one output head per codebook
+    return {'vision': vision, 'audio_in': audio_in, 'audio_out': audio_out}
 
 
 class RMSNorm(nn.Module):
@@ -147,6 +199,71 @@ class Experts(nn.Module):
             start += c
             outs.append((F.silu(xe @ self.w1[e].to(xe.dtype)) * (xe @ self.w3[e].to(xe.dtype))) @ self.w2[e].to(xe.dtype))
         return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
+
+
+class EncBlock(nn.Module):
+    """A plain (non-causal) transformer block for the eyes and ears: attention + 4x MLP, no biases."""
+
+    def __init__(self, dim, heads, eps):
+        super().__init__()
+        self.h, self.n1, self.n2 = heads, RMSNorm(dim, eps), RMSNorm(dim, eps)
+        self.qkv, self.o = nn.Linear(dim, 3 * dim, bias=False), nn.Linear(dim, dim, bias=False)
+        self.fc1, self.fc2 = nn.Linear(dim, 4 * dim, bias=False), nn.Linear(4 * dim, dim, bias=False)
+
+    def forward(self, x):
+        B, T, D = x.shape
+        q, k, v = self.qkv(self.n1(x)).view(B, T, 3, self.h, D // self.h).permute(2, 0, 3, 1, 4)
+        x = x + self.o(F.scaled_dot_product_attention(q, k, v).transpose(1, 2).reshape(B, T, D))
+        return x + self.fc2(F.gelu(self.fc1(self.n2(x))))
+
+
+class VisionEncoder(nn.Module):
+    """Eyes: image [N, 3, H, W] (values 0..1) -> [N, (H/p)*(W/p), d_model]."""
+
+    def __init__(self, cfg: MoEConfig):
+        super().__init__()
+        p, vd = cfg.patch_size, cfg.vision_dim
+        assert cfg.image_size % p == 0, 'image_size must be a multiple of patch_size'
+        self.p = p
+        self.patch = nn.Linear(3 * p * p, vd, bias=False)
+        self.pos = nn.Parameter(torch.zeros(cfg.image_tokens, vd))
+        self.blocks = nn.ModuleList([EncBlock(vd, cfg.vision_heads, cfg.rms_eps) for _ in range(cfg.vision_layers)])
+        self.norm, self.proj = RMSNorm(vd, cfg.rms_eps), nn.Linear(vd, cfg.d_model, bias=False)
+
+    def forward(self, img):
+        N, C, H, W = img.shape
+        x = img.unfold(2, self.p, self.p).unfold(3, self.p, self.p).permute(0, 2, 3, 1, 4, 5).reshape(N, -1, C * self.p * self.p)
+        x = self.patch((x - 0.5) / 0.25) + self.pos
+        for b in self.blocks:
+            x = b(x)
+        return self.proj(self.norm(x))
+
+
+def sinusoid(T, dim, device):
+    pos = torch.arange(T, device=device).float()[:, None]
+    div = torch.exp(torch.arange(0, dim, 2, device=device).float() * (-math.log(10000.0) / dim))
+    pe = torch.zeros(T, dim, device=device)
+    pe[:, 0::2], pe[:, 1::2] = torch.sin(pos * div), torch.cos(pos * div)
+    return pe
+
+
+class AudioEncoder(nn.Module):
+    """Ears: log-mel spectrogram [N, n_mels, frames] -> [N, ceil(ceil(frames/2)/2), d_model] (4x fewer positions than frames)."""
+
+    def __init__(self, cfg: MoEConfig):
+        super().__init__()
+        ad = cfg.audio_dim
+        self.conv1 = nn.Conv1d(cfg.n_mels, ad, 3, stride=2, padding=1, bias=False)
+        self.conv2 = nn.Conv1d(ad, ad, 3, stride=2, padding=1, bias=False)
+        self.blocks = nn.ModuleList([EncBlock(ad, cfg.audio_heads, cfg.rms_eps) for _ in range(cfg.audio_layers)])
+        self.norm, self.proj = RMSNorm(ad, cfg.rms_eps), nn.Linear(ad, cfg.d_model, bias=False)
+
+    def forward(self, mel):
+        x = F.gelu(self.conv2(F.gelu(self.conv1(mel)))).transpose(1, 2)
+        x = x + sinusoid(x.shape[1], x.shape[2], x.device).to(x.dtype)
+        for b in self.blocks:
+            x = b(x)
+        return self.proj(self.norm(x))
 
 
 class _AllToAll(torch.autograd.Function):
@@ -250,6 +367,12 @@ class MoETransformer(nn.Module):
         self.lm_head = None if cfg.tie_embeddings else nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         self.ep_size, self.ep_rank = ep_size, ep_rank
         self._rope = {}
+        if cfg.multimodal:
+            C, K = cfg.audio_codebooks, cfg.audio_codebook_size
+            self.vision, self.audio_in = VisionEncoder(cfg), AudioEncoder(cfg)
+            self.audio_embed = nn.Embedding(C * K, cfg.d_model)                      # one table, codebook c uses rows c*K .. c*K+K-1
+            self.audio_head = nn.Linear(cfg.d_model, C * K, bias=False)               # one K-way head per codebook, side by side
+            self.register_buffer('_cb_offsets', torch.arange(C) * K, persistent=False)
         self.apply(self._init)
 
     def _init(self, m):
@@ -270,21 +393,85 @@ class MoETransformer(nn.Module):
             self._rope = {key: rope_tables(max(T, self.cfg.max_seq_len), self.cfg.head_dim, self.cfg.rope_theta, device)}
         return self._rope[key]
 
-    def forward(self, ids, targets=None):
-        cos, sin = self._tables(ids.shape[1], ids.device)
+    def embed_inputs(self, ids, media=None):
+        """Token embeddings, with the <image> / <audio_in> placeholders replaced by encoder outputs and audio-code frames embedded."""
         x = self.embed(ids)
+        if not self.cfg.multimodal or not media:
+            return x
+        sp = self.cfg.special
+        if media.get('images') is not None:
+            v = self.vision(media['images'].to(x.dtype if x.dtype != torch.float16 else torch.float32)).to(x.dtype)
+            mask = ids == sp['image']
+            if int(mask.sum()) != v.shape[0] * v.shape[1]:
+                raise ValueError(f"{int(mask.sum())} <image> placeholders but {v.shape[0]} images x {v.shape[1]} tokens = {v.shape[0] * v.shape[1]}")
+            x = x.masked_scatter(mask.unsqueeze(-1), v.reshape(-1, v.shape[-1]))
+        if media.get('mels') is not None:
+            a = self.audio_in(media['mels']).to(x.dtype)
+            mask = ids == sp['audio_in']
+            if int(mask.sum()) != a.shape[0] * a.shape[1]:
+                raise ValueError(f"{int(mask.sum())} <audio_in> placeholders but {a.shape[0]} clips x {a.shape[1]} tokens = {a.shape[0] * a.shape[1]}")
+            x = x.masked_scatter(mask.unsqueeze(-1), a.reshape(-1, a.shape[-1]))
+        codes = media.get('audio_codes')
+        if codes is not None:
+            m = codes[..., 0] >= 0
+            if bool(m.any()):
+                e = self.audio_embed(codes[m] + self._cb_offsets).sum(1).to(x.dtype)
+                x = x.masked_scatter(m.unsqueeze(-1), e)
+        return x
+
+    def hidden(self, ids, media=None):
+        cos, sin = self._tables(ids.shape[1], ids.device)
+        x = self.embed_inputs(ids, media)
         aux = z = ids.new_zeros(()).float()
         for b in self.blocks:
             x, a, zz = b(x, cos, sin)
             aux, z = aux + a, z + zz
-        x = self.norm(x)
+        return self.norm(x), aux, z
+
+    def forward(self, ids, targets=None, media=None):
+        """ids [B,T] text ids with placeholders; targets [B,T] next-token ids (-100 = no loss);
+        media (optional dict): images [N,3,H,W], mels [N,n_mels,frames], audio_codes [B,T,C] (-1 where the position is not a speech
+        frame), audio_targets [B,T,C] (-100 where the next position is not a speech frame)."""
+        x, aux, z = self.hidden(ids, media)
         logits = F.linear(x, self.embed.weight) if self.lm_head is None else self.lm_head(x)
         if targets is None:
             return logits
-        ce = F.cross_entropy(logits.float().view(-1, logits.shape[-1]), targets.reshape(-1), ignore_index=-100)
+        if bool((targets != -100).any()):
+            ce = F.cross_entropy(logits.float().view(-1, logits.shape[-1]), targets.reshape(-1), ignore_index=-100)
+        else:                                                                  # a batch whose only targets are speech frames
+            ce = logits.float().sum() * 0
         L = self.cfg.n_layers
         total = ce + self.cfg.aux_loss_coef * aux / L + self.cfg.z_loss_coef * z / L
-        return logits, total, {'ce': ce.detach(), 'aux': (aux / L).detach(), 'z': (z / L).detach()}
+        parts = {'ce': ce.detach(), 'aux': (aux / L).detach(), 'z': (z / L).detach()}
+        at = media.get('audio_targets') if (media and self.cfg.multimodal) else None
+        if at is not None:
+            tm = at[..., 0] != -100
+            if bool(tm.any()):
+                C, K = self.cfg.audio_codebooks, self.cfg.audio_codebook_size
+                al = self.audio_head(x[tm]).float().view(-1, C, K)
+                ace = F.cross_entropy(al.reshape(-1, K), at[tm].reshape(-1))
+                total = total + self.cfg.audio_loss_coef * ace
+                parts['audio_ce'] = ace.detach()
+        return logits, total, parts
+
+    @torch.no_grad()
+    def speak(self, ids, n_frames, media=None):
+        """Greedy speech generation: ids must end with the <audio_out> marker. Returns codes [B, n_frames, C] to be decoded by an
+        audio codec. Recomputes the whole sequence for every frame (slow, fine for tests)."""
+        self.eval()
+        sp, C = self.cfg.special, self.cfg.audio_codebooks
+        B = ids.shape[0]
+        codes = torch.full((B, ids.shape[1], C), -1, dtype=torch.long, device=ids.device)
+        frames = []
+        for _ in range(n_frames):
+            m = dict(media or {}, audio_codes=codes)
+            x, _, _ = self.hidden(ids, m)
+            h = x[:, -1]
+            nxt = self.audio_head(h).view(B, C, self.cfg.audio_codebook_size).argmax(-1)     # next frame's codes
+            frames.append(nxt)
+            ids = torch.cat([ids, torch.full((B, 1), sp['audio_out'], dtype=ids.dtype, device=ids.device)], 1)
+            codes = torch.cat([codes, nxt.unsqueeze(1)], 1)
+        return torch.stack(frames, 1)
 
     def expert_params(self):
         return [p for n, p in self.named_parameters() if '.experts.' in n]

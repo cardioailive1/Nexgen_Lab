@@ -1,18 +1,24 @@
-# Sparse MoE pretraining from scratch: the PROOF size (about 1B parameters, about 0.2B active per token).
-# Same design as the big model (router, top-k experts, GQA attention, RoPE, load-balance loss), shrunk so that it runs on ONE
-# GPU of 40-80 GB. Its job is to show the code trains (loss goes down, experts stay balanced) before any money goes into a cluster.
+# The NexGen model, PROOF size: a multimodal sparse Mixture-of-Experts model trained from scratch (about 1B parameters, about 0.2B active per token).
+#   brain  : 16-layer sparse MoE decoder (64 experts per layer, 8 used per token)
+#   eyes   : vision encoder, 64x64 images -> 64 tokens each
+#   ears   : audio encoder, 16 kHz speech as log-mel -> one token per 40 ms
+#   voice  : the decoder writes speech as audio-codec codes (4 codes per frame)
+# Same design as the big model, shrunk to run on ONE GPU of 40-80 GB. Its job is to show the code trains (loss goes down, experts stay
+# balanced, the model uses what it sees and hears) before any money goes into a cluster.
 # STATUS: tested on CPU only. Never run on a GPU. Read MOE_FROM_SCRATCH.md.
 #
-#   1. python prepare_tokens.py --input your_text.jsonl --out data/moe_proof --tokenizer byte      (or a licensed HF tokenizer)
+#   1. Unzip Behavior Lab > Collaborative > "Multimodal export" into collab-export/
+#      python prepare_multimodal.py --export collab-export --text your_text.jsonl --out data/mm_proof --tokenizer byte
+#      (add --speech-pairs speech.jsonl to teach it to speak; that needs reply audio already turned into codec codes, see the script's help)
 #   2. python train_moe_scratch.py --config config_moe_proof.yaml --dry-run
 #   3. python train_moe_scratch.py --config config_moe_proof.yaml --max-steps 20
 #   4. On several GPUs:  bash launch_moe.sh config_moe_proof.yaml --max-steps 20
 status: runnable
-data_dir: data/moe_proof
-output_dir: checkpoints/moe-proof
+data_dir: data/mm_proof
+output_dir: checkpoints/moe-proof-mm
 
 model:
-  vocab_size: auto          # taken from data_dir/meta.json
+  vocab_size: auto          # text vocabulary + 4 reserved ids for the picture, speech-in and speech-out markers; taken from data_dir/meta.json
   d_model: 768
   n_layers: 16
   n_heads: 12
@@ -24,8 +30,21 @@ model:
   rope_theta: 10000.0
   aux_loss_coef: 0.01
   z_loss_coef: 0.001
+  multimodal: true
+  image_size: 64            # must match prepare_multimodal.py --image-size / --patch-size
+  patch_size: 8
+  vision_dim: 256
+  vision_layers: 4
+  vision_heads: 4
+  n_mels: 80                # must match --n-mels
+  audio_dim: 256
+  audio_layers: 4
+  audio_heads: 4
+  audio_codebooks: 4        # must match the audio codec you encode reply speech with
+  audio_codebook_size: 1024
+  audio_loss_coef: 1.0
 
-seq_len: 2048
+seq_len: 1024
 micro_batch_size: 4
 grad_accum: 8
 max_steps: 200

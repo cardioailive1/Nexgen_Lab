@@ -46,8 +46,10 @@ console.log('scale calc tests passed');
 {
   const S2 = require('../static/scale-calc');
   const proof = S2.moeParams(S2.MOE_PRESETS.proof), target = S2.moeParams(S2.MOE_PRESETS.target);
-  assert.strictEqual(proof.total, 981099264); assert.strictEqual(proof.active, 188375808); assert.strictEqual(proof.dense, 75129600);
-  assert.strictEqual(target.total, 701061926912); assert.strictEqual(target.active, 16148860928); assert.strictEqual(target.dense, 5277224960);
+  assert.strictEqual(proof.total, 994403584); assert.strictEqual(proof.active, 201680128); assert.strictEqual(proof.dense, 88433920);
+  assert.strictEqual(proof.vision, 3410176); assert.strictEqual(proof.audioIn, 3602688); assert.strictEqual(proof.audioOut, 6291456);
+  assert.strictEqual(target.total, 701985146112); assert.strictEqual(target.active, 17072080128); assert.strictEqual(target.dense, 6200444160);
+  assert.strictEqual(S2.moeParams({ ...S2.MOE_PRESETS.proof, multimodal: false }).total, 981099264);   // text-only warm-up size
   const ep = S2.estimateMoe({ ...S2.MOE_PRESETS.proof, gpu: 'a100', gpuCount: 0, price: 0, mfu: 0 });
   assert.strictEqual(ep.minGpusShipped, 1);                          // the proof model fits one 80 GB GPU with the shipped layout
   assert.ok(ep.shippedPerGpuGB(1) < 72 && ep.shippedPerGpuGB(1) > 10);
