@@ -65,10 +65,10 @@
   // Same parameter formula as moe_model.count_params(); the node test checks the two agree on the shipped configs.
   const MOE_PRESETS = {
     proof:  { name: 'Proof size (about 1B)',      vocab: 32000,  d: 768,  layers: 16, heads: 12, kvHeads: 4, headDim: 0, experts: 64,  topK: 8, expertDim: 384,  tied: false, tokensB: 4,     seqLen: 2048, microBatch: 4,
-              multimodal: true, imageSize: 64, patchSize: 8, visionDim: 256, visionLayers: 4, nMels: 80, audioDim: 256, audioLayers: 4, codebooks: 4, codebookSize: 1024,
+              multimodal: true, imageSize: 64, patchSize: 8, visionDim: 256, visionLayers: 4, nMels: 80, audioDim: 256, audioLayers: 4, codebooks: 8, codebookSize: 2048, shardDense: false, checkpointing: false,
               note: 'config_moe_proof.yaml: text, vision, speech in and speech out. Runs on one 40-80 GB GPU. Its job is to show the code trains before money goes into a cluster.' },
     target: { name: 'Target design (about 700B)', vocab: 128000, d: 4096, layers: 96, heads: 32, kvHeads: 8, headDim: 0, experts: 512, topK: 8, expertDim: 1152, tied: false, tokensB: 10000, seqLen: 8192, microBatch: 1,
-              multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048,
+              multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048, shardDense: true, checkpointing: true,
               note: 'config_moe_target.yaml. A design spec: 96 layers, 512 experts, 8 used per token, with eyes, ears and a voice. Never run at this size.' },
   };
   function moeParams(a) {
@@ -92,12 +92,13 @@
   function estimateMoe(a) {
     const g = GPUS[a.gpu] || GPUS.h200, price = a.price > 0 ? a.price : g.price, usable = g.mem * 0.9;
     const p = moeParams(a), out = { params: p, gpu: g.name, price, notes: [] };
-    const actPerGpuGB = a.microBatch * a.seqLen * (a.d * 34 + a.topK * a.expertDim * 6) * 2 / 1e9 / 4 * a.layers;   // rough, same rule as train_moe_scratch.py
+    const actLayer = a.microBatch * a.seqLen * (a.d * 34 + a.topK * a.expertDim * 6) * 2 / 1e9 / 4;               // rough, same rule as train_moe_scratch.py
+    const actPerGpuGB = a.checkpointing ? actLayer * 2 + a.layers * a.microBatch * a.seqLen * a.d * 2 / 1e9 : actLayer * a.layers;
     out.actGB = actPerGpuGB;
     out.statesGB = p.total * 16 / GB;                                              // fp32 weights + gradients + two Adam moments, if everything were sharded perfectly
     out.minGpusIdeal = Math.max(1, Math.ceil((out.statesGB * 1.15 + actPerGpuGB) / usable));
-    // The code in training/ splits ONLY the experts across GPUs; attention, embeddings and routers are copied on every GPU.
-    const perGpu = n => (p.dense + p.experts / n) * 16 / GB + actPerGpuGB;
+    // Experts are always split across GPUs. The other weights are copied on every GPU unless shard_dense (FSDP) is on.
+    const perGpu = n => ((a.shardDense ? p.dense / n : p.dense) + p.experts / n) * 16 / GB + actPerGpuGB;
     out.shippedPerGpuGB = perGpu;
     out.minGpusShipped = null;
     for (let n = 1; n <= a.experts; n *= 2) { if (a.experts % n === 0 && perGpu(n) <= usable) { out.minGpusShipped = n; break; } }
@@ -109,8 +110,8 @@
     out.gpuHours = out.flops / (g.tflops * 1e12 * mfu) / 3600;
     out.wallHours = out.gpuHours / n; out.cost = out.gpuHours * price;
     out.tokensPerParam = a.tokensB * 1e9 / p.active;
-    if (!out.minGpusShipped) out.notes.push('With the code as written, this size does not fit on any number of ' + g.name + ' GPUs: the copies of the attention, embedding and router weights take about ' + Math.round(out.denseStatesGB) + ' GB of training state on every GPU, and about ' + Math.round(actPerGpuGB) + ' GB more goes to activations (no activation checkpointing). Sharding the dense weights (FSDP) and activation checkpointing are not built yet.');
-    else if (out.minGpusShipped > out.minGpusIdeal * 1.5) out.notes.push('Because only the experts are split, the shipped code needs ' + out.minGpusShipped + ' GPUs where perfect sharding would need about ' + out.minGpusIdeal + '.');
+    if (!out.minGpusShipped) out.notes.push('With these settings this size does not fit on any number of ' + g.name + ' GPUs: ' + (a.shardDense ? '' : 'the copies of the attention, embedding and router weights take about ' + Math.round(out.denseStatesGB) + ' GB of training state on every GPU (turn on shard_dense), and ') + 'about ' + Math.round(actPerGpuGB) + ' GB goes to activations' + (a.checkpointing ? '.' : ' (turn on activation checkpointing).'));
+    else if (out.minGpusShipped > out.minGpusIdeal * 1.5) out.notes.push('With these settings the code needs ' + out.minGpusShipped + ' GPUs where perfect sharding would need about ' + out.minGpusIdeal + (a.shardDense ? '.' : ': only the experts are split. Turn on shard_dense.'));
     if (n > 64) out.notes.push('More than 64 GPUs is beyond a self-serve RunPod cluster; it needs a reserved cluster contract.');
     if (out.wallHours > 24 * 90) out.notes.push('Longer than 90 days of wall-clock time on this many GPUs.');
     if (out.tokensPerParam < 5) out.notes.push('Fewer than 5 training tokens per active parameter: expect an undertrained model. Large runs usually use 20 or more.');

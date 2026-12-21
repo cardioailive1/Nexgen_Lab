@@ -3,6 +3,7 @@
 An example is an ordered list of segments:
   {'kind': 'text',      'ids': [...], 'loss': bool}        text tokens; loss=True means the model is trained to produce them
   {'kind': 'image',     'array': uint8 [3, H, W]}          one image (becomes image_tokens placeholders)
+  {'kind': 'video',     'frames': [uint8 [3, H, W], ...]}  a clip as frames in time order: each frame is read like an image (the model sees them one after another)
   {'kind': 'audio_in',  'mel': float32 [n_mels, frames]}   one speech clip heard by the model (becomes audio_tokens(frames) placeholders)
   {'kind': 'audio_out', 'codes': int64 [frames, C], 'loss': bool}   speech the model says, as codec codes (<audio_out>, frames, </audio_out>)
 
@@ -20,7 +21,15 @@ def build_example(segments, cfg: MoEConfig) -> dict:
     sp = cfg.special
     ids, kind, loss = [], [], []                  # kind: 't' text, 'i' image, 'a' audio_in, 'f' speech frame
     images, mels, frame_codes = [], [], {}
+    expanded = []
     for seg in segments:
+        if seg['kind'] == 'video':
+            if not len(seg['frames']):
+                raise ValueError('a video needs at least one frame')
+            expanded += [{'kind': 'image', 'array': f} for f in seg['frames']]
+        else:
+            expanded.append(seg)
+    for seg in expanded:
         k = seg['kind']
         if k == 'text':
             for t in seg['ids']:
@@ -55,6 +64,7 @@ def build_example(segments, cfg: MoEConfig) -> dict:
             targets[p] = ids[q]
         elif loss[q] and kind[q] == 'f':
             atargets[p] = frame_codes[q]
+            targets[p] = ids[q]                     # the text head learns 'another speech frame follows' (id <audio_out>); the end marker says 'stop'
     for p, row in frame_codes.items():
         acodes[p] = row
     return {'ids': np.asarray(ids, dtype=np.int64), 'targets': np.asarray(targets, dtype=np.int64), 'audio_codes': acodes, 'audio_targets': atargets,

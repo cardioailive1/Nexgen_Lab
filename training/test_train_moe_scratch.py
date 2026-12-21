@@ -123,7 +123,6 @@ def test_multimodal():
         (tmp / 'm.yaml').write_text(yaml.safe_dump(cfg))
         code, out = run([PY, 'train_moe_scratch.py', '--config', str(tmp / 'm.yaml')])
         assert code == 0, out[-3000:]
-        assert 'eyes (vision)' not in out or True
         rows = [json.loads(l) for l in (tmp / 'o1' / 'train_log.jsonl').read_text().splitlines()]
         sp_rows = [r['audio_ce'] for r in rows if r.get('audio_ce')]
         assert rows[-1]['ce'] < rows[0]['ce'] * 0.5 and len(sp_rows) >= 2 and sp_rows[-1] < sp_rows[0] * 0.4, rows
@@ -136,6 +135,24 @@ def test_multimodal():
         rows2 = [json.loads(l) for l in (tmp / 'o2' / 'train_log.jsonl').read_text().splitlines()]
         assert rows2[-1]['ce'] < rows2[0]['ce'] and (tmp / 'o2' / 'step_60' / 'rank1.pt').exists()
         print('ok multimodal training, 2 processes (expert parallel): text ce %.2f -> %.2f' % (rows2[0]['ce'], rows2[-1]['ce']))
+        # all the memory/speed switches together on 2 processes, then resume from the sharded checkpoint
+        m3 = dict(cfg['model'], activation_checkpointing=True, expert_impl='batched')
+        cfg4 = dict(cfg, model=m3, shard_dense=True, output_dir=str(tmp / 'o4'), max_steps=40, save_every=40)
+        (tmp / 'm4.yaml').write_text(yaml.safe_dump(cfg4))
+        torun = [PY, '-m', 'torch.distributed.run', '--nproc_per_node', '2', '--master_port', '29582', 'train_moe_scratch.py', '--config', str(tmp / 'm4.yaml')]
+        code, out = run(torun, env=env)
+        if code: open('/tmp/out4.txt','w').write(out)
+        assert code == 0, out[-3000:]
+        rows4 = [json.loads(l) for l in (tmp / 'o4' / 'train_log.jsonl').read_text().splitlines()]
+        assert rows4[-1]['ce'] < rows4[0]['ce'] and 'shard_dense=True' in out, rows4
+        print('ok 2 processes with FSDP dense sharding + activation checkpointing + batched experts: text ce %.2f -> %.2f' % (rows4[0]['ce'], rows4[-1]['ce']))
+        cfg5 = dict(cfg4, max_steps=50)
+        (tmp / 'm5.yaml').write_text(yaml.safe_dump(cfg5))
+        code, out = run([PY, '-m', 'torch.distributed.run', '--nproc_per_node', '2', '--master_port', '29583', 'train_moe_scratch.py', '--config', str(tmp / 'm5.yaml'), '--resume'], env=env)
+        assert code == 0 and 'resumed from step 40' in out, out[-3000:]
+        rows5 = [json.loads(l) for l in (tmp / 'o4' / 'train_log.jsonl').read_text().splitlines()]
+        assert rows5[-1]['step'] == 50 and rows5[-1]['ce'] < rows4[0]['ce'], rows5[-2:]
+        print('ok resume from the sharded checkpoint: step 40 -> 50, text ce %.2f' % rows5[-1]['ce'])
         # text-only data into a multimodal model (or the reverse) is refused with a clear message
         td = tmp / 'textdata'
         run([PY, 'prepare_tokens.py', '--input', str(tmp / 'docs.jsonl'), '--out', str(td), '--tokenizer', 'byte'])

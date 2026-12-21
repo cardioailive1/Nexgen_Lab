@@ -23,18 +23,26 @@ import numpy as np
 BYTE_VOCAB = 259          # 0-255 bytes, 256 <bos>, 257 <eos>, 258 <pad>
 
 
+def doc_from_line(line):
+    """The text of one .jsonl line ("text", or "messages" like the Behavior Lab export), or None."""
+    line = line.strip()
+    if not line:
+        return None
+    row = json.loads(line)
+    if isinstance(row.get('text'), str):
+        return row['text']
+    if isinstance(row.get('messages'), list):
+        return '\n'.join(str(m.get('content', '')) for m in row['messages'] if isinstance(m.get('content', ''), str))
+    return None
+
+
 def read_docs(path):
     p = Path(path)
     if p.suffix == '.jsonl':
         for line in p.read_text(encoding='utf-8').splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            row = json.loads(line)
-            if isinstance(row.get('text'), str):
-                yield row['text']
-            elif isinstance(row.get('messages'), list):
-                yield '\n'.join(str(m.get('content', '')) for m in row['messages'] if isinstance(m.get('content', ''), str))
+            d = doc_from_line(line)
+            if d is not None:
+                yield d
     else:
         for chunk in p.read_text(encoding='utf-8').split('\n\n'):
             if chunk.strip():

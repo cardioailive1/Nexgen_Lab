@@ -2,17 +2,19 @@
 #   brain  : 16-layer sparse MoE decoder (64 experts per layer, 8 used per token)
 #   eyes   : vision encoder, 64x64 images -> 64 tokens each
 #   ears   : audio encoder, 16 kHz speech as log-mel -> one token per 40 ms
-#   voice  : the decoder writes speech as audio-codec codes (4 codes per frame)
+#   voice  : the decoder writes speech as audio-codec codes (8 codes per frame, the Mimi codec)
 # Same design as the big model, shrunk to run on ONE GPU of 40-80 GB. Its job is to show the code trains (loss goes down, experts stay
 # balanced, the model uses what it sees and hears) before any money goes into a cluster.
 # STATUS: tested on CPU only. Never run on a GPU. Read MOE_FROM_SCRATCH.md.
 #
+#   0. (optional) turn recorded spoken replies into codes:  python encode_speech_pairs.py --pairs pairs.jsonl --out data/speech --codec mimi
 #   1. Unzip Behavior Lab > Collaborative > "Multimodal export" into collab-export/
 #      python prepare_multimodal.py --export collab-export --text your_text.jsonl --out data/mm_proof --tokenizer byte
-#      (add --speech-pairs speech.jsonl to teach it to speak; that needs reply audio already turned into codec codes, see the script's help)
+#      (add --speech-pairs data/speech/speech.jsonl to teach it to speak)
 #   2. python train_moe_scratch.py --config config_moe_proof.yaml --dry-run
 #   3. python train_moe_scratch.py --config config_moe_proof.yaml --max-steps 20
 #   4. On several GPUs:  bash launch_moe.sh config_moe_proof.yaml --max-steps 20
+#   5. Hear it:  python export_full.py --run checkpoints/moe-proof-mm   then   python speak.py --model <that file> --prompt "Hello" --codec mimi --out reply.wav
 status: runnable
 data_dir: data/mm_proof
 output_dir: checkpoints/moe-proof-mm
@@ -40,9 +42,14 @@ model:
   audio_dim: 256
   audio_layers: 4
   audio_heads: 4
-  audio_codebooks: 4        # must match the audio codec you encode reply speech with
-  audio_codebook_size: 1024
+  audio_codebooks: 8        # must match the audio codec: 8 x 2048 is what encode_speech_pairs.py makes with the Mimi codec
+  audio_codebook_size: 2048
   audio_loss_coef: 1.0
+  activation_checkpointing: false   # switch on if you raise seq_len or micro_batch_size and run out of memory
+  expert_impl: loop                 # 'batched' gives the same result with fewer, larger matmuls (try it on your GPU and compare tokens_per_s)
+  # Pretrained eyes/ears instead of from scratch (needs `pip install transformers`; check each model's licence):
+  #   vision_encoder: google/siglip-base-patch16-224   with image_size: 224, patch_size: 16, vision_dim: 768
+  #   audio_encoder: openai/whisper-small              with n_mels: 80, audio_dim: 768, audio_pool: 4 (clips must be 30 s: prepare_multimodal.py --audio-frames 3000)
 
 seq_len: 1024
 micro_batch_size: 4

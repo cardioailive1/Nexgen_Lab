@@ -5,11 +5,11 @@
 
 Inputs
   --export         a folder holding train.jsonl, images/ and audio/ (unzip Behavior Lab > Collaborative > "Multimodal export").
-                   Messages can mix {"type":"image"}, {"type":"audio"} (16 kHz mono PCM16 wav) and {"type":"text"} blocks.
+                   Messages can mix {"type":"image"}, {"type":"video","video":"videos/x.mp4"} (sampled at --video-fps, up to --max-video-frames frames, each frame read like an image; needs ffmpeg), {"type":"audio"} (16 kHz mono PCM16 wav) and {"type":"text"} blocks.
   --text           optional .jsonl/.txt of plain documents, trained as text-only examples (keeps the language side strong).
   --speech-pairs   optional .jsonl of {"prompt": "text the user says", "codes": "path/to/codes.npy"} where the .npy holds the assistant's
-                   spoken reply as audio-codec codes, shape [frames, codebooks]. THIS REPOSITORY CONTAINS NO AUDIO CODEC: you must
-                   encode your reply audio to codes with an open codec whose licence you have checked, and match
+                   spoken reply as audio-codec codes, shape [frames, codebooks]. Make the codes with encode_speech_pairs.py
+                   (Mimi codec by default, CC-BY 4.0, 8 x 2048 codes; or any codec you have checked the licence of) and match
                    audio_codebooks / audio_codebook_size in the config. Without this input the model hears and sees but is not taught to speak.
 Output: <out>/train.pt, <out>/val.pt (lists of examples), <out>/meta.json. Proof scale: everything is held in memory.
 Only data you have the right to train on belongs here; the Behavior Lab only exports examples you approved.
@@ -18,6 +18,7 @@ import argparse
 import json
 import math
 import random
+import subprocess
 import wave
 from pathlib import Path
 
@@ -77,13 +78,29 @@ def load_image(path, size):
     return np.asarray(im, dtype=np.uint8).transpose(2, 0, 1).copy()
 
 
+def load_video(path, size, fps, max_frames):
+    """Frames of a video clip as uint8 [n, 3, size, size], `fps` frames per second, at most `max_frames` (needs ffmpeg on the PATH). The audio track is not used."""
+    cmd = ['ffmpeg', '-v', 'error', '-i', str(path), '-vf', f'fps={fps},scale={size}:{size}', '-frames:v', str(max_frames), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
+    try:
+        raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+    except FileNotFoundError:
+        raise ValueError('ffmpeg is not installed, so videos cannot be read')
+    except subprocess.CalledProcessError as e:
+        raise ValueError(f'{path}: ffmpeg could not read it: {e.stderr.decode(errors="replace")[:200]}')
+    n = len(raw) // (size * size * 3)
+    if n == 0:
+        raise ValueError(f'{path}: no frames')
+    return np.frombuffer(raw, dtype=np.uint8)[:n * size * size * 3].reshape(n, size, size, 3).transpose(0, 3, 1, 2).copy()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--export'); ap.add_argument('--text'); ap.add_argument('--speech-pairs')
     ap.add_argument('--out', required=True); ap.add_argument('--tokenizer', default='byte')
     ap.add_argument('--image-size', type=int, default=64); ap.add_argument('--patch-size', type=int, default=8)
     ap.add_argument('--n-mels', type=int, default=80); ap.add_argument('--audio-frames', type=int, default=400)
-    ap.add_argument('--audio-codebooks', type=int, default=4); ap.add_argument('--audio-codebook-size', type=int, default=1024)
+    ap.add_argument('--audio-codebooks', type=int, default=8); ap.add_argument('--audio-codebook-size', type=int, default=2048)
+    ap.add_argument('--video-fps', type=float, default=1.0); ap.add_argument('--max-video-frames', type=int, default=8)
     ap.add_argument('--max-len', type=int, default=1024); ap.add_argument('--val-fraction', type=float, default=0.05); ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     if not (a.export or a.text or a.speech_pairs):
@@ -93,7 +110,7 @@ def main():
     cfg = MoEConfig(vocab_size=text_vocab + 4, multimodal=True, image_size=a.image_size, patch_size=a.patch_size, n_mels=a.n_mels,
                     audio_codebooks=a.audio_codebooks, audio_codebook_size=a.audio_codebook_size, d_model=64, n_heads=4, n_kv_heads=2, n_experts=2, top_k=1, expert_dim=8)
     eos = enc('')[-1]                                         # the end-of-document token the tokenizer adds
-    stats = {'examples': 0, 'images': 0, 'clips': 0, 'speech_replies': 0, 'text_only': 0, 'too_long': 0, 'skipped': 0}
+    stats = {'examples': 0, 'images': 0, 'videos': 0, 'video_frames': 0, 'clips': 0, 'speech_replies': 0, 'text_only': 0, 'too_long': 0, 'skipped': 0}
     examples = []
 
     def add(segs):
@@ -118,12 +135,21 @@ def main():
                 for b in blocks:
                     if b['type'] == 'image':
                         segs.append({'kind': 'image', 'array': load_image(root / b['image'], a.image_size)}); stats['images'] += 1
+                    elif b['type'] == 'video':
+                        try:
+                            fr = load_video(root / b['video'], a.image_size, a.video_fps, a.max_video_frames)
+                        except ValueError as e:
+                            segs = None; stats['skipped'] += 1; print('skipped:', e); break
+                        segs.append({'kind': 'video', 'frames': list(fr)}); stats['videos'] += 1; stats['video_frames'] += len(fr)
                     elif b['type'] == 'audio':
                         segs.append({'kind': 'audio_in', 'mel': log_mel(read_wav(root / b['audio']), a.n_mels, a.audio_frames)}); stats['clips'] += 1
                     else:
                         segs.append({'kind': 'text', 'ids': enc(b['text'])[:-1], 'loss': asst})
+                if segs is None:
+                    break
                 segs.append({'kind': 'text', 'ids': [eos], 'loss': asst})
-            add(segs)
+            if segs is not None:
+                add(segs)
     if a.text:
         for doc in read_docs(a.text):
             ids = enc(doc)

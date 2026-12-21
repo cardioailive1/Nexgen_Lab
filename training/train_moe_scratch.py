@@ -22,7 +22,7 @@ import torch
 import torch.distributed as dist
 import yaml
 
-from moe_model import MoEConfig, MoETransformer, count_params, sync_gradients
+from moe_model import MoEConfig, MoETransformer, count_params, sync_gradients, shard_dense_weights, clip_global_grad_norm
 from mm_data import collate
 
 
@@ -34,33 +34,53 @@ def load_config(path):
     return cfg
 
 
-def memory_estimate_gb(mc: MoEConfig, world: int, micro_bs: int, seq_len: int, bf16: bool):
-    """Per-GPU rough memory for this code's layout: experts split across ranks, everything else replicated.
-    fp32 weights + fp32 gradients + two fp32 Adam moments = 16 bytes per parameter held; plus activations (rough)."""
+def memory_estimate_gb(mc: MoEConfig, world: int, micro_bs: int, seq_len: int, bf16: bool, shard_dense: bool = False):
+    """Per-GPU rough memory. Experts are split across ranks; the other weights are copied on every rank unless shard_dense (FSDP) is on.
+    fp32 weights + fp32 gradients + two fp32 Adam moments = 16 bytes per parameter held; plus activations (rough).
+    With activation checkpointing only each layer's input is kept (plus one layer being recomputed)."""
     c = count_params(mc)
-    held = c['dense'] + c['experts'] / world
+    held = (c['dense'] / world if shard_dense else c['dense']) + c['experts'] / world
     states = held * 16 / 1e9
-    act_per_layer = micro_bs * seq_len * (mc.d_model * 34 + mc.top_k * mc.expert_dim * 6) * (2 if bf16 else 4) / 1e9 / 4   # checkpoint-free, rough
-    return {'states_gb': states, 'activations_gb': act_per_layer * mc.n_layers, 'held_params': held}
+    act_per_layer = micro_bs * seq_len * (mc.d_model * 34 + mc.top_k * mc.expert_dim * 6) * (2 if bf16 else 4) / 1e9 / 4   # rough
+    if mc.activation_checkpointing:
+        acts = act_per_layer * 2 + mc.n_layers * micro_bs * seq_len * mc.d_model * (2 if bf16 else 4) / 1e9
+    else:
+        acts = act_per_layer * mc.n_layers
+    return {'states_gb': states, 'activations_gb': acts, 'held_params': held}
 
 
 class Shards:
+    """Text tokens: either one train.bin (prepare_tokens.py) or many shard files listed in meta.json (prepare_tokens_sharded.py).
+    Each step takes a random window from a random shard, chosen in proportion to its size; windows never cross shards. Sampling is with
+    replacement (not epoch-exact), seeded per rank so ranks see different data."""
+
     def __init__(self, d, split, seq_len, seed):
         meta = json.load(open(Path(d) / 'meta.json'))
         self.vocab = int(meta['vocab_size'])
-        p = Path(d) / f'{split}.bin'
-        if not p.exists():
-            raise SystemExit(f'{p} not found. Run prepare_tokens.py first.')
-        self.arr = np.memmap(p, dtype=np.dtype(meta['dtype']), mode='r')
-        self.n, self.seq_len = len(self.arr), seq_len
-        if self.n < seq_len + 2:
-            raise SystemExit(f'{p} has only {self.n} tokens; need more than seq_len ({seq_len}). Add more text or lower seq_len.')
+        files = (meta.get('shards') or {}).get(split) or [f'{split}.bin']
+        self.arrs = []
+        for f in files:
+            p = Path(d) / f
+            if not p.exists():
+                raise SystemExit(f'{p} not found. Run prepare_tokens.py or prepare_tokens_sharded.py first.')
+            a = np.memmap(p, dtype=np.dtype(meta['dtype']), mode='r')
+            if len(a) >= seq_len + 2:
+                self.arrs.append(a)
+        self.n, self.seq_len = sum(len(a) for a in self.arrs), seq_len
+        if not self.arrs:
+            raise SystemExit(f'No {split} shard in {d} has more than seq_len ({seq_len}) tokens. Add more text or lower seq_len.')
+        w = np.array([len(a) - seq_len - 1 for a in self.arrs], dtype=np.float64)
+        self.p = w / w.sum()
         self.rng = np.random.default_rng(seed)
 
     def batch(self, bs, device):
-        starts = self.rng.integers(0, self.n - self.seq_len - 1, size=bs)
-        x = np.stack([self.arr[s:s + self.seq_len + 1].astype(np.int64) for s in starts])
-        t = torch.from_numpy(x)
+        which = self.rng.choice(len(self.arrs), size=bs, p=self.p)
+        rows = []
+        for k in which:
+            a = self.arrs[k]
+            s = int(self.rng.integers(0, len(a) - self.seq_len - 1))
+            rows.append(a[s:s + self.seq_len + 1].astype(np.int64))
+        t = torch.from_numpy(np.stack(rows))
         return t[:, :-1].to(device), t[:, 1:].to(device), None
 
 
@@ -97,13 +117,52 @@ def lr_at(step, cfg):
     return floor + 0.5 * (peak - floor) * (1 + math.cos(math.pi * prog))
 
 
+def _local(x):
+    """FSDP pieces (DTensors) are saved as this rank's local shard; a checkpoint must be resumed with the same number of processes."""
+    if hasattr(x, 'to_local'):
+        return x.to_local().detach().cpu()
+    if isinstance(x, dict):
+        return {k: _local(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_local(v) for v in x]
+    return x
+
+
 def save_ckpt(out, step, model, opt, rank, cfg, mc):
     d = Path(out) / f'step_{step}'
     d.mkdir(parents=True, exist_ok=True)
-    torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'step': step}, d / f'rank{rank}.pt')
+    torch.save({'model': _local(model.state_dict()), 'opt': _local(opt.state_dict()), 'step': step}, d / f'rank{rank}.pt')
     if rank == 0:
         json.dump({'step': step, 'model': mc.to_dict(), 'train': {k: v for k, v in cfg.items() if k != 'model'}}, open(d / 'meta.json', 'w'), indent=2)
         (Path(out) / 'latest').write_text(str(step))
+
+
+@torch.no_grad()
+def v_shape(p, v):
+    return p.shape if v.dim() == p.dim() else v.shape
+
+
+@torch.no_grad()
+def load_ckpt(ck, model, opt, device):
+    """Put saved local pieces back; for FSDP-sharded weights and Adam state the pieces are re-wrapped as DTensors."""
+    own = dict(model.named_parameters())
+    for k, v in ck['model'].items():
+        t = own.get(k)
+        if t is None:
+            model.state_dict()[k].copy_(v)               # buffers
+        elif hasattr(t, 'to_local'):
+            t.to_local().copy_(v)
+        else:
+            t.data.copy_(v)
+    sd = ck['opt']
+    params = [p for g in opt.param_groups for p in g['params']]
+    for i, st in sd['state'].items():
+        p = params[i]
+        if hasattr(p, 'to_local'):
+            from torch.distributed.tensor import DTensor
+            sd['state'][i] = {k: (DTensor.from_local(v.to(device), p.device_mesh, p.placements, run_check=False, shape=v_shape(p, v), stride=p.stride()) if torch.is_tensor(v) and v.dim() > 0 else v)
+                              for k, v in st.items()}
+    opt.load_state_dict(sd)
 
 
 def main():
@@ -114,12 +173,15 @@ def main():
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--allow-spec-only', action='store_true', help='start a config marked spec_only (you must have the cluster)')
     ap.add_argument('--device', default=None)
+    ap.add_argument('--plan-gpus', type=int, default=0, help='with --dry-run: print the memory estimate as if this many GPUs were used')
     a = ap.parse_args()
 
     cfg = load_config(a.config)
     if a.max_steps:
         cfg['max_steps'] = a.max_steps
     world = int(os.environ.get('WORLD_SIZE', 1))
+    if a.dry_run and a.plan_gpus:
+        world = a.plan_gpus
     rank = int(os.environ.get('RANK', 0))
     local = int(os.environ.get('LOCAL_RANK', 0))
     mcd = dict(cfg['model'])
@@ -141,13 +203,17 @@ def main():
                          f'Launch with {ep} processes or set ep_size: {world}.')
     if mc.n_experts % world:
         raise SystemExit(f'n_experts ({mc.n_experts}) must divide evenly by the number of processes ({world}).')
-    mem = memory_estimate_gb(mc, world, micro_bs, seq_len, use_bf16)
+    shard_dense = bool(cfg.get('shard_dense', False))
+    if shard_dense and world == 1:
+        shard_dense = False                                   # nothing to shard across
+    mem = memory_estimate_gb(mc, world, micro_bs, seq_len, use_bf16, shard_dense)
     if rank == 0:
         print(f"model: {c['total'] / 1e9:.3f}B parameters, {c['active'] / 1e9:.3f}B active per token ({c['active_fraction'] * 100:.1f}%); "
               f"{mc.n_layers} layers, {mc.n_experts} experts, top-{mc.top_k}, vocab {mc.vocab_size}")
         if mc.multimodal:
             print(f"  eyes (vision) {c['vision'] / 1e6:.1f}M, ears (audio in) {c['audio_in'] / 1e6:.1f}M, voice (audio out) {c['audio_out'] / 1e6:.1f}M parameters; "
                   f"{mc.image_tokens} tokens per image, {mc.audio_codebooks} audio codes per speech frame")
+        print(f"switches: activation_checkpointing={mc.activation_checkpointing}, expert_impl={mc.expert_impl}, shard_dense={shard_dense}")
         print(f"each of {world} GPU(s) holds {mem['held_params'] / 1e9:.3f}B parameters; rough memory {mem['states_gb']:.1f} GB for weights, gradients and Adam "
               f"+ about {mem['activations_gb']:.1f} GB activations (estimate)")
         tokens_step = micro_bs * accum * seq_len * world
@@ -171,16 +237,18 @@ def main():
     for p in model.expert_params():
         p.data.normal_(0.0, mc.init_std, generator=g)
     model.to(device)
-    decay = [p for n, p in model.named_parameters() if p.dim() >= 2]
-    nodecay = [p for n, p in model.named_parameters() if p.dim() < 2]
+    if shard_dense:
+        shard_dense_weights(model)
+    decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and p.requires_grad]            # frozen pretrained towers are not optimised
+    nodecay = [p for n, p in model.named_parameters() if p.dim() < 2 and p.requires_grad]
     opt = torch.optim.AdamW([{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.1)}, {'params': nodecay, 'weight_decay': 0.0}],
-                            lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda'))
+                            lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') and not shard_dense, foreach=False if shard_dense else None)
     out = cfg['output_dir']
     step0 = 0
     if a.resume and (Path(out) / 'latest').exists():
         s = int((Path(out) / 'latest').read_text())
         ck = torch.load(Path(out) / f'step_{s}' / f'rank{rank}.pt', map_location=device)
-        model.load_state_dict(ck['model']); opt.load_state_dict(ck['opt']); step0 = ck['step']
+        load_ckpt(ck, model, opt, device); step0 = ck['step']
         if rank == 0:
             print(f'resumed from step {step0}')
 
@@ -189,7 +257,7 @@ def main():
         val = MMExamples(cfg['data_dir'], 'val', mc, 7) if (Path(cfg['data_dir']) / 'val.pt').exists() and torch.load(Path(cfg['data_dir']) / 'val.pt', weights_only=False) else None
     else:
         train = Shards(cfg['data_dir'], 'train', seq_len, 100 + rank)
-        val = Shards(cfg['data_dir'], 'val', seq_len, 7) if (Path(cfg['data_dir']) / 'val.bin').exists() else None
+        val = Shards(cfg['data_dir'], 'val', seq_len, 7) if ((Path(cfg['data_dir']) / 'val.bin').exists() or json.load(open(Path(cfg['data_dir']) / 'meta.json')).get('shards', {}).get('val')) else None
     if train.vocab != mc.vocab_size:
         raise SystemExit(f'Data vocab ({train.vocab}) does not match the model vocab ({mc.vocab_size}). Set vocab_size: auto or re-run prepare_tokens.py.')
     amp = torch.autocast(device_type='cuda' if device.startswith('cuda') else 'cpu', dtype=torch.bfloat16, enabled=use_bf16 and device.startswith('cuda'))
@@ -226,8 +294,8 @@ def main():
             if 'audio_ce' in parts:                       # only batches that contain speech to be spoken have a speech loss
                 a_sum, a_n = a_sum + float(parts['audio_ce']), a_n + 1
             tok_seen += x.numel() * world
-        sync_gradients(model, world)
-        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.get('grad_clip', 1.0))
+        sync_gradients(model, world, dense_sharded=shard_dense)
+        gn = clip_global_grad_norm(model, cfg.get('grad_clip', 1.0), world)
         opt.step(); opt.zero_grad(set_to_none=True)
         if (step + 1) % log_every == 0 or step + 1 == cfg['max_steps']:
             row = {'step': step + 1, 'ce': round(reduce_mean(acc['ce']), 4), **({'audio_ce': speech_loss(a_sum, a_n)} if mc.multimodal else {}), 'aux': round(reduce_mean(acc['aux']), 4), 'z': round(reduce_mean(acc['z']), 4),

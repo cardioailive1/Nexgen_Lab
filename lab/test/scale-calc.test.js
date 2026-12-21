@@ -46,8 +46,8 @@ console.log('scale calc tests passed');
 {
   const S2 = require('../static/scale-calc');
   const proof = S2.moeParams(S2.MOE_PRESETS.proof), target = S2.moeParams(S2.MOE_PRESETS.target);
-  assert.strictEqual(proof.total, 994403584); assert.strictEqual(proof.active, 201680128); assert.strictEqual(proof.dense, 88433920);
-  assert.strictEqual(proof.vision, 3410176); assert.strictEqual(proof.audioIn, 3602688); assert.strictEqual(proof.audioOut, 6291456);
+  assert.strictEqual(proof.total, 1013277952); assert.strictEqual(proof.active, 220554496); assert.strictEqual(proof.dense, 107308288);   // same numbers as count_params() in moe_model.py
+  assert.strictEqual(proof.vision, 3410176); assert.strictEqual(proof.audioIn, 3602688); assert.strictEqual(proof.audioOut, 25165824);
   assert.strictEqual(target.total, 701985146112); assert.strictEqual(target.active, 17072080128); assert.strictEqual(target.dense, 6200444160);
   assert.strictEqual(S2.moeParams({ ...S2.MOE_PRESETS.proof, multimodal: false }).total, 981099264);   // text-only warm-up size
   const ep = S2.estimateMoe({ ...S2.MOE_PRESETS.proof, gpu: 'a100', gpuCount: 0, price: 0, mfu: 0 });
@@ -56,11 +56,14 @@ console.log('scale calc tests passed');
   const et = S2.estimateMoe({ ...S2.MOE_PRESETS.target, gpu: 'h200', gpuCount: 256, price: 0, mfu: 0.35 });
   assert.ok(et.statesGB > 10000 && et.statesGB < 12000);             // about 11 TB of training state
   assert.ok(et.minGpusIdeal > 95 && et.minGpusIdeal < 115);
-  assert.strictEqual(et.minGpusShipped, null);                       // dense copies (about 84 GB of state) leave no room for experts + activations on 141 GB
-  assert.ok(et.notes.some(n => /not built yet/.test(n)));
+  assert.strictEqual(et.minGpusShipped, 128);                        // with shard_dense + activation checkpointing the shipped code fits from 128 H200
+  assert.ok(et.actGB > 5 && et.actGB < 12);
+  const plain = S2.estimateMoe({ ...S2.MOE_PRESETS.target, shardDense: false, checkpointing: false, gpu: 'h200', gpuCount: 256, price: 0, mfu: 0.35 });
+  assert.strictEqual(plain.minGpusShipped, null);                    // without them: dense copies (about 99 GB of state) + activations leave no room on 141 GB
+  assert.ok(plain.notes.some(n => /shard_dense/.test(n)));
   assert.ok(et.wallHours / 24 > 90 && et.wallHours / 24 < 170, 'about 4 months on 256 H200s at 35% of peak');
   assert.ok(et.cost > 2.5e6 && et.cost < 4.5e6);
   const b200 = S2.estimateMoe({ ...S2.MOE_PRESETS.target, gpu: 'b200', gpuCount: 0, price: 0, mfu: 0 });
-  assert.ok(b200.minGpusShipped === null || b200.minGpusShipped >= 64);
+  assert.ok(b200.minGpusShipped !== null && b200.minGpusShipped <= 128);
   console.log('moe planner tests passed');
 }

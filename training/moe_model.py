@@ -32,6 +32,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.distributed as dist
+from torch.utils.checkpoint import checkpoint
 
 
 @dataclass
@@ -66,18 +67,32 @@ class MoEConfig:
     audio_codebooks: int = 4      # voice
     audio_codebook_size: int = 1024
     audio_loss_coef: float = 1.0
+    # ── optional PRETRAINED eyes and ears (instead of training them from scratch). '' = from scratch.
+    vision_encoder: str = ''      # a Hugging Face id or folder of a SigLIP-style vision tower, e.g. 'google/siglip-base-patch16-224'. vision_dim must be its hidden size.
+    vision_freeze: bool = True    # keep the pretrained tower fixed and train only the projection into the brain
+    vision_mean: float = 0.5      # pixel normalisation the tower was trained with (SigLIP: 0.5 / 0.5)
+    vision_std: float = 0.5
+    audio_encoder: str = ''       # a Whisper-style encoder, e.g. 'openai/whisper-small'. audio_dim = its hidden size, n_mels = its mel bins; clips must be exactly 3000 frames (30 s)
+    audio_freeze: bool = True
+    audio_pool: int = 4           # average this many neighbouring Whisper positions into one token (1500 positions per 30 s clip otherwise)
+    # ── speed and memory (do not change the parameter count or the maths)
+    activation_checkpointing: bool = False   # recompute each layer in the backward pass: much less activation memory, about 30% more compute
+    expert_impl: str = 'loop'                # 'loop': one matmul per expert; 'batched': all local experts in three batched matmuls
 
     def __post_init__(self):
         if self.head_dim <= 0:
             self.head_dim = self.d_model // self.n_heads
         assert self.n_heads % self.n_kv_heads == 0, 'n_heads must be a multiple of n_kv_heads'
         assert 1 <= self.top_k <= self.n_experts, 'top_k must be between 1 and n_experts'
+        assert self.expert_impl in ('loop', 'batched'), "expert_impl must be 'loop' or 'batched'"
 
     @property
     def image_tokens(self) -> int:
         return (self.image_size // self.patch_size) ** 2
 
     def audio_tokens(self, frames: int) -> int:
+        if self.audio_encoder:
+            return -(-(-(-frames // 2)) // self.audio_pool)       # Whisper: one stride-2 convolution, then pooling
         return -(-(-(-frames // 2)) // 2)          # two stride-2 convolutions: ceil(ceil(frames / 2) / 2)
 
     @property
@@ -124,6 +139,10 @@ def multimodal_params(cfg: MoEConfig) -> dict:
     P = cfg.image_tokens
     vision = 3 * cfg.patch_size ** 2 * vd + P * vd + cfg.vision_layers * _enc_block_params(vd) + vd + vd * d
     audio_in = cfg.n_mels * ad * 3 + ad * ad * 3 + cfg.audio_layers * _enc_block_params(ad) + ad + ad * d
+    if cfg.vision_encoder:
+        vision = vd * d            # only the projection is counted: the pretrained tower's own weights are not (see its model card)
+    if cfg.audio_encoder:
+        audio_in = ad * d
     C, K = cfg.audio_codebooks, cfg.audio_codebook_size
     audio_out = C * K * d + d * C * K        # code embeddings and one output head per codebook
     return {'vision': vision, 'audio_in': audio_in, 'audio_out': audio_out}
@@ -190,7 +209,9 @@ class Experts(nn.Module):
         self.w3 = nn.Parameter(torch.empty(n_local, d, f))   # up
         self.w2 = nn.Parameter(torch.empty(n_local, f, d))   # down
 
-    def forward(self, xs, counts):
+    def forward(self, xs, counts, impl='loop'):
+        if impl == 'batched' and xs.shape[0] > 0:
+            return self._batched(xs, counts)
         outs, start = [], 0
         for e, c in enumerate(counts):
             if c == 0:
@@ -199,6 +220,21 @@ class Experts(nn.Module):
             start += c
             outs.append((F.silu(xe @ self.w1[e].to(xe.dtype)) * (xe @ self.w3[e].to(xe.dtype))) @ self.w2[e].to(xe.dtype))
         return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
+
+    def _batched(self, xs, counts):
+        """Same result as the loop, in three batched matmuls (no Python loop over experts). Rows are padded to the busiest
+        expert's count, so it wastes compute when the load is very uneven; the balance loss keeps it close to even."""
+        cnt = torch.as_tensor(counts, device=xs.device)
+        n, E = xs.shape[0], self.n_local
+        eid = torch.repeat_interleave(torch.arange(E, device=xs.device), cnt, output_size=n)
+        starts = torch.cumsum(cnt, 0) - cnt
+        pos = torch.arange(n, device=xs.device) - starts[eid]
+        cap = int(max(counts))
+        pad = xs.new_zeros(E, cap, self.d)
+        pad[eid, pos] = xs
+        w1, w3, w2 = self.w1.to(xs.dtype), self.w3.to(xs.dtype), self.w2.to(xs.dtype)
+        h = F.silu(torch.bmm(pad, w1)) * torch.bmm(pad, w3)
+        return torch.bmm(h, w2)[eid, pos]
 
 
 class EncBlock(nn.Module):
@@ -237,6 +273,65 @@ class VisionEncoder(nn.Module):
         for b in self.blocks:
             x = b(x)
         return self.proj(self.norm(x))
+
+
+class PretrainedVision(nn.Module):
+    """Eyes from a pretrained SigLIP-style vision tower (any Hugging Face model with a `vision_model` or a plain vision transformer that
+    returns last_hidden_state [N, patches, hidden]) plus a trained projection into the brain. Check the tower's licence before using it."""
+
+    def __init__(self, cfg: MoEConfig, load=True):
+        super().__init__()
+        from transformers import AutoConfig, AutoModel
+        src = cfg.vision_encoder
+        model = AutoModel.from_pretrained(src) if load else AutoModel.from_config(AutoConfig.from_pretrained(src))
+        tower = getattr(model, 'vision_model', model)
+        hc = tower.config
+        if (hc.image_size, hc.patch_size, hc.hidden_size) != (cfg.image_size, cfg.patch_size, cfg.vision_dim):
+            raise ValueError(f'{src} has image_size={hc.image_size}, patch_size={hc.patch_size}, hidden_size={hc.hidden_size}; the config says '
+                             f'{cfg.image_size}, {cfg.patch_size}, {cfg.vision_dim} (vision_dim is the tower hidden size). Make them match.')
+        self.tower, self.mean, self.std = tower, cfg.vision_mean, cfg.vision_std
+        self.proj = nn.Linear(hc.hidden_size, cfg.d_model, bias=False)
+        if cfg.vision_freeze:
+            for p in self.tower.parameters():
+                p.requires_grad_(False)
+
+    def forward(self, img):
+        x = (img - self.mean) / self.std
+        if all(not p.requires_grad for p in self.tower.parameters()):
+            with torch.no_grad():
+                h = self.tower(pixel_values=x).last_hidden_state
+        else:
+            h = self.tower(pixel_values=x).last_hidden_state
+        return self.proj(h)
+
+
+class PretrainedAudio(nn.Module):
+    """Ears from a pretrained Whisper-style encoder plus pooling and a trained projection. Input must be [N, n_mels, 3000] log-mel (30 s)."""
+
+    def __init__(self, cfg: MoEConfig, load=True):
+        super().__init__()
+        from transformers import AutoConfig, AutoModel
+        src = cfg.audio_encoder
+        model = AutoModel.from_pretrained(src) if load else AutoModel.from_config(AutoConfig.from_pretrained(src))
+        enc = model.get_encoder() if hasattr(model, 'get_encoder') else getattr(model, 'encoder', model)
+        hc = enc.config
+        if (hc.num_mel_bins, hc.d_model) != (cfg.n_mels, cfg.audio_dim):
+            raise ValueError(f'{src} has {hc.num_mel_bins} mel bins and hidden size {hc.d_model}; the config says n_mels={cfg.n_mels}, audio_dim={cfg.audio_dim}. Make them match.')
+        self.tower, self.pool = enc, cfg.audio_pool
+        self.proj = nn.Linear(hc.d_model, cfg.d_model, bias=False)
+        if cfg.audio_freeze:
+            for p in self.tower.parameters():
+                p.requires_grad_(False)
+
+    def forward(self, mel):
+        if all(not p.requires_grad for p in self.tower.parameters()):
+            with torch.no_grad():
+                h = self.tower(mel).last_hidden_state
+        else:
+            h = self.tower(mel).last_hidden_state
+        if self.pool > 1:
+            h = F.avg_pool1d(h.transpose(1, 2), self.pool, self.pool, ceil_mode=True).transpose(1, 2)
+        return self.proj(h)
 
 
 def sinusoid(T, dim, device):
@@ -319,7 +414,7 @@ class MoELayer(nn.Module):
         s_e, s_tok, s_w = flat_e[order], tok[order], flat_w[order]
         xs = xf[s_tok]
         if self.ep_size == 1:
-            ys = self.experts(xs, torch.bincount(s_e, minlength=self.E).tolist())
+            ys = self.experts(xs, torch.bincount(s_e, minlength=self.E).tolist(), self.cfg.expert_impl)
         else:
             ys = self._expert_parallel(xs, s_e)
         out = torch.zeros(n, d, dtype=ys.dtype, device=x.device)
@@ -338,7 +433,7 @@ class MoELayer(nn.Module):
         dist.all_to_all_single(recv_e, local_e, recv_l, send_l, group=g)
         rx = _a2a(xs, recv_l, send_l, g)
         lo = torch.argsort(recv_e, stable=True)                       # group received rows by local expert
-        ys_sorted = self.experts(rx[lo], torch.bincount(recv_e, minlength=self.e_local).tolist())
+        ys_sorted = self.experts(rx[lo], torch.bincount(recv_e, minlength=self.e_local).tolist(), self.cfg.expert_impl)
         inv = torch.empty_like(lo)
         inv[lo] = torch.arange(lo.numel(), device=lo.device)
         return _a2a(ys_sorted[inv], send_l, recv_l, g)                # back to the rows' original order on the sender
@@ -358,7 +453,7 @@ class Block(nn.Module):
 
 
 class MoETransformer(nn.Module):
-    def __init__(self, cfg: MoEConfig, ep_size=1, ep_rank=0, ep_group=None):
+    def __init__(self, cfg: MoEConfig, ep_size=1, ep_rank=0, ep_group=None, load_pretrained=True):
         super().__init__()
         self.cfg = cfg
         self.embed = nn.Embedding(cfg.vocab_size, cfg.d_model)
@@ -369,11 +464,17 @@ class MoETransformer(nn.Module):
         self._rope = {}
         if cfg.multimodal:
             C, K = cfg.audio_codebooks, cfg.audio_codebook_size
-            self.vision, self.audio_in = VisionEncoder(cfg), AudioEncoder(cfg)
+            self.vision = None if cfg.vision_encoder else VisionEncoder(cfg)
+            self.audio_in = None if cfg.audio_encoder else AudioEncoder(cfg)
             self.audio_embed = nn.Embedding(C * K, cfg.d_model)                      # one table, codebook c uses rows c*K .. c*K+K-1
             self.audio_head = nn.Linear(cfg.d_model, C * K, bias=False)               # one K-way head per codebook, side by side
             self.register_buffer('_cb_offsets', torch.arange(C) * K, persistent=False)
         self.apply(self._init)
+        if cfg.multimodal:                                  # pretrained towers are created AFTER the random init so it cannot overwrite them
+            if cfg.vision_encoder:
+                self.vision = PretrainedVision(cfg, load_pretrained)
+            if cfg.audio_encoder:
+                self.audio_in = PretrainedAudio(cfg, load_pretrained)
 
     def _init(self, m):
         std = self.cfg.init_std
@@ -396,16 +497,19 @@ class MoETransformer(nn.Module):
     def embed_inputs(self, ids, media=None):
         """Token embeddings, with the <image> / <audio_in> placeholders replaced by encoder outputs and audio-code frames embedded."""
         x = self.embed(ids)
+        self._used = set()
         if not self.cfg.multimodal or not media:
             return x
         sp = self.cfg.special
         if media.get('images') is not None:
+            self._used.add('vision')
             v = self.vision(media['images'].to(x.dtype if x.dtype != torch.float16 else torch.float32)).to(x.dtype)
             mask = ids == sp['image']
             if int(mask.sum()) != v.shape[0] * v.shape[1]:
                 raise ValueError(f"{int(mask.sum())} <image> placeholders but {v.shape[0]} images x {v.shape[1]} tokens = {v.shape[0] * v.shape[1]}")
             x = x.masked_scatter(mask.unsqueeze(-1), v.reshape(-1, v.shape[-1]))
         if media.get('mels') is not None:
+            self._used.add('audio_in')
             a = self.audio_in(media['mels']).to(x.dtype)
             mask = ids == sp['audio_in']
             if int(mask.sum()) != a.shape[0] * a.shape[1]:
@@ -415,6 +519,7 @@ class MoETransformer(nn.Module):
         if codes is not None:
             m = codes[..., 0] >= 0
             if bool(m.any()):
+                self._used.add('audio_embed')
                 e = self.audio_embed(codes[m] + self._cb_offsets).sum(1).to(x.dtype)
                 x = x.masked_scatter(m.unsqueeze(-1), e)
         return x
@@ -424,7 +529,10 @@ class MoETransformer(nn.Module):
         x = self.embed_inputs(ids, media)
         aux = z = ids.new_zeros(()).float()
         for b in self.blocks:
-            x, a, zz = b(x, cos, sin)
+            if self.cfg.activation_checkpointing and self.training and torch.is_grad_enabled():
+                x, a, zz = checkpoint(b, x, cos, sin, use_reentrant=False)    # the layer is recomputed in backward; every rank does it together
+            else:
+                x, a, zz = b(x, cos, sin)
             aux, z = aux + a, z + zz
         return self.norm(x), aux, z
 
@@ -448,14 +556,32 @@ class MoETransformer(nn.Module):
             tm = at[..., 0] != -100
             if bool(tm.any()):
                 C, K = self.cfg.audio_codebooks, self.cfg.audio_codebook_size
+                self._used.add('audio_head')
                 al = self.audio_head(x[tm]).float().view(-1, C, K)
                 ace = F.cross_entropy(al.reshape(-1, K), at[tm].reshape(-1))
                 total = total + self.cfg.audio_loss_coef * ace
                 parts['audio_ce'] = ace.detach()
+        if getattr(self, '_touch_all', False) and self.cfg.multimodal and self.training:
+            total = total + self._touch_unused(x)
         return logits, total, parts
 
+    def _touch_unused(self, x):
+        """With FSDP every rank must produce a gradient for the same set of weights on every step. A batch with no picture (or no speech) would
+        leave the eyes (or ears, or voice) without one on that rank only. Run the unused parts on a blank input and add 0 times the result."""
+        c, dev, dt = self.cfg, x.device, x.dtype
+        used, extra = getattr(self, '_used', set()), x.new_zeros(()).float()
+        if 'vision' not in used:
+            extra = extra + self.vision(torch.zeros(1, 3, c.image_size, c.image_size, device=dev, dtype=dt)).float().sum() * 0
+        if 'audio_in' not in used:
+            extra = extra + self.audio_in(torch.zeros(1, c.n_mels, 8, device=dev, dtype=dt)).float().sum() * 0
+        if 'audio_embed' not in used:
+            extra = extra + self.audio_embed(self._cb_offsets.unsqueeze(0)).float().sum() * 0
+        if 'audio_head' not in used:
+            extra = extra + self.audio_head(x[:1, :1]).float().sum() * 0
+        return extra
+
     @torch.no_grad()
-    def speak(self, ids, n_frames, media=None):
+    def speak(self, ids, n_frames, media=None, stop_at_end=False):
         """Greedy speech generation: ids must end with the <audio_out> marker. Returns codes [B, n_frames, C] to be decoded by an
         audio codec. Recomputes the whole sequence for every frame (slow, fine for tests)."""
         self.eval()
@@ -468,16 +594,20 @@ class MoETransformer(nn.Module):
             x, _, _ = self.hidden(ids, m)
             h = x[:, -1]
             nxt = self.audio_head(h).view(B, C, self.cfg.audio_codebook_size).argmax(-1)     # next frame's codes
+            if stop_at_end and B == 1:
+                lg = F.linear(h, self.embed.weight) if self.lm_head is None else self.lm_head(h)
+                if int(lg.argmax(-1)) == sp['audio_end']:                  # the model chose to stop talking
+                    break
             frames.append(nxt)
             ids = torch.cat([ids, torch.full((B, 1), sp['audio_out'], dtype=ids.dtype, device=ids.device)], 1)
             codes = torch.cat([codes, nxt.unsqueeze(1)], 1)
-        return torch.stack(frames, 1)
+        return torch.stack(frames, 1) if frames else torch.zeros(B, 0, C, dtype=torch.long, device=ids.device)
 
     def expert_params(self):
         return [p for n, p in self.named_parameters() if '.experts.' in n]
 
     def dense_params(self):
-        return [p for n, p in self.named_parameters() if '.experts.' not in n]
+        return [p for n, p in self.named_parameters() if '.experts.' not in n and p.requires_grad]
 
     def load_stats(self):
         """Per layer: busiest expert's share of tokens divided by an even share (1.0 is perfectly balanced)."""
@@ -505,14 +635,14 @@ class MoETransformer(nn.Module):
 
 
 @torch.no_grad()
-def sync_gradients(model: MoETransformer, world_size: int, group=None):
+def sync_gradients(model: MoETransformer, world_size: int, group=None, dense_sharded=False):
     """After backward, with every rank on a different batch and experts split across the same ranks.
     Non-expert weights are replicated: average their gradients. Expert weights are unique to one rank, and their
     gradient already holds the contributions of every rank's tokens (they arrived through the all-to-all), so only
     the 1/world_size of the data-parallel average is applied."""
     if world_size == 1:
         return
-    for p in model.dense_params():
+    for p in ([] if dense_sharded else model.dense_params()):      # FSDP already averaged the sharded dense gradients
         if p.grad is None:
             p.grad = torch.zeros_like(p)
         dist.all_reduce(p.grad, op=dist.ReduceOp.SUM, group=group)
@@ -520,3 +650,52 @@ def sync_gradients(model: MoETransformer, world_size: int, group=None):
     for p in model.expert_params():
         if p.grad is not None:
             p.grad.div_(world_size)
+
+
+def shard_dense_weights(model: MoETransformer):
+    """Fully shard the NON-expert weights (attention, embeddings, routers, eyes, ears, voice) across all ranks with PyTorch FSDP2
+    (fully_shard): each layer's weights are gathered just before it runs and freed after, and gradients are reduce-scattered, so a rank
+    holds 1/world of the dense weights, gradients and Adam state instead of a full copy. Expert weights are left alone (they are already
+    split by expert parallelism). Call after moving the model to its device. Use sync_gradients(..., dense_sharded=True) afterwards.
+    Only forward() is hooked: call the model through model(...), not model.hidden()/speak() directly."""
+    from torch.distributed.fsdp import fully_shard
+    experts = set(model.expert_params())
+    model._touch_all = True
+    for b in model.blocks:
+        fully_shard(b, ignored_params=set(b.moe.experts.parameters()))
+    fully_shard(model, ignored_params=experts)
+    return model
+
+
+def _is_sharded(p):
+    return hasattr(p, 'to_local')
+
+
+@torch.no_grad()
+def clip_global_grad_norm(model: MoETransformer, max_norm: float, world_size: int, group=None):
+    """Clip by the norm of the WHOLE model's gradient, identical on every rank. (Replicated dense weights are counted once;
+    expert weights and FSDP-sharded dense weights are different pieces on every rank, so their squares are summed over ranks.)"""
+    rep = pieces = 0.0
+    dev = None
+    expert_ids = {id(p) for p in model.expert_params()}
+    for p in model.parameters():
+        if p.grad is None:
+            continue
+        g = p.grad.to_local() if _is_sharded(p.grad) else p.grad
+        dev = g.device
+        sq = g.float().pow(2).sum()
+        if _is_sharded(p) or id(p) in expert_ids:
+            pieces = pieces + sq
+        else:
+            rep = rep + sq
+    if dev is None:
+        return torch.zeros(())
+    pieces = torch.as_tensor(pieces, device=dev, dtype=torch.float32)
+    if world_size > 1:
+        dist.all_reduce(pieces, group=group)
+    total = (torch.as_tensor(rep, device=dev, dtype=torch.float32) + pieces).sqrt()
+    coef = (max_norm / (total + 1e-6)).clamp(max=1.0)
+    for p in model.parameters():
+        if p.grad is not None:
+            p.grad.mul_(coef)
+    return total

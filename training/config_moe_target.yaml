@@ -39,6 +39,10 @@ model:
   audio_codebooks: 8
   audio_codebook_size: 2048
   audio_loss_coef: 1.0
+  activation_checkpointing: true
+  expert_impl: batched
+
+shard_dense: true            # FSDP: attention, embeddings, routers and the eyes/ears/voice are split across all GPUs too
 
 seq_len: 8192
 # 256 GPUs x 1 sequence x 8192 tokens x 2 accumulation = about 4.2M tokens per step; 2.4M steps = about 10T tokens
