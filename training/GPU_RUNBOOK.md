@@ -21,7 +21,7 @@ bash gpu_smoke.sh                               # runs every check below that do
 ## 2. Speech (needs the real Mimi download; the pod can reach Hugging Face, the Lab sandbox cannot)
 
 1. `pip install transformers`, then `python encode_speech_pairs.py --pairs pairs.jsonl --out data/speech --codec mimi`.
-2. Check the codec itself first: encode one of your recordings and decode it back (`audio_codec.MimiCodec`), then listen. If that sounds bad, nothing the model does can fix it.
+2. Check the codec itself first: `python check_codec.py --codec mimi --wav my_recording.wav --codebooks 8` encodes a recording, decodes it, writes `roundtrip.wav` and prints the code shape and a similarity number. Listen to it next to the original. If that sounds bad, nothing the model does can fix it.
 3. Re-run `prepare_multimodal.py --speech-pairs data/speech/speech.jsonl`, train, then `speak.py ... --codec mimi`. A 1B model trained on a small set will not speak well; you are checking that the chain works and the loss `audio_ce` falls.
 
 ## 3. Several GPUs on one machine (2 to 8), about two hours
