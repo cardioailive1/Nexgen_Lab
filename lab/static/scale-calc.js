@@ -60,6 +60,52 @@
     return out;
   }
 
+
+  // ── Sparse MoE pretrained from scratch (training/moe_model.py + train_moe_scratch.py) ──────────────────────────────
+  // Same parameter formula as moe_model.count_params(); the node test checks the two agree on the shipped configs.
+  const MOE_PRESETS = {
+    proof:  { name: 'Proof size (about 1B)',      vocab: 32000,  d: 768,  layers: 16, heads: 12, kvHeads: 4, headDim: 0, experts: 64,  topK: 8, expertDim: 384,  tied: false, tokensB: 4,     seqLen: 2048, microBatch: 4,
+              note: 'config_moe_proof.yaml. Runs on one 40-80 GB GPU. Its job is to show the code trains before money goes into a cluster.' },
+    target: { name: 'Target design (about 700B)', vocab: 128000, d: 4096, layers: 96, heads: 32, kvHeads: 8, headDim: 0, experts: 512, topK: 8, expertDim: 1152, tied: false, tokensB: 10000, seqLen: 8192, microBatch: 1,
+              note: 'config_moe_target.yaml. A design spec: 96 layers, 512 experts, 8 used per token. Never run at this size.' },
+  };
+  function moeParams(a) {
+    const hd = a.headDim > 0 ? a.headDim : Math.floor(a.d / a.heads);
+    const embed = a.vocab * a.d, head = a.tied ? 0 : a.vocab * a.d;
+    const attn = a.d * a.heads * hd + 2 * a.d * a.kvHeads * hd + a.heads * hd * a.d;
+    const dense = embed + head + a.layers * (attn + 2 * a.d + a.d * a.experts) + a.d;
+    const perExpert = 3 * a.d * a.expertDim, experts = a.layers * a.experts * perExpert;
+    return { total: dense + experts, active: dense + a.layers * a.topK * perExpert, dense, experts, perExpert, attention: a.layers * attn, embedding: embed + head, headDim: hd };
+  }
+  // a: architecture (see MOE_PRESETS) plus {tokensB, seqLen, microBatch, gpu, gpuCount, mfu, price}
+  function estimateMoe(a) {
+    const g = GPUS[a.gpu] || GPUS.h200, price = a.price > 0 ? a.price : g.price, usable = g.mem * 0.9;
+    const p = moeParams(a), out = { params: p, gpu: g.name, price, notes: [] };
+    const actPerGpuGB = a.microBatch * a.seqLen * (a.d * 34 + a.topK * a.expertDim * 6) * 2 / 1e9 / 4 * a.layers;   // rough, same rule as train_moe_scratch.py
+    out.actGB = actPerGpuGB;
+    out.statesGB = p.total * 16 / GB;                                              // fp32 weights + gradients + two Adam moments, if everything were sharded perfectly
+    out.minGpusIdeal = Math.max(1, Math.ceil((out.statesGB * 1.15 + actPerGpuGB) / usable));
+    // The code in training/ splits ONLY the experts across GPUs; attention, embeddings and routers are copied on every GPU.
+    const perGpu = n => (p.dense + p.experts / n) * 16 / GB + actPerGpuGB;
+    out.shippedPerGpuGB = perGpu;
+    out.minGpusShipped = null;
+    for (let n = 1; n <= a.experts; n *= 2) { if (a.experts % n === 0 && perGpu(n) <= usable) { out.minGpusShipped = n; break; } }
+    out.denseStatesGB = p.dense * 16 / GB;
+    out.flops = 6 * p.active * a.tokensB * 1e9;
+    const n = Math.max(a.gpuCount || 0, out.minGpusShipped || out.minGpusIdeal);
+    const mfu = a.mfu > 0 ? a.mfu : 0.35;                                          // sparse MoE with a Python expert loop is below dense-model utilisation
+    out.gpuCount = n; out.mfu = mfu;
+    out.gpuHours = out.flops / (g.tflops * 1e12 * mfu) / 3600;
+    out.wallHours = out.gpuHours / n; out.cost = out.gpuHours * price;
+    out.tokensPerParam = a.tokensB * 1e9 / p.active;
+    if (!out.minGpusShipped) out.notes.push('With the code as written, this size does not fit on any number of ' + g.name + ' GPUs: the copies of the attention, embedding and router weights take about ' + Math.round(out.denseStatesGB) + ' GB of training state on every GPU, and about ' + Math.round(actPerGpuGB) + ' GB more goes to activations (no activation checkpointing). Sharding the dense weights (FSDP) and activation checkpointing are not built yet.');
+    else if (out.minGpusShipped > out.minGpusIdeal * 1.5) out.notes.push('Because only the experts are split, the shipped code needs ' + out.minGpusShipped + ' GPUs where perfect sharding would need about ' + out.minGpusIdeal + '.');
+    if (n > 64) out.notes.push('More than 64 GPUs is beyond a self-serve RunPod cluster; it needs a reserved cluster contract.');
+    if (out.wallHours > 24 * 90) out.notes.push('Longer than 90 days of wall-clock time on this many GPUs.');
+    if (out.tokensPerParam < 5) out.notes.push('Fewer than 5 training tokens per active parameter: expect an undertrained model. Large runs usually use 20 or more.');
+    return out;
+  }
+
   function human(n, unit) {
     if (!isFinite(n)) return 'n/a';
     const a = Math.abs(n);
@@ -72,6 +118,6 @@
     const d = hours / 24; if (d < 365) return Math.round(d) + ' days';
     return (d / 365).toFixed(1) + ' years';
   }
-  const api = { GPUS, PRESETS, BYTES, estimate, human, duration };
+  const api = { GPUS, PRESETS, BYTES, estimate, MOE_PRESETS, moeParams, estimateMoe, human, duration };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScaleCalc = api;
 })(typeof window !== 'undefined' ? window : globalThis);

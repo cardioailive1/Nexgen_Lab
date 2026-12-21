@@ -1,0 +1,42 @@
+# Sparse MoE pretraining from scratch: the PROOF size (about 1B parameters, about 0.2B active per token).
+# Same design as the big model (router, top-k experts, GQA attention, RoPE, load-balance loss), shrunk so that it runs on ONE
+# GPU of 40-80 GB. Its job is to show the code trains (loss goes down, experts stay balanced) before any money goes into a cluster.
+# STATUS: tested on CPU only. Never run on a GPU. Read MOE_FROM_SCRATCH.md.
+#
+#   1. python prepare_tokens.py --input your_text.jsonl --out data/moe_proof --tokenizer byte      (or a licensed HF tokenizer)
+#   2. python train_moe_scratch.py --config config_moe_proof.yaml --dry-run
+#   3. python train_moe_scratch.py --config config_moe_proof.yaml --max-steps 20
+#   4. On several GPUs:  bash launch_moe.sh config_moe_proof.yaml --max-steps 20
+status: runnable
+data_dir: data/moe_proof
+output_dir: checkpoints/moe-proof
+
+model:
+  vocab_size: auto          # taken from data_dir/meta.json
+  d_model: 768
+  n_layers: 16
+  n_heads: 12
+  n_kv_heads: 4
+  n_experts: 64
+  top_k: 8
+  expert_dim: 384
+  max_seq_len: 2048
+  rope_theta: 10000.0
+  aux_loss_coef: 0.01
+  z_loss_coef: 0.001
+
+seq_len: 2048
+micro_batch_size: 4
+grad_accum: 8
+max_steps: 200
+lr: 0.0003
+min_lr_ratio: 0.1
+warmup_steps: 20
+weight_decay: 0.1
+grad_clip: 1.0
+bf16: true
+log_every: 10
+eval_every: 50
+eval_batches: 8
+save_every: 100
+seed: 1
