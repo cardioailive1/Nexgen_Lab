@@ -322,9 +322,9 @@
     } catch (_e) { bad = 'Check the numbers.'; }
     const gb = n => n >= 1000 ? (n / 1000).toFixed(1) + ' TB' : Math.round(n) + ' GB';
     const sci = n => { const x = Math.floor(Math.log10(n)); return (n / Math.pow(10, x)).toFixed(1) + ' × 10^' + x; };
-    const stat = (k, v, sub) => dc('div', { style: 'padding:12px;border:1px solid var(--border);border-radius:12px;min-width:150px;flex:1' },
+    const stat = (k, v, sub, col) => dc('div', { style: 'padding:12px;border:1px solid var(--border);border-radius:12px;min-width:150px;flex:1' + (col ? ';border-left:4px solid ' + col : '') },
       dc('div', { style: mono + 'font-size:10px;color:var(--text3);letter-spacing:.12em;text-transform:uppercase' }, k),
-      dc('div', { style: 'font-size:22px;font-weight:800;color:var(--text);margin-top:4px' }, v), sub && dc('div', { style: mono + 'font-size:10px;color:var(--text3);margin-top:2px' }, sub));
+      dc('div', { style: 'font-size:22px;font-weight:800;color:' + (col || 'var(--text)') + ';margin-top:4px' }, v), sub && dc('div', { style: mono + 'font-size:10px;color:var(--text3);margin-top:2px' }, sub));
     const nf2 = (label_, k, w) => dc('div', { style: `width:${w || 100}px` }, label(label_), textInput(X.pipe[k], v => { X.pipe[k] = v === '' ? 1 : +v; }, '', 'number'));
     const code = t => dc('pre', { style: mono + 'font-size:10px;line-height:1.6;white-space:pre-wrap;padding:10px;background:var(--panel);border-radius:6px;color:var(--text2);margin:6px 0' }, t);
     const G = 'var(--green,#4FD6A5)', A = 'var(--amber,#FFC85C)', R = 'var(--red,#FF8A8A)';
@@ -344,26 +344,36 @@
       ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
     ];
     const AX = S.MOE_PRESETS.model100, ap = S.moeParams(AX);
-    const axiom = card(dc('div', { className: 'card-label' }, 'OUR MODEL: NEXGENAXIOM'),
-      hint('The size chosen on 22 Dec 2026: a multimodal sparse Mixture-of-Experts model (text, pictures, speech in, speech out) trained from scratch. STATUS: DESIGN CHOSEN, NOT TRAINED. Only the 1B proof model has been trained so far, on a toy task. The full config is training/config_moe_100b.yaml.'),
+    const dot = c => dc('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:50%;background:' + c + ';margin-right:8px;flex:none' });
+    const gate = (c, t, tag) => dc('div', { style: 'display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)' }, dot(c), dc('span', { style: 'flex:1' }, t), dc('span', { style: mono + 'font-size:10px;font-weight:700;color:' + c }, tag));
+    const axiom = card(row(dc('div', { className: 'card-label' }, 'OUR MODEL: NEXGENAXIOM'), pill('DESIGN CHOSEN · NOT TRAINED', 'var(--amber,#FFC85C)')),
+      hint('The size chosen on 22 Dec 2026: a multimodal sparse Mixture-of-Experts model (text, pictures, speech in, speech out) trained from scratch. Only the 1B proof model has been trained so far, on a toy task. The full config is training/config_moe_100b.yaml.'),
       dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:8px 0' },
-        stat('Total parameters', S.human(ap.total), AX.experts + ' experts per layer, ' + AX.topK + ' used per token'),
-        stat('Active per token', S.human(ap.active), (ap.active / ap.total * 100).toFixed(1) + '% of the model'),
-        stat('Layers x width', AX.layers + ' x ' + AX.d, AX.heads + ' heads, ' + AX.kvHeads + ' KV heads, expert width ' + AX.expertDim),
-        stat('Training tokens', AX.tokensB + ' B', 'about 20 per active parameter'),
-        stat('GPUs', '16 min, 32 planned', 'H200; speed at this size is not measured')),
-      hint('Before money is spent: speech output trained with real codec codes; a 2 to 8 GPU test over NCCL; the busiest expert under 3 times its fair share; a measured speed; and a licensed corpus of about 110 B tokens plus pictures and audio. Use the button below to see its memory, time and cost.'),
+        stat('Total parameters', S.human(ap.total), AX.experts + ' experts per layer, ' + AX.topK + ' used per token', G),
+        stat('Active per token', S.human(ap.active), (ap.active / ap.total * 100).toFixed(1) + '% of the model', G),
+        stat('Layers x width', AX.layers + ' x ' + AX.d, AX.heads + ' heads, ' + AX.kvHeads + ' KV heads, expert width ' + AX.expertDim, G),
+        stat('Training tokens', AX.tokensB + ' B', 'about 20 per active parameter: a planning rule', A),
+        stat('GPUs', '16 min, 32 planned', 'H200; speed at this size is not measured', A)),
+      dc('div', { style: mono + 'font-size:10px;color:var(--text3);margin-bottom:6px;display:flex;gap:16px;flex-wrap:wrap' }, dc('span', { style: 'color:' + G }, '● GREEN: fixed or tested'), dc('span', { style: 'color:' + A }, '● AMBER: estimate or partly tested'), dc('span', { style: 'color:' + R }, '● RED: not done')),
+      dc('div', { style: 'margin:6px 0' }, label('GATES BEFORE MONEY IS SPENT'),
+        gate(G, 'Eyes and ears learn from pictures and tones (1B proof, 40/40 on both, toy task)', 'DONE'),
+        gate(G, 'Mimi speech codec works on real audio (real clip, clear on playback)', 'DONE'),
+        gate(A, 'Router balance: busiest expert about 2.3 to 3 times its fair share at the end of the proof run, target under 3', 'PARTLY'),
+        gate(R, 'Voice (speech out) trained on real codec codes', 'NOT DONE'),
+        gate(R, '2 to 8 GPU test over NCCL (expert parallelism and FSDP)', 'NOT DONE'),
+        gate(R, 'Measured speed at 8 or more GPUs (cost is an estimate until then)', 'NOT DONE'),
+        gate(R, 'About 110 B licensed tokens of text, plus pictures and audio', 'NOT DONE')),
       btn('Load NexgenAxiom into the planner', 'btn-sm btn-cyan', () => apply('model100')));
     if (!X.pipe) X.pipe = { name: 'axiom-proof', cfg: 'config_moe_proof.yaml', exp: 'export', text: '', gpus: 1, tok: 'byte', demo: false };
     const PP = X.pipe;
     const pipeCmd = ['python pipeline.py --name ' + (PP.name || 'my-run') + ' --config ' + PP.cfg + (PP.exp ? ' --export ' + PP.exp : '') + (PP.text ? " --text '" + PP.text + "'" : '')
       + ' --tokenizer ' + (PP.tok || 'byte') + (+PP.gpus > 1 ? ' --gpus ' + PP.gpus : '') + (PP.demo ? ' --demo' : '') + (PP.cfg !== 'config_moe_proof.yaml' && PP.cfg !== 'config_moe_proof_text.yaml' ? ' --allow-spec-only' : '')];
-    const pipeStages = [['check', 'GPUs, config status, disk, data given'], ['speech', 'spoken replies to codec codes (only if you pass them)'], ['data', 'tokenise the export and text'], ['plan', 'dry run: size and memory per GPU'],
-      ['train', 'trains; resumes from the newest checkpoint after a crash'], ['export', 'merge the per-GPU files into one model file'], ['eval', 'held-out validation loss (and the picture and tone test on demo data)'], ['report', 'one summary file']];
+    const pipeStages = [['check', 'GPUs, config status, disk, data given', G], ['speech', 'spoken replies to codec codes (only if you pass them; real Mimi not run in it yet)', A], ['data', 'tokenise the export and text', G], ['plan', 'dry run: size and memory per GPU', G],
+      ['train', 'trains; resumes from the newest checkpoint after a crash (one GPU tested; several not)', A], ['export', 'merge the per-GPU files into one model file', G], ['eval', 'held-out validation loss (and the picture and tone test on demo data)', G], ['report', 'one summary file', G]];
     const pipe = card(dc('div', { className: 'card-label' }, 'TRAIN FROM SCRATCH: THE PIPELINE'),
-      hint('One command takes your data to a trained model file. Each finished stage is remembered, so running it again after a crash continues where it stopped. Start the GPU pod yourself first and stop it when the pipeline prints its summary. This is separate from 5 · Train, which fine-tunes an existing model with LoRA.'),
-      dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:6px 0' }, ...pipeStages.map(([k, t], i) => dc('div', { style: 'padding:6px 10px;border:1px solid var(--border);border-radius:10px;min-width:150px;flex:1' },
-        dc('div', { style: mono + 'font-size:10px;color:var(--cyan,#4FD6E5);letter-spacing:.1em' }, (i + 1) + ' · ' + k.toUpperCase()), dc('div', { style: 'font-size:12px;color:var(--text2);margin-top:2px' }, t)))),
+      hint('Green stages are tested end to end on CPU, amber ones are only partly tested. One command takes your data to a trained model file. Each finished stage is remembered, so running it again after a crash continues where it stopped. Start the GPU pod yourself first and stop it when the pipeline prints its summary. This is separate from 5 · Train, which fine-tunes an existing model with LoRA.'),
+      dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:6px 0' }, ...pipeStages.map(([k, t, c], i) => dc('div', { style: 'padding:6px 10px;border:1px solid var(--border);border-left:4px solid ' + c + ';border-radius:10px;min-width:150px;flex:1' },
+        dc('div', { style: mono + 'font-size:10px;color:' + c + ';letter-spacing:.1em' }, (i + 1) + ' · ' + k.toUpperCase()), dc('div', { style: 'font-size:12px;color:var(--text2);margin-top:2px' }, t)))),
       row(dc('div', { style: 'width:150px' }, label('Run name'), textInput(PP.name, v => { PP.name = v; })),
         dc('div', {}, label('Model config'), select([['config_moe_proof.yaml', 'Proof 1B (multimodal)'], ['config_moe_proof_text.yaml', 'Proof 1B (text only)'], ['config_moe_100b.yaml', 'NexgenAxiom 100B (spec only)']], PP.cfg, v => { PP.cfg = v; render(); })),
         dc('div', { style: 'width:150px' }, label('Export folder'), textInput(PP.exp, v => { PP.exp = v; })), dc('div', { style: 'width:180px' }, label('Text documents (glob)'), textInput(PP.text, v => { PP.text = v; })),
