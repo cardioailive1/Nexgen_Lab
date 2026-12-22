@@ -313,7 +313,7 @@
     if (!S || !S.estimateMoe) return note('The scale calculator did not load.', 'var(--red,#FF8A8A)');
     if (!B.moe) B.moe = { preset: 'proof', gpu: 'a100', gpuCount: 0, price: 0, mfu: 0, ...S.MOE_PRESETS.proof };
     const X = B.moe;
-    const apply = key => { X.preset = key; Object.assign(X, S.MOE_PRESETS[key]); X.gpu = key === 'proof' ? 'a100' : 'h200'; X.gpuCount = key === 'proof' ? 0 : 256; render(); };
+    const apply = key => { X.preset = key; Object.assign(X, S.MOE_PRESETS[key]); X.gpu = key === 'proof' ? 'a100' : 'h200'; X.gpuCount = key === 'proof' ? 0 : key === 'model100' ? 32 : 256; render(); };
     const nf = (label_, k, w) => dc('div', { style: `width:${w || 100}px` }, label(label_), textInput(X[k], v => { X[k] = v === '' ? 0 : +v; }, '', 'number'));
     let e, bad = null;
     try {
@@ -340,7 +340,19 @@
       ['The corpus itself: trillions of licensed tokens of text, images and speech, and the hundreds of terabytes of storage for it', 'NOT AVAILABLE', R],
       ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
     ];
+    const AX = S.MOE_PRESETS.model100, ap = S.moeParams(AX);
+    const axiom = card(dc('div', { className: 'card-label' }, 'OUR MODEL: NEXGENAXIOM'),
+      hint('The size chosen on 22 Dec 2026: a multimodal sparse Mixture-of-Experts model (text, pictures, speech in, speech out) trained from scratch. STATUS: DESIGN CHOSEN, NOT TRAINED. Only the 1B proof model has been trained so far, on a toy task. The full config is training/config_moe_100b.yaml.'),
+      dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:8px 0' },
+        stat('Total parameters', S.human(ap.total), AX.experts + ' experts per layer, ' + AX.topK + ' used per token'),
+        stat('Active per token', S.human(ap.active), (ap.active / ap.total * 100).toFixed(1) + '% of the model'),
+        stat('Layers x width', AX.layers + ' x ' + AX.d, AX.heads + ' heads, ' + AX.kvHeads + ' KV heads, expert width ' + AX.expertDim),
+        stat('Training tokens', AX.tokensB + ' B', 'about 20 per active parameter'),
+        stat('GPUs', '16 min, 32 planned', 'H200; speed at this size is not measured')),
+      hint('Before money is spent: speech output trained with real codec codes; a 2 to 8 GPU test over NCCL; the busiest expert under 3 times its fair share; a measured speed; and a licensed corpus of about 110 B tokens plus pictures and audio. Use the button below to see its memory, time and cost.'),
+      btn('Load NexgenAxiom into the planner', 'btn-sm btn-cyan', () => apply('model100')));
     return dc('div', {},
+      axiom,
       card(dc('div', { className: 'card-label' }, 'PRETRAIN THE MULTIMODAL MODEL FROM SCRATCH'),
         hint('One model that thinks, sees, hears and speaks, with its weights starting random: this is not fine-tuning. Brain: a decoder-only transformer where every layer\'s feed-forward is a Mixture-of-Experts, so a router picks a few of many experts for each token and only a small part of the model works on each token. Eyes: a vision encoder turns each image into tokens. Ears: an audio encoder turns speech into tokens. Voice: the model writes speech as audio-codec codes. All of them live in one sequence and train together. The code is in training/ (moe_model.py, train_moe_scratch.py). Prove it at the 1B size first; the large design is sized here and written as a spec, but a model of that size needs a cluster, months and a large budget. Numbers below are estimates.'),
         row(...Object.entries(S.MOE_PRESETS).map(([k, p]) => btn(p.name, 'btn-sm ' + (X.preset === k ? 'btn-cyan' : 'btn-muted'), () => apply(k)))),

@@ -122,3 +122,11 @@ Trained on the synthetic demo set from `make_demo_export.py` (570 train examples
 | 1,000 (resumed) | 0.0 / 0.0 | 40/40 | 40/40 |
 
 What this says: the picture path, the audio path and the text brain train together and the model answers from what it is shown, not from guessing. The tone path needed more steps than the picture path. A low loss alone hid that at step 200, so check with `eval_demo.py`. What it does NOT say: this is a toy task with four classes on synthetic data. It is not a quality result, and nothing here measures reasoning, real photos, real speech or the speech-out voice. Router balance (`busiest_expert_x`) came down from about 6 to about 2.3-3 over the longer run.
+
+## NexgenAxiom, the chosen size (22 Dec 2026): about 103B total, 5.3B active, 110B tokens
+
+`config_moe_100b.yaml` (status spec_only). 40 layers, d_model 2560, 256 experts with 8 used per token (5.2% of the weights active), expert width 1280, 128k vocabulary, eyes/ears/voice at the target's sizes, 4,096-token sequences. Counts: 102,843,571,968 total, 5,326,003,968 active, 2,180,275,968 dense (pinned in the planner test and checked against `count_params`). Tokens: 110B, about 20 per active parameter, 1,048,576 tokens per step on 32 H200 (105,000 steps).
+
+Planner estimate on H200 at $4.40: memory needs at least 16 GPUs (shard_dense + checkpointing); 32 planned. 6.6K GPU-hours (about $29K, 9 days on 32 GPUs) at an assumed 15% of peak speed; about 25K GPU-hours (about $109K, 32 days) at the 4% measured on the small proof model. Plan for that range. These are estimates, not measurements at this size.
+
+Gates before spending on it: (1) speech output trained with real Mimi codes, (2) a 2-8 GPU run over NCCL for expert parallelism and FSDP, (3) busiest expert under 3x its fair share, (4) a measured tokens-per-second on at least 8 GPUs, (5) a licensed text, picture and audio corpus of about 110B tokens, which does not exist in this repo yet. A short-token run of a 100B model is not worth it: with only 5B tokens it would see under 1 token per active parameter and learn little.
