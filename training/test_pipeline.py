@@ -43,4 +43,9 @@ cfg2 = dict(cfg); cfg2['model'] = dict(cfg['model'], n_experts=8)
 yaml.safe_dump(cfg2, open(T / 'cfg2.yaml', 'w'))
 g = sh('pipeline.py', '--name', 'g', '--work', T / 'run4', '--config', T / 'cfg2.yaml', '--export', T / 'demo' / 'export', '--gpus', '3', '--only', 'check', ok=False)
 assert g.returncode == 1 and 'cannot be split evenly' in g.stderr, g.stderr
+# paths are looked up from the folder you ran it in, not the training folder; a wrong path gives a clear message
+miss = subprocess.run([sys.executable, str(HERE / 'pipeline.py'), '--name', 'm', '--work', str(T / 'run5'), '--config', str(T / 'cfg.yaml'), '--export', 'no/such/export'], capture_output=True, text=True, cwd=T, env={**os.environ})
+assert miss.returncode == 1 and 'does not exist' in miss.stderr, miss.stderr
+rel = subprocess.run([sys.executable, str(HERE / 'pipeline.py'), '--name', 'r', '--work', 'run6', '--config', 'cfg.yaml', '--export', 'demo/export', '--print'], capture_output=True, text=True, cwd=T, env={**os.environ})
+assert rel.returncode == 0 and str(T / 'demo' / 'export') in rel.stdout, rel.stdout + rel.stderr
 print('pipeline tests passed')

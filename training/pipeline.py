@@ -43,7 +43,11 @@ def gpu_count():
 class Pipeline:
     def __init__(self, a):
         self.a = a
-        self.work = Path(a.work or f'runs/{a.name}')
+        # the stages run with the training folder as their working directory, so make every path the user typed absolute first
+        ab = lambda x: os.path.abspath(os.path.expanduser(x)) if x else x
+        a.config, a.export, a.data_dir, a.speech_pairs_raw = ab(a.config), ab(a.export), ab(a.data_dir), ab(a.speech_pairs_raw)
+        a.text = ','.join(ab(t) for t in a.text.split(',')) if a.text else a.text
+        self.work = Path(ab(a.work or f'runs/{a.name}'))
         self.cfg = yaml.safe_load(open(a.config))
         self.multimodal = bool(self.cfg.get('model', {}).get('multimodal'))
         self.data_dir = str(self.work / 'data')
@@ -90,6 +94,11 @@ class Pipeline:
         if c.get('status') == 'spec_only' and not self.a.allow_spec_only:
             problems.append(f'{self.a.config} is marked spec_only: a design that has never run at this size. Pass --allow-spec-only only if you have the hardware and have passed the gates in MOE_FROM_SCRATCH.md.')
         info['gpus_found'] = gpu_count(); info['gpus_used'] = self.gpus
+        for label_, path in (('--export', self.a.export), ('--data-dir', self.a.data_dir), ('--speech-pairs-raw', self.a.speech_pairs_raw)):
+            if path and not os.path.exists(path):
+                problems.append(f'{label_} {path} does not exist. Check the path (it is looked up from the folder you ran the command in).')
+        if self.a.export and os.path.isdir(self.a.export) and not (Path(self.a.export) / 'train.jsonl').exists():
+            problems.append(f'{self.a.export} has no train.jsonl. Did you mean the folder inside it, or run make_demo_export.py --out demo first?')
         if self.gpus > 1:
             n_exp = c['model']['n_experts']
             if n_exp % self.gpus:
