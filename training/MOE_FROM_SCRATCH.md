@@ -111,3 +111,14 @@ Not measured yet: multi-GPU runs (expert parallelism and FSDP over NCCL), the mu
 ## Honest size of the target design (planner estimates)
 
 About 11 TB of weights, gradients and optimizer state; about 10T training tokens; roughly 256 H200 GPUs for about 4 months; around $3M+ at $4.40 per GPU-hour and 35% of peak speed. With `shard_dense` and activation checkpointing on, the planner says the shipped code fits from 128 H200 (about 44 GB of state plus about 8 GB of activations per GPU at 256). A self-serve RunPod cluster tops out near 64 GPUs, so this needs a reserved cluster contract. Do not put benchmark or capability claims for a model like this into the product until a trained model has measured results.
+
+## Do the eyes and ears work? (22 Dec 2026, same A100, multimodal proof model 0.965B total / 0.172B active)
+
+Trained on the synthetic demo set from `make_demo_export.py` (570 train examples: which quarter of a picture is bright, how high a tone is, one text reply), then asked about FRESH pictures and tones with `eval_demo.py` (chance is 25%; the blank-picture and silence controls stay at 25%).
+
+| steps | train / val loss | pictures | tones |
+|---|---|---|---|
+| 200 (lr 3e-4) | 0.04 / 0.08 | 40/40 | 11/40 (chance) |
+| 1,000 (resumed) | 0.0 / 0.0 | 40/40 | 40/40 |
+
+What this says: the picture path, the audio path and the text brain train together and the model answers from what it is shown, not from guessing. The tone path needed more steps than the picture path. A low loss alone hid that at step 200, so check with `eval_demo.py`. What it does NOT say: this is a toy task with four classes on synthetic data. It is not a quality result, and nothing here measures reasoning, real photos, real speech or the speech-out voice. Router balance (`busiest_expert_x`) came down from about 6 to about 2.3-3 over the longer run.
