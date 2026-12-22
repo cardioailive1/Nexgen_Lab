@@ -325,6 +325,7 @@
     const stat = (k, v, sub) => dc('div', { style: 'padding:12px;border:1px solid var(--border);border-radius:12px;min-width:150px;flex:1' },
       dc('div', { style: mono + 'font-size:10px;color:var(--text3);letter-spacing:.12em;text-transform:uppercase' }, k),
       dc('div', { style: 'font-size:22px;font-weight:800;color:var(--text);margin-top:4px' }, v), sub && dc('div', { style: mono + 'font-size:10px;color:var(--text3);margin-top:2px' }, sub));
+    const nf2 = (label_, k, w) => dc('div', { style: `width:${w || 100}px` }, label(label_), textInput(X.pipe[k], v => { X.pipe[k] = v === '' ? 1 : +v; }, '', 'number'));
     const code = t => dc('pre', { style: mono + 'font-size:10px;line-height:1.6;white-space:pre-wrap;padding:10px;background:var(--panel);border-radius:6px;color:var(--text2);margin:6px 0' }, t);
     const G = 'var(--green,#4FD6A5)', A = 'var(--amber,#FFC85C)', R = 'var(--red,#FF8A8A)';
     const built = [
@@ -336,6 +337,7 @@
       ['Mimi codec (open, CC-BY 4.0, 8 x 2048 codes): checked with the real downloaded weights on a RunPod GPU pod. A 20 s speech clip became 250 frames x 8 codes, decoded back to 20 s that sounded clear (loudness correlation 0.99). The model that WRITES such codes has not been trained on a GPU yet', 'VERIFIED ON REAL AUDIO', G],
       ['Optional pretrained eyes (SigLIP-style) and ears (Whisper-style) instead of from scratch, frozen or trained. Tested with tiny random towers; not with the real checkpoints. Check each model\'s licence', 'PARTLY TESTED', A],
       ['Sharded, resumable tokeniser for large text corpora, read directly by the trainer', 'BUILT · CPU-TESTED', G],
+      ['The pipeline script (pipeline.py): check, tokenise, dry run, train, export, held-out check, report, in one resumable command. Tested end to end on CPU with demo data, including resume and refusing a spec-only config. It does not start or stop rented GPUs', 'BUILT · CPU-TESTED', G],
       ['One A100 has run the text-only proof model for 30 steps with every speed switch: batched experts 1.9x faster than the loop, checkpointing costs about 21%, about 4% of the GPU\'s peak speed at this tiny size (the planner assumes 35% for a big run: unmeasured). Several GPUs at once (NCCL), the multimodal config, real data and long runs have not run on GPUs', 'PARTLY DONE', A],
       ['The corpus itself: trillions of licensed tokens of text, images and speech, and the hundreds of terabytes of storage for it', 'NOT AVAILABLE', R],
       ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
@@ -351,8 +353,25 @@
         stat('GPUs', '16 min, 32 planned', 'H200; speed at this size is not measured')),
       hint('Before money is spent: speech output trained with real codec codes; a 2 to 8 GPU test over NCCL; the busiest expert under 3 times its fair share; a measured speed; and a licensed corpus of about 110 B tokens plus pictures and audio. Use the button below to see its memory, time and cost.'),
       btn('Load NexgenAxiom into the planner', 'btn-sm btn-cyan', () => apply('model100')));
+    if (!X.pipe) X.pipe = { name: 'axiom-proof', cfg: 'config_moe_proof.yaml', exp: 'export', text: '', gpus: 1, tok: 'byte', demo: false };
+    const PP = X.pipe;
+    const pipeCmd = ['python pipeline.py --name ' + (PP.name || 'my-run') + ' --config ' + PP.cfg + (PP.exp ? ' --export ' + PP.exp : '') + (PP.text ? " --text '" + PP.text + "'" : '')
+      + ' --tokenizer ' + (PP.tok || 'byte') + (+PP.gpus > 1 ? ' --gpus ' + PP.gpus : '') + (PP.demo ? ' --demo' : '') + (PP.cfg !== 'config_moe_proof.yaml' && PP.cfg !== 'config_moe_proof_text.yaml' ? ' --allow-spec-only' : '')];
+    const pipeStages = [['check', 'GPUs, config status, disk, data given'], ['speech', 'spoken replies to codec codes (only if you pass them)'], ['data', 'tokenise the export and text'], ['plan', 'dry run: size and memory per GPU'],
+      ['train', 'trains; resumes from the newest checkpoint after a crash'], ['export', 'merge the per-GPU files into one model file'], ['eval', 'held-out validation loss (and the picture and tone test on demo data)'], ['report', 'one summary file']];
+    const pipe = card(dc('div', { className: 'card-label' }, 'TRAIN FROM SCRATCH: THE PIPELINE'),
+      hint('One command takes your data to a trained model file. Each finished stage is remembered, so running it again after a crash continues where it stopped. Start the GPU pod yourself first and stop it when the pipeline prints its summary. This is separate from 5 · Train, which fine-tunes an existing model with LoRA.'),
+      dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:6px 0' }, ...pipeStages.map(([k, t], i) => dc('div', { style: 'padding:6px 10px;border:1px solid var(--border);border-radius:10px;min-width:150px;flex:1' },
+        dc('div', { style: mono + 'font-size:10px;color:var(--cyan,#4FD6E5);letter-spacing:.1em' }, (i + 1) + ' · ' + k.toUpperCase()), dc('div', { style: 'font-size:12px;color:var(--text2);margin-top:2px' }, t)))),
+      row(dc('div', { style: 'width:150px' }, label('Run name'), textInput(PP.name, v => { PP.name = v; })),
+        dc('div', {}, label('Model config'), select([['config_moe_proof.yaml', 'Proof 1B (multimodal)'], ['config_moe_proof_text.yaml', 'Proof 1B (text only)'], ['config_moe_100b.yaml', 'NexgenAxiom 100B (spec only)']], PP.cfg, v => { PP.cfg = v; render(); })),
+        dc('div', { style: 'width:150px' }, label('Export folder'), textInput(PP.exp, v => { PP.exp = v; })), dc('div', { style: 'width:180px' }, label('Text documents (glob)'), textInput(PP.text, v => { PP.text = v; })),
+        dc('div', { style: 'width:130px' }, label('Tokenizer'), textInput(PP.tok, v => { PP.tok = v; })), nf2('GPUs', 'gpus', 70),
+        dc('div', {}, label('Demo data'), select([['no', 'No'], ['yes', 'Yes (adds the picture/tone test)']], PP.demo ? 'yes' : 'no', v => { PP.demo = v === 'yes'; render(); }))),
+      code(pipeCmd[0]),
+      hint('Run it from the training folder on the pod. Add --from train to restart at a stage, --print to see every command without running, --max-steps 20 for a short test. The result is runs/<name>/report.json. Held-out loss shows the model fits your data; test the finished model on your own held-out file before serving it.'));
     return dc('div', {},
-      axiom,
+      axiom, pipe,
       card(dc('div', { className: 'card-label' }, 'PRETRAIN THE MULTIMODAL MODEL FROM SCRATCH'),
         hint('One model that thinks, sees, hears and speaks, with its weights starting random: this is not fine-tuning. Brain: a decoder-only transformer where every layer\'s feed-forward is a Mixture-of-Experts, so a router picks a few of many experts for each token and only a small part of the model works on each token. Eyes: a vision encoder turns each image into tokens. Ears: an audio encoder turns speech into tokens. Voice: the model writes speech as audio-codec codes. All of them live in one sequence and train together. The code is in training/ (moe_model.py, train_moe_scratch.py). Prove it at the 1B size first; the large design is sized here and written as a spec, but a model of that size needs a cluster, months and a large budget. Numbers below are estimates.'),
         row(...Object.entries(S.MOE_PRESETS).map(([k, p]) => btn(p.name, 'btn-sm ' + (X.preset === k ? 'btn-cyan' : 'btn-muted'), () => apply(k)))),
@@ -493,7 +512,7 @@
     const t = d.tiers[B.train.tier];
     return dc('div', {},
       card(dc('div', { className: 'card-label' }, 'TRAIN'),
-        hint('Training uses LoRA fine-tuning on a rented RunPod GPU, the same path as Training Jobs. This step creates the job with your dataset attached; you pick the GPU and start it in Training Jobs. Ultra is multimodal and trains from the Ultra Data tab.'),
+        hint('Training uses LoRA fine-tuning on a rented RunPod GPU, the same path as Training Jobs. This step creates the job with your dataset attached; you pick the GPU and start it in Training Jobs. Ultra is multimodal and trains from the Ultra Data tab. To train our own model from scratch (NexgenAxiom), use the pipeline in Pretrain MoE.'),
         !ready.length ? note('No dataset is waiting. Build one in Preprocess.', 'var(--yellow,#fbbf24)') : dc('div', {},
           label('DATASET'), select(ready.map(x => [x.id, `${x.name} · ${num(x.stats.train)} train`]), ds.id, v => { B.train.ds = v; render(); }),
           label('MODEL'), select([['flash', 'NexGen Flash'], ['pro', 'NexGen Pro']], B.train.tier, v => { B.train.tier = v; render(); }),

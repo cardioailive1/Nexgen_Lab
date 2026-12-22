@@ -130,3 +130,16 @@ What this says: the picture path, the audio path and the text brain train togeth
 Planner estimate on H200 at $4.40: memory needs at least 16 GPUs (shard_dense + checkpointing); 32 planned. 6.6K GPU-hours (about $29K, 9 days on 32 GPUs) at an assumed 15% of peak speed; about 25K GPU-hours (about $109K, 32 days) at the 4% measured on the small proof model. Plan for that range. These are estimates, not measurements at this size.
 
 Gates before spending on it: (1) speech output trained with real Mimi codes, (2) a 2-8 GPU run over NCCL for expert parallelism and FSDP, (3) busiest expert under 3x its fair share, (4) a measured tokens-per-second on at least 8 GPUs, (5) a licensed text, picture and audio corpus of about 110B tokens, which does not exist in this repo yet. A short-token run of a 100B model is not worth it: with only 5B tokens it would see under 1 token per active parameter and learn little.
+
+## The training pipeline (`pipeline.py`)
+
+One resumable command from data to a trained, exported, checked model:
+
+```bash
+python pipeline.py --name axiom-proof --config config_moe_proof.yaml --export demo/export --tokenizer byte --demo      # the 1B proof on demo data
+python pipeline.py --name axiom --config config_moe_100b.yaml --text 'corpus/*.jsonl' --export export --tokenizer <name> --gpus 32 --allow-spec-only
+```
+
+Stages: check, speech (if you pass `--speech-pairs-raw`), data, plan (dry run), train, export, eval, report. Each finished stage is remembered in `runs/<name>/pipeline_state.json`, so running the same command again after a crash continues from the newest checkpoint. `--from STAGE`, `--only STAGE`, `--force`, `--print` (show commands without running) and `--max-steps N` are available. The held-out check is the validation loss from the training log; with `--demo` it also runs `eval_demo.py` on fresh pictures and tones. The result is `runs/<name>/report.json`.
+
+Tested on CPU end to end with demo data (`test_pipeline.py`): it finishes, a second run skips every finished stage, a spec-only config is refused without `--allow-spec-only`, `--print` runs nothing, and a GPU count that does not divide the experts is refused. NOT tested: more than one GPU, a real corpus, the speech stage with real Mimi, a crash in the middle of a long run. It tokenises and trains; it does not supply a corpus and it does not start or stop rented GPUs, so start the pod yourself and stop it when the summary prints.
