@@ -343,7 +343,7 @@
       ['The corpus itself: trillions of licensed tokens of text, images and speech, and the hundreds of terabytes of storage for it', 'NOT AVAILABLE', R],
       ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
     ];
-    const AXC = '#9B8CFF';
+    const AXC = '#1C79B8', AXT = document.documentElement.getAttribute('data-theme') === 'light' ? '#0F5A93' : '#58B2EA';   // dark ocean blue; AXT is the same hue, lighter on the dark theme and darker on the light theme, so text stays readable
     const AX = S.MOE_PRESETS.model100, ap = S.moeParams(AX);
     const dot = c => dc('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:50%;background:' + c + ';margin-right:8px;flex:none' });
     const gate = (c, t, tag) => dc('div', { style: 'display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)' }, dot(c), dc('span', { style: 'flex:1' }, t), dc('span', { style: mono + 'font-size:10px;font-weight:700;color:' + c }, tag));
@@ -365,9 +365,9 @@
         gate(R, 'Measured speed at 8 or more GPUs (cost is an estimate until then)', 'NOT DONE'),
         gate(R, 'About 110 B licensed tokens of text, plus pictures and audio', 'NOT DONE')),
       btn('Load NexgenAxiom into the planner', 'btn-sm btn-cyan', () => apply('model100')));
-    const paintAxiom = (b, solid) => { b.style.borderColor = AXC; b.style.color = solid ? '#14122e' : AXC; if (solid) b.style.background = AXC; };
-    axiom.style.border = '1px solid ' + AXC; axiom.style.boxShadow = 'inset 5px 0 0 ' + AXC;           // NexgenAxiom's own colour: violet, distinct from the green/amber/red status colours
-    const axTitle = axiom.querySelector('.card-label'); if (axTitle) axTitle.style.color = AXC;
+    const paintAxiom = (b, solid) => { b.style.borderColor = AXC; b.style.color = solid ? '#fff' : AXT; if (solid) b.style.background = AXC; };
+    axiom.style.border = '1px solid ' + AXC; axiom.style.boxShadow = 'inset 5px 0 0 ' + AXC;           // NexgenAxiom's own colour: dark ocean blue, kept apart from the green/amber/red status colours
+    const axTitle = axiom.querySelector('.card-label'); if (axTitle) axTitle.style.color = AXT;
     const axBtn = [...axiom.querySelectorAll('button')].pop(); if (axBtn) paintAxiom(axBtn, true);
     if (!X.pipe) X.pipe = { name: 'axiom-proof', cfg: 'config_moe_proof.yaml', exp: 'export', text: '', gpus: 1, tok: 'byte', demo: false };
     const PP = X.pipe;
