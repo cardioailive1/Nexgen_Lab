@@ -336,7 +336,7 @@
       ['Mimi codec (open, CC-BY 4.0, 8 x 2048 codes): checked with the real downloaded weights on a RunPod GPU pod. A 20 s speech clip became 250 frames x 8 codes, decoded back to 20 s that sounded clear (loudness correlation 0.99). The model that WRITES such codes has not been trained on a GPU yet', 'VERIFIED ON REAL AUDIO', G],
       ['Optional pretrained eyes (SigLIP-style) and ears (Whisper-style) instead of from scratch, frozen or trained. Tested with tiny random towers; not with the real checkpoints. Check each model\'s licence', 'PARTLY TESTED', A],
       ['Sharded, resumable tokeniser for large text corpora, read directly by the trainer', 'BUILT · CPU-TESTED', G],
-      ['A run on a real GPU, even at the 1B proof size (speed of batched experts, NCCL, FSDP and bf16 on GPUs are all unmeasured)', 'NOT DONE', A],
+      ['One A100 has run the text-only proof model for 30 steps with every speed switch: batched experts 1.9x faster than the loop, checkpointing costs about 21%, about 4% of the GPU\'s peak speed at this tiny size (the planner assumes 35% for a big run: unmeasured). Several GPUs at once (NCCL), the multimodal config, real data and long runs have not run on GPUs', 'PARTLY DONE', A],
       ['The corpus itself: trillions of licensed tokens of text, images and speech, and the hundreds of terabytes of storage for it', 'NOT AVAILABLE', R],
       ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
     ];

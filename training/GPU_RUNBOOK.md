@@ -2,7 +2,7 @@
 
 Nothing in `training/` has ever touched a GPU. This is a checklist for the first RunPod session, cheapest step first. Stop the pod when you are not using it. Type any keys yourself; never paste them into chat.
 
-## 0. One GPU (A100 / H100 80 GB), about an hour
+## 0. One GPU (A100 / H100 80 GB), about an hour (done 22 Dec 2026 on an A100: see the table in MOE_FROM_SCRATCH.md)
 
 ```bash
 git clone https://github.com/cardioailive1/Nexgen_Lab.git && cd Nexgen_Lab/training

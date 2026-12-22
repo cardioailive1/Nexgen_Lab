@@ -46,7 +46,7 @@ model:
   audio_codebook_size: 2048
   audio_loss_coef: 1.0
   activation_checkpointing: false   # switch on if you raise seq_len or micro_batch_size and run out of memory
-  expert_impl: loop                 # 'batched' gives the same result with fewer, larger matmuls (try it on your GPU and compare tokens_per_s)
+  expert_impl: batched              # same result as 'loop' (tested); measured 1.9x faster on one A100 (14,058 vs 7,543 tokens/s, text-only proof model)
   # Pretrained eyes/ears instead of from scratch (needs `pip install transformers`; check each model's licence):
   #   vision_encoder: google/siglip-base-patch16-224   with image_size: 224, patch_size: 16, vision_dim: 768
   #   audio_encoder: openai/whisper-small              with n_mels: 80, audio_dim: 768, audio_pool: 4 (clips must be 30 s: prepare_multimodal.py --audio-frames 3000)
