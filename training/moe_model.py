@@ -642,7 +642,11 @@ def sync_gradients(model: MoETransformer, world_size: int, group=None, dense_sha
     the 1/world_size of the data-parallel average is applied."""
     if world_size == 1:
         return
-    for p in ([] if dense_sharded else model.dense_params()):      # FSDP already averaged the sharded dense gradients
+    if dense_sharded and getattr(model, '_fsdp_sums', False):      # this FSDP summed the pieces instead of averaging (measured in shard_dense_weights)
+        for p in model.dense_params():
+            if p.grad is not None:
+                p.grad.div_(world_size)
+    for p in ([] if dense_sharded else model.dense_params()):
         if p.grad is None:
             p.grad = torch.zeros_like(p)
         dist.all_reduce(p.grad, op=dist.ReduceOp.SUM, group=group)
@@ -650,6 +654,21 @@ def sync_gradients(model: MoETransformer, world_size: int, group=None, dense_sha
     for p in model.expert_params():
         if p.grad is not None:
             p.grad.div_(world_size)
+
+
+def _probe_fsdp_sums(device):
+    """True if this PyTorch/backend's FSDP SUMS gradients across ranks, False if it already averages them."""
+    from torch.distributed.fsdp import fully_shard
+    world, rank = dist.get_world_size(), dist.get_rank()
+    lin = nn.Linear(4, 4 * world, bias=False, device=device)
+    with torch.no_grad():
+        lin.weight.zero_()
+    fully_shard(lin)
+    lin(torch.full((1, 4), float(rank + 1), device=device)).sum().backward()
+    g = lin.weight.grad
+    g = (g.to_local() if hasattr(g, 'to_local') else g).float().mean().item()
+    mean_expected = (world + 1) / 2
+    return abs(g - mean_expected * world) < abs(g - mean_expected)
 
 
 def shard_dense_weights(model: MoETransformer):
@@ -664,6 +683,9 @@ def shard_dense_weights(model: MoETransformer):
     for b in model.blocks:
         fully_shard(b, ignored_params=set(b.moe.experts.parameters()))
     fully_shard(model, ignored_params=experts)
+    # FSDP's own divide-by-world differs between PyTorch versions and backends (found on torch 2.8: gradients came out world-size times too
+    # large on the gloo backend). So measure it once with a tiny probe instead of assuming.
+    model._fsdp_sums = _probe_fsdp_sums(next(model.parameters()).device)
     return model
 
 

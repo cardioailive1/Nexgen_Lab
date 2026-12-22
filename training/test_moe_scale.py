@@ -85,12 +85,14 @@ def _worker(rank, world, rp):
         loss.backward()
         sync_gradients(ep, world, dense_sharded=shard)
         own = dict(ep.named_parameters())
-        err = 0.0
+        err, worst = 0.0, []
         for n, p in full.named_parameters():
             g = own[n].grad
             g = g.full_tensor() if hasattr(g, 'full_tensor') else g
             want = p.grad[lo:hi] if '.experts.' in n else p.grad
-            err = max(err, float((want - g).abs().max()))
+            d = float((want - g).abs().max())
+            err = max(err, d)
+            worst.append((d, n))
         shapes_ok = True
         if shard:
             tot = sum(p.to_local().numel() for n, p in own.items() if hasattr(p, 'to_local'))
@@ -98,6 +100,8 @@ def _worker(rank, world, rp):
             shapes_ok = tot < full_dense * 0.6                       # each rank holds about half of the dense weights
         # clipping with sharded pieces equals clipping the full model
         gn = float(clip_global_grad_norm(ep, 1e9, world))
+        if err > 1e-4 and rank == 0:
+            print('WORST', name, sorted(worst, reverse=True)[:8], flush=True)
         res[name] = (err, float(loss.detach()), refl[rank], gn, shapes_ok)
     ref_norm = float(torch.sqrt(sum(p.grad.float().pow(2).sum() for p in full.parameters())))
     torch.save({'res': res, 'ref_norm': ref_norm}, f'{rp}.{rank}')
