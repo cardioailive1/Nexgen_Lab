@@ -49,6 +49,10 @@ console.log('scale calc tests passed');
   assert.strictEqual(proof.total, 1013277952); assert.strictEqual(proof.active, 220554496); assert.strictEqual(proof.dense, 107308288);   // same numbers as count_params() in moe_model.py
   assert.strictEqual(proof.vision, 3410176); assert.strictEqual(proof.audioIn, 3602688); assert.strictEqual(proof.audioOut, 25165824);
   assert.strictEqual(target.total, 701985146112); assert.strictEqual(target.active, 17072080128); assert.strictEqual(target.dense, 6200444160);
+  const m100 = S2.moeParams(S2.MOE_PRESETS.model100);                // the chosen size; same numbers as count_params() on training/config_moe_100b.yaml
+  assert.strictEqual(m100.total, 102843571968); assert.strictEqual(m100.active, 5326003968); assert.strictEqual(m100.dense, 2180275968);
+  const e100 = S2.estimateMoe({ ...S2.MOE_PRESETS.model100, gpu: 'h200', gpuCount: 32, price: 0, mfu: 0.15 });
+  assert.strictEqual(e100.minGpusShipped, 16); assert.ok(e100.notes.some(n => /NOT measured/.test(n)));
   assert.strictEqual(S2.moeParams({ ...S2.MOE_PRESETS.proof, multimodal: false }).total, 981099264);   // text-only warm-up size
   const ep = S2.estimateMoe({ ...S2.MOE_PRESETS.proof, gpu: 'a100', gpuCount: 0, price: 0, mfu: 0 });
   assert.strictEqual(ep.minGpusShipped, 1);                          // the proof model fits one 80 GB GPU with the shipped layout

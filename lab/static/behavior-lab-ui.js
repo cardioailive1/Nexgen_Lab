@@ -313,7 +313,7 @@
     if (!S || !S.estimateMoe) return note('The scale calculator did not load.', 'var(--red,#FF8A8A)');
     if (!B.moe) B.moe = { preset: 'proof', gpu: 'a100', gpuCount: 0, price: 0, mfu: 0, ...S.MOE_PRESETS.proof };
     const X = B.moe;
-    const apply = key => { X.preset = key; Object.assign(X, S.MOE_PRESETS[key]); X.gpu = key === 'proof' ? 'a100' : 'h200'; X.gpuCount = key === 'proof' ? 0 : 256; render(); };
+    const apply = key => { X.preset = key; Object.assign(X, S.MOE_PRESETS[key]); X.gpu = key === 'proof' ? 'a100' : 'h200'; X.gpuCount = key === 'proof' ? 0 : key === 'model100' ? 32 : 256; render(); };
     const nf = (label_, k, w) => dc('div', { style: `width:${w || 100}px` }, label(label_), textInput(X[k], v => { X[k] = v === '' ? 0 : +v; }, '', 'number'));
     let e, bad = null;
     try {

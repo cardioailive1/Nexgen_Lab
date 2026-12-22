@@ -1,0 +1,60 @@
+# The size chosen on 22 Dec 2026: multimodal sparse MoE from scratch, about 103B parameters, about 5.3B used per token.
+#   brain: 40 layers, each with 256 experts of which 8 are used per token (d_model 2560)
+#   eyes / ears / voice: same design as the proof model, at the target's sizes (448 px pictures, 128 mels, 8 codes per speech frame)
+# STATUS: spec_only. Nothing at this size has been run. Start it only after the gates in MOE_FROM_SCRATCH.md pass
+# (speech-out trained with real Mimi codes, a 2-8 GPU run over NCCL, router balance under 3x, a measured tokens-per-second figure).
+# Planner estimate (H200, $4.40/GPU-hour; the speed is NOT measured at this size):
+#   - memory: at least 16 H200 with shard_dense + checkpointing; 32 H200 planned (4 nodes of 8)
+#   - 110B tokens = about 20 per active parameter: 6.6K GPU-hours at 15% of peak speed (about $29K, 9 days on 32 GPUs),
+#     about 25K GPU-hours at the 4% we measured on a small model (about $109K, 32 days). Plan for the range, not the low end.
+#   - the data is the real blocker: about 110B clean, licensed tokens plus pictures and audio. The pipeline only ran on synthetic demo data.
+status: spec_only
+data_dir: data/moe_100b
+output_dir: checkpoints/moe-100b
+
+model:
+  vocab_size: 128000
+  d_model: 2560
+  n_layers: 40
+  n_heads: 20
+  n_kv_heads: 4
+  n_experts: 256
+  top_k: 8
+  expert_dim: 1280
+  max_seq_len: 4096
+  rope_theta: 500000.0
+  aux_loss_coef: 0.02        # the proof runs sat at 4-6x the fair share early on; raise further if busiest_expert_x stays above 3
+  z_loss_coef: 0.001
+  multimodal: true
+  image_size: 448
+  patch_size: 14
+  vision_dim: 1280
+  vision_layers: 24
+  vision_heads: 16
+  n_mels: 128
+  audio_dim: 1024
+  audio_layers: 24
+  audio_heads: 16
+  audio_codebooks: 8
+  audio_codebook_size: 2048
+  audio_loss_coef: 1.0
+  activation_checkpointing: true
+  expert_impl: batched
+
+shard_dense: true
+
+seq_len: 4096
+# 32 GPUs x 2 sequences x 4096 tokens x 4 accumulation = 1,048,576 tokens per step; 105,000 steps = about 110B tokens
+micro_batch_size: 2
+grad_accum: 4
+max_steps: 105000
+lr: 0.0002
+min_lr_ratio: 0.1
+warmup_steps: 2000
+weight_decay: 0.1
+grad_clip: 1.0
+bf16: true
+log_every: 10
+eval_every: 1000
+save_every: 500
+seed: 1
