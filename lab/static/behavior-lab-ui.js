@@ -343,6 +343,7 @@
       ['The corpus itself: trillions of licensed tokens of text, images and speech, and the hundreds of terabytes of storage for it', 'NOT AVAILABLE', R],
       ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
     ];
+    const AXC = '#1C79B8', AXT = document.documentElement.getAttribute('data-theme') === 'light' ? '#0F5A93' : '#58B2EA';   // dark ocean blue; AXT is the same hue, lighter on the dark theme and darker on the light theme, so text stays readable
     const AX = S.MOE_PRESETS.model100, ap = S.moeParams(AX);
     const dot = c => dc('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:50%;background:' + c + ';margin-right:8px;flex:none' });
     const gate = (c, t, tag) => dc('div', { style: 'display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)' }, dot(c), dc('span', { style: 'flex:1' }, t), dc('span', { style: mono + 'font-size:10px;font-weight:700;color:' + c }, tag));
@@ -364,6 +365,10 @@
         gate(R, 'Measured speed at 8 or more GPUs (cost is an estimate until then)', 'NOT DONE'),
         gate(R, 'About 110 B licensed tokens of text, plus pictures and audio', 'NOT DONE')),
       btn('Load NexgenAxiom into the planner', 'btn-sm btn-cyan', () => apply('model100')));
+    const paintAxiom = (b, solid) => { b.style.borderColor = AXC; b.style.color = solid ? '#fff' : AXT; if (solid) b.style.background = AXC; };
+    axiom.style.border = '1px solid ' + AXC; axiom.style.boxShadow = 'inset 5px 0 0 ' + AXC;           // NexgenAxiom's own colour: dark ocean blue, kept apart from the green/amber/red status colours
+    const axTitle = axiom.querySelector('.card-label'); if (axTitle) axTitle.style.color = AXT;
+    const axBtn = [...axiom.querySelectorAll('button')].pop(); if (axBtn) paintAxiom(axBtn, true);
     if (!X.pipe) X.pipe = { name: 'axiom-proof', cfg: 'config_moe_proof.yaml', exp: 'export', text: '', gpus: 1, tok: 'byte', demo: false };
     const PP = X.pipe;
     const pipeCmd = ['python pipeline.py --name ' + (PP.name || 'my-run') + ' --config ' + PP.cfg + (PP.exp ? ' --export ' + PP.exp : '') + (PP.text ? " --text '" + PP.text + "'" : '')
@@ -385,7 +390,7 @@
       axiom, pipe,
       card(dc('div', { className: 'card-label' }, 'PRETRAIN THE MULTIMODAL MODEL FROM SCRATCH'),
         hint('One model that thinks, sees, hears and speaks, with its weights starting random: this is not fine-tuning. Brain: a decoder-only transformer where every layer\'s feed-forward is a Mixture-of-Experts, so a router picks a few of many experts for each token and only a small part of the model works on each token. Eyes: a vision encoder turns each image into tokens. Ears: an audio encoder turns speech into tokens. Voice: the model writes speech as audio-codec codes. All of them live in one sequence and train together. The code is in training/ (moe_model.py, train_moe_scratch.py). Prove it at the 1B size first; the large design is sized here and written as a spec, but a model of that size needs a cluster, months and a large budget. Numbers below are estimates.'),
-        row(...Object.entries(S.MOE_PRESETS).map(([k, p]) => btn(p.name, 'btn-sm ' + (X.preset === k ? 'btn-cyan' : 'btn-muted'), () => apply(k)))),
+        row(...Object.entries(S.MOE_PRESETS).map(([k, p]) => { const b = btn(p.name, 'btn-sm ' + (X.preset === k ? 'btn-cyan' : 'btn-muted'), () => apply(k)); if (k === 'model100') paintAxiom(b, X.preset === k); return b; })),
         hint(S.MOE_PRESETS[X.preset] ? S.MOE_PRESETS[X.preset].note : 'Custom numbers.'),
         row(nf('Layers', 'layers', 80), nf('Experts per layer', 'experts', 120), nf('Used per token (top-k)', 'topK', 130), nf('Hidden size', 'd', 90), nf('Expert width', 'expertDim', 100), nf('Heads', 'heads', 70), nf('KV heads', 'kvHeads', 80), nf('Vocabulary', 'vocab', 100)),
         row(dc('div', {}, label('EYES, EARS AND VOICE'), select([[true, 'On (text, vision, speech in, speech out)'], [false, 'Off (text only)']], X.multimodal, v => { X.multimodal = v === true || v === 'true'; render(); })),
