@@ -112,7 +112,7 @@ Not measured yet: multi-GPU runs (expert parallelism and FSDP over NCCL), the mu
 
 About 11 TB of weights, gradients and optimizer state; about 10T training tokens; roughly 256 H200 GPUs for about 4 months; around $3M+ at $4.40 per GPU-hour and 35% of peak speed. With `shard_dense` and activation checkpointing on, the planner says the shipped code fits from 128 H200 (about 44 GB of state plus about 8 GB of activations per GPU at 256). A self-serve RunPod cluster tops out near 64 GPUs, so this needs a reserved cluster contract. Do not put benchmark or capability claims for a model like this into the product until a trained model has measured results.
 
-## The chosen size (22 Dec 2026): about 103B total, 5.3B active, 110B tokens
+## NexgenAxiom, the chosen size (22 Dec 2026): about 103B total, 5.3B active, 110B tokens
 
 `config_moe_100b.yaml` (status spec_only). 40 layers, d_model 2560, 256 experts with 8 used per token (5.2% of the weights active), expert width 1280, 128k vocabulary, eyes/ears/voice at the target's sizes, 4,096-token sequences. Counts: 102,843,571,968 total, 5,326,003,968 active, 2,180,275,968 dense (pinned in the planner test and checked against `count_params`). Tokens: 110B, about 20 per active parameter, 1,048,576 tokens per step on 32 H200 (105,000 steps).
 
