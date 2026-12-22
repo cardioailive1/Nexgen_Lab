@@ -188,10 +188,15 @@ def main():
     seq_len = int(cfg.get('seq_len', mcd.get('max_seq_len', 2048)))
     mcd['max_seq_len'] = max(seq_len, int(mcd.get('max_seq_len', seq_len)))
 
-    if str(mcd.get('vocab_size', 'auto')) in ('auto', '0') and not a.dry_run:
-        mcd['vocab_size'] = json.load(open(Path(cfg['data_dir']) / 'meta.json'))['vocab_size']
-    elif str(mcd.get('vocab_size', 'auto')) in ('auto', '0'):
-        mcd['vocab_size'] = 32000
+    if str(mcd.get('vocab_size', 'auto')) in ('auto', '0'):
+        meta_path = Path(cfg['data_dir']) / 'meta.json'
+        if meta_path.exists():                                  # the real vocabulary, for training and for the dry run alike
+            mcd['vocab_size'] = json.load(open(meta_path))['vocab_size']
+        elif a.dry_run:
+            mcd['vocab_size'] = 32000                            # no data yet: a placeholder so the size can still be planned
+            print('note: no data in data_dir yet, so the plan uses a placeholder vocabulary of 32000 words')
+        else:
+            raise SystemExit(f"vocab_size is auto but {meta_path} does not exist. Run the data stage first (pipeline.py or prepare_*.py).")
     mc = MoEConfig.from_dict(mcd)
 
     c = count_params(mc)
