@@ -2,7 +2,7 @@
 
 Nothing in `training/` has ever touched a GPU. This is a checklist for the first RunPod session, cheapest step first. Stop the pod when you are not using it. Type any keys yourself; never paste them into chat.
 
-## 0. One GPU (A100 / H100 80 GB), about an hour
+## 0. One GPU (A100 / H100 80 GB), about an hour (done 22 Dec 2026 on an A100: see the table in MOE_FROM_SCRATCH.md)
 
 ```bash
 git clone https://github.com/cardioailive1/Nexgen_Lab.git && cd Nexgen_Lab/training
@@ -18,7 +18,7 @@ bash gpu_smoke.sh                               # runs every check below that do
 2. `python train_moe_scratch.py --config config_moe_proof.yaml --max-steps 200`. Healthy: `ce` falls, `busiest_expert_x` stays under 3, `grad_norm` does not explode, `tokens_per_s` is steady.
 3. `python export_full.py --run checkpoints/moe-proof-mm` and look at `val_ce`.
 
-## 2. Speech (needs the real Mimi download; the pod can reach Hugging Face, the Lab sandbox cannot)
+## 2. Speech (codec check done 22 Dec 2026: clear round trip on real audio; needs the real Mimi download; the pod can reach Hugging Face, the Lab sandbox cannot)
 
 1. `pip install transformers`, then `python encode_speech_pairs.py --pairs pairs.jsonl --out data/speech --codec mimi`.
 2. Check the codec itself first: `python check_codec.py --codec mimi --wav my_recording.wav --codebooks 8` encodes a recording, decodes it, writes `roundtrip.wav` and prints the code shape and a similarity number. Listen to it next to the original. If that sounds bad, nothing the model does can fix it.

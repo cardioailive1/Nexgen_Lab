@@ -112,6 +112,7 @@
     out.tokensPerParam = a.tokensB * 1e9 / p.active;
     if (!out.minGpusShipped) out.notes.push('With these settings this size does not fit on any number of ' + g.name + ' GPUs: ' + (a.shardDense ? '' : 'the copies of the attention, embedding and router weights take about ' + Math.round(out.denseStatesGB) + ' GB of training state on every GPU (turn on shard_dense), and ') + 'about ' + Math.round(actPerGpuGB) + ' GB goes to activations' + (a.checkpointing ? '.' : ' (turn on activation checkpointing).'));
     else if (out.minGpusShipped > out.minGpusIdeal * 1.5) out.notes.push('With these settings the code needs ' + out.minGpusShipped + ' GPUs where perfect sharding would need about ' + out.minGpusIdeal + (a.shardDense ? '.' : ': only the experts are split. Turn on shard_dense.'));
+    out.notes.push('The speed assumption (' + Math.round(mfu * 100) + '% of peak) is NOT measured at this scale. The only measurement so far, a small proof model on one A100, reached about 4% of peak, so treat the time and cost as a lower bound that could be several times too low.');
     if (n > 64) out.notes.push('More than 64 GPUs is beyond a self-serve RunPod cluster; it needs a reserved cluster contract.');
     if (out.wallHours > 24 * 90) out.notes.push('Longer than 90 days of wall-clock time on this many GPUs.');
     if (out.tokensPerParam < 5) out.notes.push('Fewer than 5 training tokens per active parameter: expect an undertrained model. Large runs usually use 20 or more.');

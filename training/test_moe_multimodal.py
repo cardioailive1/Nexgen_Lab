@@ -1,5 +1,7 @@
 """CPU tests for the multimodal parts of moe_model.py: eyes, ears and voice. Run: python3 test_moe_multimodal.py"""
 import os
+os.environ['CUDA_VISIBLE_DEVICES'] = ''      # these are CPU tests (gloo, 2 processes): on a GPU machine hide the GPU so FSDP does not put both processes on cuda:0
+import os
 import tempfile
 
 import numpy as np

@@ -1,5 +1,7 @@
 """CPU end-to-end test of prepare_tokens.py + train_moe_scratch.py: one process, then two processes (expert parallel), then resume.
 Run: python3 test_train_moe_scratch.py"""
+import os
+os.environ['CUDA_VISIBLE_DEVICES'] = ''      # these are CPU tests (gloo, 2 processes): on a GPU machine hide the GPU so FSDP does not put both processes on cuda:0
 import json
 import os
 import subprocess

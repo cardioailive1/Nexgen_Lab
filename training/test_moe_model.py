@@ -1,5 +1,7 @@
 """CPU tests for moe_model.py. Run: python3 test_moe_model.py   (the expert-parallel check starts 2 local processes)."""
 import os
+os.environ['CUDA_VISIBLE_DEVICES'] = ''      # these are CPU tests (gloo, 2 processes): on a GPU machine hide the GPU so FSDP does not put both processes on cuda:0
+import os
 import sys
 import tempfile
 

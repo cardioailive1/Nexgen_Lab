@@ -85,10 +85,25 @@ Gradient clipping uses the norm of the whole model on every rank (an earlier ver
 
 Big text corpora: `python prepare_tokens_sharded.py --input 'corpus/*.jsonl' 'more/*.jsonl.gz' --out data/big --tokenizer <name> --workers 8` tokenises in parallel into shard files, can be re-run after an interruption (finished pieces are skipped), and `train_moe_scratch.py` reads the folder directly. It tokenises; it does not supply the corpus.
 
+## First GPU measurements (22 Dec 2026, one RunPod A100-SXM4-80GB, PyTorch 2.8.0, bf16)
+
+`gpu_smoke.sh`: the text-only proof model (1.0B total, 0.14B active at the smoke test's tiny vocabulary), micro-batch 8 x 1,024 tokens, 30 steps. These are speed checks on synthetic text, not quality results.
+
+| expert_impl | activation checkpointing | tokens per second | share of the A100's bf16 peak* |
+|---|---|---|---|
+| loop | off | 7,543 | about 2.0% |
+| loop | on | 5,965 | about 1.6% |
+| batched | off | 14,058 | about 3.8% |
+| batched | on | 11,147 | about 3.0% |
+
+*6 x active parameters x tokens per second / 312 TFLOPs; attention maths ignored, so this is a rough lower bound.
+What this says: `batched` is about 1.9x faster than `loop`; checkpointing costs about 21% speed (for the memory it saves); the CPU unit tests also pass on the pod. The speed is far below the 35% the planner assumes for a large run. A model this small has small matrices and a GPU is poorly used at this size, so this does NOT predict the big model's speed, but it means the planner's cost and time numbers are an unmeasured assumption and could easily be several times worse. Also seen: `busiest_expert_x` was 5.8 to 6.6 after 30 steps (the router starts uneven; healthy runs should come down toward 1 to 2, so watch it in a longer run, and raise `aux_loss_coef` if it stays above 3). Peak GPU memory was not recorded.
+Not measured yet: multi-GPU runs (expert parallelism and FSDP over NCCL), the multimodal config on a GPU, real speech data.
+
 ## What is NOT built
 
-- **A real run.** Nothing here has used a GPU: not NCCL, not bf16, not FSDP on GPUs, not the speed of any switch. `GPU_RUNBOOK.md` is the order to try things in.
-- **Real Mimi and pretrained weights.** The wrappers run against the real `transformers` code with tiny random models; the downloaded checkpoints were never used (the test sandbox cannot reach Hugging Face). Speech quality is unknown.
+- **Most of a real run.** One A100 has run the text-only proof model for 30 steps with every speed switch (table above). Still untried on GPUs: several GPUs at once (NCCL, expert parallelism, FSDP), the multimodal config, real data and long runs. `GPU_RUNBOOK.md` is the order to try things in.
+- **Pretrained encoder weights.** Real Mimi weights HAVE been checked (22 Dec 2026, RunPod pod, `check_codec.py`): a 20 s speech clip gave 250 frames x 8 codes, decoded to 20 s of clear audio, loudness correlation 0.99. The SigLIP/Whisper wrappers have only run with tiny random towers. How well the MODEL speaks is still unknown: it has not been trained on a GPU.
 - **The corpus.** About 10T tokens of cleaned, licensed text, images and speech for the target; the tokeniser is the easy part.
 - **Context parallelism** (one very long sequence split across GPUs). Train short first, then continue with a larger `rope_theta` and longer `seq_len`.
 - **Fused expert kernels, a KV cache for generation, FP8, pipeline parallelism, fault-tolerant checkpoints, images at native resolution** (images are squashed to a square), **audio from video files**.
