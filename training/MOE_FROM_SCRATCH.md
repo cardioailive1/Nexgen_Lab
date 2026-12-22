@@ -88,7 +88,7 @@ Big text corpora: `python prepare_tokens_sharded.py --input 'corpus/*.jsonl' 'mo
 ## What is NOT built
 
 - **A real run.** Nothing here has used a GPU: not NCCL, not bf16, not FSDP on GPUs, not the speed of any switch. `GPU_RUNBOOK.md` is the order to try things in.
-- **Real Mimi and pretrained weights.** The wrappers run against the real `transformers` code with tiny random models; the downloaded checkpoints were never used (the test sandbox cannot reach Hugging Face). Speech quality is unknown.
+- **Pretrained encoder weights.** Real Mimi weights HAVE been checked (22 Dec 2026, RunPod pod, `check_codec.py`): a 20 s speech clip gave 250 frames x 8 codes, decoded to 20 s of clear audio, loudness correlation 0.99. The SigLIP/Whisper wrappers have only run with tiny random towers. How well the MODEL speaks is still unknown: it has not been trained on a GPU.
 - **The corpus.** About 10T tokens of cleaned, licensed text, images and speech for the target; the tokeniser is the easy part.
 - **Context parallelism** (one very long sequence split across GPUs). Train short first, then continue with a larger `rope_theta` and longer `seq_len`.
 - **Fused expert kernels, a KV cache for generation, FP8, pipeline parallelism, fault-tolerant checkpoints, images at native resolution** (images are squashed to a square), **audio from video files**.
