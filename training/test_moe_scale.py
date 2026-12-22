@@ -1,6 +1,8 @@
 """CPU tests for the memory and speed features: activation checkpointing, batched experts, FSDP-sharded dense weights,
 and the global gradient clip. Each must give the SAME loss and gradients as the plain model. Run: python3 test_moe_scale.py"""
 import os
+os.environ['CUDA_VISIBLE_DEVICES'] = ''      # these are CPU tests (gloo, 2 processes): on a GPU machine hide the GPU so FSDP does not put both processes on cuda:0
+import os
 import tempfile
 
 import numpy as np

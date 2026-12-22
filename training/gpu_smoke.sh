@@ -7,8 +7,8 @@ import torch
 print('torch', torch.__version__, '| cuda available:', torch.cuda.is_available(), '|', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'NO GPU')
 assert torch.cuda.is_available(), 'No GPU visible: this script is for a GPU machine.'
 PY
-echo "== unit tests (must pass on this machine too)"
-python test_moe_model.py; python test_moe_scale.py; python test_moe_multimodal.py
+echo "== unit tests (CPU tests; the GPU is hidden from them on purpose)"
+for t in test_moe_model test_moe_scale test_moe_multimodal; do CUDA_VISIBLE_DEVICES= python $t.py 2>&1 | grep -v 'socket.cpp\|Warning\|warn' | tail -n 3; done
 echo "== proof config dry run"
 python train_moe_scratch.py --config config_moe_proof.yaml --dry-run
 TMP=$(mktemp -d)
