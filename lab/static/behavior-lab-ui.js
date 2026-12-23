@@ -190,7 +190,7 @@
     if (!P || !M) return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…');
     const sum = Object.values(M.shares).reduce((a, b) => a + (+b || 0), 0), okSum = Math.abs(sum - 100) <= 0.5;
     const totalHave = P.pipelines.reduce((n, p) => n + p.approved, 0);
-    const openers = { text: () => go('collect'), vision: () => openModule('ultradata'), voice_in: () => openModule('ultradata'), voice_out: () => openModule('ultradata') };
+    const openers = { text: () => go('collect'), collab: () => go('collab'), vision: () => openModule('ultradata'), voice_in: () => openModule('ultradata'), voice_out: () => openModule('ultradata') };
     const cards = P.pipelines.map(p => {
       const need = Math.round((+M.shares[p.id] || 0) / 100 * (+M.total || 0)), pct = need ? Math.min(100, Math.round(100 * p.approved / need)) : 0;
       const actual = totalHave ? Math.round(1000 * p.approved / totalHave) / 10 : 0;
@@ -213,9 +213,9 @@
           btn('Save plan', 'btn-sm btn-cyan', run('Saving plan', async () => { await call('PUT', '/api/behavior/plan', { total_target: M.total, shares: M.shares }); B.msg = 'Plan saved.'; }), !!B.busy)),
         dc('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-top:6px' }, ...cards)),
       card(dc('div', { className: 'card-label' }, 'WHAT IS AND IS NOT COLLECTED TODAY'),
-        hint('Text is collected, checked and trained from this Lab. Vision and voice come from Ultra Data, which has its own upload, transcription, quality checks and export. ' + (P.ultra_available ? '' : 'Ultra Data tables were not found, so those counts show 0. ')),
+        hint('Text and collaborative sessions are collected, checked and trained from this Lab. Vision and voice come from Ultra Data, which has its own upload, transcription, quality checks and export. ' + (P.ultra_available ? '' : 'Ultra Data tables were not found, so those counts show 0. ')),
         note('Voice out: Ultra Data stores the spoken prompt and the reply as TEXT. The reply AUDIO is not stored, so a model cannot yet be trained to speak its answers from this data. That needs reply recordings and a speech-output model.', 'var(--amber,#FFC85C)'),
-        note('Collaborative: one conversation that mixes text, an image and speech. Ultra Data keeps one modality per record, so there is no collector for this yet. It is in the plan so the share is visible, and it will read 0 until one is built.', 'var(--amber,#FFC85C)'),
+        note('Collaborative: collected in this Lab\'s Collaborative tab. Write a session turn by turn with several speakers, optionally attach approved Ultra Data pictures or voice clips, and save it as one example. It is saved as text with speaker labels and goes through the same checks and approval as other examples; the Collaborative export bundles the real images and clips for training.', 'var(--text3)'),
         P.text_records_available > 0 && hint(num(P.text_records_available) + ' approved text records in Data Collection can be copied into a behavior from the Collect tab.'),
         row(btn('Train the multimodal model (Ultra Data) →', 'btn-sm btn-cyan', () => openModule('ultradata')))));
   }
