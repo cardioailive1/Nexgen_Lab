@@ -118,7 +118,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.ok(prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats').systemPrompt.includes('mathematics'));
   assert.ok(!('domains' in prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats')));
   r = await call('POST', '/api/behavior/add-suggested', {}); assert.strictEqual(r.j.added.length, sugN - 1);
-  assert.ok(prisma.behaviorProfile.rows.find(p => p.key === 'mining_safety').requiresExpert);
+  assert.ok(!prisma.behaviorProfile.rows.find(p => p.key === 'mining_safety').requiresExpert);   // no suggested behavior needs expert sign-off
   assert.strictEqual((await call('POST', '/api/behavior/add-suggested', {})).j.added.length, 0);
   await call('DELETE', '/api/behavior/profiles/social'); r = await call('GET', '/api/behavior/overview'); assert.deepStrictEqual(r.j.suggested.map(x => x.key), ['social']);
   // pipelines, mix plan, benchmark targets
