@@ -147,3 +147,9 @@ Tested on CPU end to end with demo data (`test_pipeline.py`): it finishes, a sec
 ## Names (23 Dec 2026)
 
 The series is **NexgenAxiom**. Its tiers, written short: **Axiom Seed** (1B, the proof model, `config_moe_proof*.yaml`), **Axiom Core** (103B total / 5.3B active, the size chosen to train, `config_moe_100b.yaml`) and **Axiom Apex** (702B total, the long-term design, `config_moe_target.yaml`, spec only). For file and folder names use the size codes **AX-1B**, **AX-100B** and **AX-700B** (checkpoint folders `checkpoints/ax-100b` and `checkpoints/ax-700b`). The proof configs keep their old checkpoint folders so existing commands keep working. Trademark and name availability have not been checked.
+
+## Does the voice work? (23 Dec 2026, A100, real Mimi codes, Axiom Seed 1B proof)
+
+`pipeline.py --speech-pairs-raw demo/pairs.jsonl --codec mimi --max-steps 1000` on the demo data with four spoken replies (a two-note pattern per prompt, `make_demo_export.py --with-speech`). Training took 1,312 s; `audio_ce` fell from a real number to about 0.0001. Then `check_speech_demo.py` made the model say each reply, decoded it with Mimi (25 frames, 2.0 s each) and measured the pitch of four half-second windows: **16 of 16 right**. Pictures 40/40 and tones 39/40 on fresh inputs in the same run.
+
+What it says: the whole speech-out chain (reply wavs to Mimi codes, training the voice head, generating codes frame by frame, stopping, decoding to sound) works on a GPU with the real codec. What it does NOT say: there are only four fixed replies, so the model may mostly have memorised them. It is not a test of new sentences, natural speech or a real voice. Next for the voice: many different sentences and a real recorded or licensed voice.
