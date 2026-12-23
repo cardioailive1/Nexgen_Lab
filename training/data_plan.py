@@ -62,6 +62,7 @@ def audit(files, plan):
     got = defaultdict(float)
     cls = defaultdict(lambda: defaultdict(float))
     bad = defaultdict(float)
+    dropped = defaultdict(float)
     n = 0
     for f in files:
         with _open(f) as fh:
@@ -72,12 +73,16 @@ def audit(files, plan):
                 r = json.loads(line)
                 n += 1
                 t = float(r.get('tokens', 0))
+                if r.get('dropped'):          # written by fetch_corpus.py for documents it did NOT keep: informational, not in the corpus
+                    dropped[(r.get('source', '?'), (r.get('licence') or '(none)'))] += t
+                    continue
                 c = licence_class(r.get('licence'), plan, r.get('source'))
                 cls[r.get('slice', '?')][c] += t
                 if c in ('allowed', 'cleared'):
                     got[r.get('slice', '?')] += t
                 else:
                     bad[(r.get('source', '?'), (r.get('licence') or '(none)'), c)] += t
+    audit.dropped = dropped
     return n, got, cls, bad
 
 
@@ -115,6 +120,8 @@ def cmd_audit(files, plan):
     for (src, lic, c), v in sorted(bad.items(), key=lambda x: -x[1]):
         print('  %s: source %r licence %r, %.3f B tokens' % (c.upper(), src, lic, v / 1e9))
         worst = 1
+    for (src, lic), v in sorted(audit.dropped.items(), key=lambda x: -x[1]):
+        print('  dropped before the corpus: source %r licence %r, %.3f B tokens (not counted, no action needed)' % (src, lic, v / 1e9))
     print('RESULT: ' + ('every counted record has an allowed licence' if not worst else 'some records are blocked or need a decision (listed above); they are not counted'))
     return worst
 
