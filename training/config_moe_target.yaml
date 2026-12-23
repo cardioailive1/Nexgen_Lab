@@ -1,4 +1,4 @@
-# The NexGen model, TARGET design: multimodal sparse MoE from scratch (about 700B parameters, about 16B active per token). A SPEC, not a runnable job.
+# NexgenAxiom series, tier AXIOM APEX (AX-700B). The NexGen model, TARGET design: multimodal sparse MoE from scratch (about 700B parameters, about 16B active per token). A SPEC, not a runnable job.
 #   brain: 96 layers, each with 512 experts of which 8 are used per token
 #   eyes : vision encoder, 448x448 images -> 1,024 tokens each
 #   ears : audio encoder (log-mel, one token per 40 ms)
@@ -11,7 +11,7 @@
 # pipeline/context parallelism, FP8, a data pipeline for trillions of tokens, fault-tolerant checkpoints. See MOE_FROM_SCRATCH.md.
 status: spec_only
 data_dir: data/moe_target
-output_dir: checkpoints/moe-target
+output_dir: checkpoints/ax-700b
 
 model:
   vocab_size: 128000

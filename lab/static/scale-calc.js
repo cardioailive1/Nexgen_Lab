@@ -64,13 +64,13 @@
   // ── Sparse MoE pretrained from scratch (training/moe_model.py + train_moe_scratch.py) ──────────────────────────────
   // Same parameter formula as moe_model.count_params(); the node test checks the two agree on the shipped configs.
   const MOE_PRESETS = {
-    proof:  { name: 'Proof size (about 1B)',      vocab: 32000,  d: 768,  layers: 16, heads: 12, kvHeads: 4, headDim: 0, experts: 64,  topK: 8, expertDim: 384,  tied: false, tokensB: 4,     seqLen: 2048, microBatch: 4,
+    proof:  { name: 'Axiom Seed (1B proof)',      vocab: 32000,  d: 768,  layers: 16, heads: 12, kvHeads: 4, headDim: 0, experts: 64,  topK: 8, expertDim: 384,  tied: false, tokensB: 4,     seqLen: 2048, microBatch: 4,
               multimodal: true, imageSize: 64, patchSize: 8, visionDim: 256, visionLayers: 4, nMels: 80, audioDim: 256, audioLayers: 4, codebooks: 8, codebookSize: 2048, shardDense: false, checkpointing: false,
               note: 'config_moe_proof.yaml: text, vision, speech in and speech out. Runs on one 40-80 GB GPU. Its job is to show the code trains before money goes into a cluster.' },
-    model100: { name: 'NexgenAxiom (100B total, about 5B active)', vocab: 128000, d: 2560, layers: 40, heads: 20, kvHeads: 4, headDim: 0, experts: 256, topK: 8, expertDim: 1280, tied: false, tokensB: 110, seqLen: 4096, microBatch: 2,
+    model100: { name: 'Axiom Core (103B, about 5B active)', vocab: 128000, d: 2560, layers: 40, heads: 20, kvHeads: 4, headDim: 0, experts: 256, topK: 8, expertDim: 1280, tied: false, tokensB: 110, seqLen: 4096, microBatch: 2,
               multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048, shardDense: true, checkpointing: true,
               note: 'config_moe_100b.yaml, the size chosen on 22 Dec 2026: about 103B parameters, 5.3B used per token, 110B training tokens (about 20 per active parameter). Needs 16 H200 at the very least and 32 are planned. Never run yet: it waits on the gates in MOE_FROM_SCRATCH.md.' },
-    target: { name: 'Target design (about 700B)', vocab: 128000, d: 4096, layers: 96, heads: 32, kvHeads: 8, headDim: 0, experts: 512, topK: 8, expertDim: 1152, tied: false, tokensB: 10000, seqLen: 8192, microBatch: 1,
+    target: { name: 'Axiom Apex (702B design)', vocab: 128000, d: 4096, layers: 96, heads: 32, kvHeads: 8, headDim: 0, experts: 512, topK: 8, expertDim: 1152, tied: false, tokensB: 10000, seqLen: 8192, microBatch: 1,
               multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048, shardDense: true, checkpointing: true,
               note: 'config_moe_target.yaml. A design spec: 96 layers, 512 experts, 8 used per token, with eyes, ears and a voice. Never run at this size.' },
   };

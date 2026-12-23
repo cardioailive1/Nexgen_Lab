@@ -1,4 +1,4 @@
-# NexgenAxiom (103B total, 5.3B active; named 22 Dec 2026). The size chosen on 22 Dec 2026: multimodal sparse MoE from scratch, about 103B parameters, about 5.3B used per token.
+# NexgenAxiom series, tier AXIOM CORE (AX-100B): 103B total, 5.3B active; named 23 Dec 2026. The size chosen on 22 Dec 2026: multimodal sparse MoE from scratch, about 103B parameters, about 5.3B used per token.
 #   brain: 40 layers, each with 256 experts of which 8 are used per token (d_model 2560)
 #   eyes / ears / voice: same design as the proof model, at the target's sizes (448 px pictures, 128 mels, 8 codes per speech frame)
 # STATUS: spec_only. Nothing at this size has been run. Start it only after the gates in MOE_FROM_SCRATCH.md pass
@@ -10,7 +10,7 @@
 #   - the data is the real blocker: about 110B clean, licensed tokens plus pictures and audio. The pipeline only ran on synthetic demo data.
 status: spec_only
 data_dir: data/moe_100b
-output_dir: checkpoints/nexgen-axiom
+output_dir: checkpoints/ax-100b
 
 model:
   vocab_size: 128000
