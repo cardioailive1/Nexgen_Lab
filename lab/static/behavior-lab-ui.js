@@ -339,7 +339,7 @@
       ['Sharded, resumable tokeniser for large text corpora, read directly by the trainer', 'BUILT · CPU-TESTED', G],
       ['The pipeline script (pipeline.py): check, tokenise, dry run, train, export, held-out check, report, in one resumable command. Tested end to end on CPU with demo data, including resume and refusing a spec-only config. It does not start or stop rented GPUs', 'BUILT · CPU-TESTED', G],
       ['Trained on one A100 (1B proof model, pictures and tones on a toy synthetic task): after 1,000 steps it names the right picture and the right tone on 40 of 40 fresh examples each (chance is 25%), and blank pictures or silence stay at chance. Text-only speed switches measured earlier: batched experts 1.9x faster than the loop, checkpointing costs about 21%, about 4% of the GPU\'s peak speed at this tiny size (the planner assumes 35% for a big run: unmeasured). This is a toy test, not a quality result', 'TESTED ON ONE GPU', G],
-      ['Not yet run on GPUs: several GPUs at once (NCCL, expert parallelism and FSDP), training the voice (speech out) on real codec codes, real data, long runs, and any size above 1B. These are the gates before NexgenAxiom (103B) is trained', 'NOT TESTED', A],
+      ['Not yet run on GPUs: several GPUs at once (NCCL, expert parallelism and FSDP), training the voice (speech out) on real codec codes, real data, long runs, and any size above 1B. These are the gates before Axiom Core (103B) is trained', 'NOT TESTED', A],
       ['The corpus itself: trillions of licensed tokens of text, images and speech, and the hundreds of terabytes of storage for it', 'NOT AVAILABLE', R],
       ['Context parallelism (very long sequences split across GPUs), fused grouped expert kernels, a KV cache for generation, audio from video files', 'NOT BUILT', R],
     ];
@@ -347,7 +347,8 @@
     const AX = S.MOE_PRESETS.model100, ap = S.moeParams(AX);
     const dot = c => dc('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:50%;background:' + c + ';margin-right:8px;flex:none' });
     const gate = (c, t, tag) => dc('div', { style: 'display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)' }, dot(c), dc('span', { style: 'flex:1' }, t), dc('span', { style: mono + 'font-size:10px;font-weight:700;color:' + c }, tag));
-    const axiom = card(row(dc('div', { className: 'card-label' }, 'OUR MODEL: NEXGENAXIOM'), pill('DESIGN CHOSEN · NOT TRAINED', 'var(--amber,#FFC85C)')),
+    const axiom = card(row(dc('div', { className: 'card-label' }, 'OUR MODEL: NEXGENAXIOM SERIES · AXIOM CORE'), pill('DESIGN CHOSEN · NOT TRAINED', 'var(--amber,#FFC85C)')),
+      dc('div', { style: mono + 'font-size:11px;color:var(--text2);margin:2px 0 6px' }, 'Series: Axiom Seed (1B, the proof model, trained on a toy task) · Axiom Core (103B, the size chosen to train) · Axiom Apex (702B, design only)'),
       hint('The size chosen on 22 Dec 2026: a multimodal sparse Mixture-of-Experts model (text, pictures, speech in, speech out) trained from scratch. Only the 1B proof model has been trained so far, on a toy task. The full config is training/config_moe_100b.yaml.'),
       dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:8px 0' },
         stat('Total parameters', S.human(ap.total), AX.experts + ' experts per layer, ' + AX.topK + ' used per token', G),
@@ -364,9 +365,9 @@
         gate(R, '2 to 8 GPU test over NCCL (expert parallelism and FSDP)', 'NOT DONE'),
         gate(R, 'Measured speed at 8 or more GPUs (cost is an estimate until then)', 'NOT DONE'),
         gate(R, 'About 110 B licensed tokens of text, plus pictures and audio', 'NOT DONE')),
-      btn('Load NexgenAxiom into the planner', 'btn-sm btn-cyan', () => apply('model100')));
+      btn('Load Axiom Core into the planner', 'btn-sm btn-cyan', () => apply('model100')));
     const paintAxiom = (b, solid) => { b.style.borderColor = AXC; b.style.color = solid ? '#fff' : AXT; if (solid) b.style.background = AXC; };
-    axiom.style.border = '1px solid ' + AXC; axiom.style.boxShadow = 'inset 5px 0 0 ' + AXC;           // NexgenAxiom's own colour: dark ocean blue, kept apart from the green/amber/red status colours
+    axiom.style.border = '1px solid ' + AXC; axiom.style.boxShadow = 'inset 5px 0 0 ' + AXC;           // the NexgenAxiom series colour: dark ocean blue, kept apart from the green/amber/red status colours
     const axTitle = axiom.querySelector('.card-label'); if (axTitle) axTitle.style.color = AXT;
     const axBtn = [...axiom.querySelectorAll('button')].pop(); if (axBtn) paintAxiom(axBtn, true);
     if (!X.pipe) X.pipe = { name: 'axiom-proof', cfg: 'config_moe_proof.yaml', exp: 'export', text: '', gpus: 1, tok: 'byte', demo: false };
@@ -380,7 +381,7 @@
       dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:6px 0' }, ...pipeStages.map(([k, t, c], i) => dc('div', { style: 'padding:6px 10px;border:1px solid var(--border);border-left:4px solid ' + c + ';border-radius:10px;min-width:150px;flex:1' },
         dc('div', { style: mono + 'font-size:10px;color:' + c + ';letter-spacing:.1em' }, (i + 1) + ' · ' + k.toUpperCase()), dc('div', { style: 'font-size:12px;color:var(--text2);margin-top:2px' }, t)))),
       row(dc('div', { style: 'width:150px' }, label('Run name'), textInput(PP.name, v => { PP.name = v; })),
-        dc('div', {}, label('Model config'), select([['config_moe_proof.yaml', 'Proof 1B (multimodal)'], ['config_moe_proof_text.yaml', 'Proof 1B (text only)'], ['config_moe_100b.yaml', 'NexgenAxiom 100B (spec only)']], PP.cfg, v => { PP.cfg = v; render(); })),
+        dc('div', {}, label('Model config'), select([['config_moe_proof.yaml', 'Axiom Seed 1B (multimodal)'], ['config_moe_proof_text.yaml', 'Axiom Seed 1B (text only)'], ['config_moe_100b.yaml', 'Axiom Core 103B (spec only)']], PP.cfg, v => { PP.cfg = v; render(); })),
         dc('div', { style: 'width:150px' }, label('Export folder'), textInput(PP.exp, v => { PP.exp = v; })), dc('div', { style: 'width:180px' }, label('Text documents (glob)'), textInput(PP.text, v => { PP.text = v; })),
         dc('div', { style: 'width:130px' }, label('Tokenizer'), textInput(PP.tok, v => { PP.tok = v; })), nf2('GPUs', 'gpus', 70),
         dc('div', {}, label('Demo data'), select([['no', 'No'], ['yes', 'Yes (adds the picture/tone test)']], PP.demo ? 'yes' : 'no', v => { PP.demo = v === 'yes'; render(); }))),
@@ -528,7 +529,7 @@
     const t = d.tiers[B.train.tier];
     return dc('div', {},
       card(dc('div', { className: 'card-label' }, 'TRAIN'),
-        hint('Training uses LoRA fine-tuning on a rented RunPod GPU, the same path as Training Jobs. This step creates the job with your dataset attached; you pick the GPU and start it in Training Jobs. Ultra is multimodal and trains from the Ultra Data tab. To train our own model from scratch (NexgenAxiom), use the pipeline in Pretrain MoE.'),
+        hint('Training uses LoRA fine-tuning on a rented RunPod GPU, the same path as Training Jobs. This step creates the job with your dataset attached; you pick the GPU and start it in Training Jobs. Ultra is multimodal and trains from the Ultra Data tab. To train our own model from scratch (the NexgenAxiom series), use the pipeline in Pretrain MoE.'),
         !ready.length ? note('No dataset is waiting. Build one in Preprocess.', 'var(--yellow,#fbbf24)') : dc('div', {},
           label('DATASET'), select(ready.map(x => [x.id, `${x.name} · ${num(x.stats.train)} train`]), ds.id, v => { B.train.ds = v; render(); }),
           label('MODEL'), select([['flash', 'NexGen Flash'], ['pro', 'NexGen Pro']], B.train.tier, v => { B.train.tier = v; render(); }),

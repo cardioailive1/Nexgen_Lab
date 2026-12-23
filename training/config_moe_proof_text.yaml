@@ -1,4 +1,4 @@
-# TEXT-ONLY warm-up of the sparse MoE: the proof size (about 1B parameters, about 0.2B active per token), no eyes, ears or voice.
+# NexgenAxiom series, tier AXIOM SEED (AX-1B), text-only. TEXT-ONLY warm-up of the sparse MoE: the proof size (about 1B parameters, about 0.2B active per token), no eyes, ears or voice.
 # The real design is multimodal: use config_moe_proof.yaml. This file is the quickest way to check the core model trains.
 # Same design as the big model (router, top-k experts, GQA attention, RoPE, load-balance loss), shrunk so that it runs on ONE
 # GPU of 40-80 GB. Its job is to show the code trains (loss goes down, experts stay balanced) before any money goes into a cluster.

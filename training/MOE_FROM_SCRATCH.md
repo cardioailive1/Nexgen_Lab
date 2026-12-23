@@ -123,7 +123,7 @@ Trained on the synthetic demo set from `make_demo_export.py` (570 train examples
 
 What this says: the picture path, the audio path and the text brain train together and the model answers from what it is shown, not from guessing. The tone path needed more steps than the picture path. A low loss alone hid that at step 200, so check with `eval_demo.py`. What it does NOT say: this is a toy task with four classes on synthetic data. It is not a quality result, and nothing here measures reasoning, real photos, real speech or the speech-out voice. Router balance (`busiest_expert_x`) came down from about 6 to about 2.3-3 over the longer run.
 
-## NexgenAxiom, the chosen size (22 Dec 2026): about 103B total, 5.3B active, 110B tokens
+## Axiom Core (AX-100B), the chosen size (22 Dec 2026): about 103B total, 5.3B active, 110B tokens
 
 `config_moe_100b.yaml` (status spec_only). 40 layers, d_model 2560, 256 experts with 8 used per token (5.2% of the weights active), expert width 1280, 128k vocabulary, eyes/ears/voice at the target's sizes, 4,096-token sequences. Counts: 102,843,571,968 total, 5,326,003,968 active, 2,180,275,968 dense (pinned in the planner test and checked against `count_params`). Tokens: 110B, about 20 per active parameter, 1,048,576 tokens per step on 32 H200 (105,000 steps).
 
@@ -143,3 +143,7 @@ python pipeline.py --name axiom --config config_moe_100b.yaml --text 'corpus/*.j
 Stages: check, speech (if you pass `--speech-pairs-raw`), data, plan (dry run), train, export, eval, report. Each finished stage is remembered in `runs/<name>/pipeline_state.json`, so running the same command again after a crash continues from the newest checkpoint. `--from STAGE`, `--only STAGE`, `--force`, `--print` (show commands without running) and `--max-steps N` are available. The held-out check is the validation loss from the training log; with `--demo` it also runs `eval_demo.py` on fresh pictures and tones. The result is `runs/<name>/report.json`.
 
 Tested on CPU end to end with demo data (`test_pipeline.py`): it finishes, a second run skips every finished stage, a spec-only config is refused without `--allow-spec-only`, `--print` runs nothing, and a GPU count that does not divide the experts is refused. NOT tested: more than one GPU, a real corpus, the speech stage with real Mimi, a crash in the middle of a long run. It tokenises and trains; it does not supply a corpus and it does not start or stop rented GPUs, so start the pod yourself and stop it when the summary prints.
+
+## Names (23 Dec 2026)
+
+The series is **NexgenAxiom**. Its tiers, written short: **Axiom Seed** (1B, the proof model, `config_moe_proof*.yaml`), **Axiom Core** (103B total / 5.3B active, the size chosen to train, `config_moe_100b.yaml`) and **Axiom Apex** (702B total, the long-term design, `config_moe_target.yaml`, spec only). For file and folder names use the size codes **AX-1B**, **AX-100B** and **AX-700B** (checkpoint folders `checkpoints/ax-100b` and `checkpoints/ax-700b`). The proof configs keep their old checkpoint folders so existing commands keep working. Trademark and name availability have not been checked.
