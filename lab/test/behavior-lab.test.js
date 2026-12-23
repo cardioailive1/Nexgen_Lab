@@ -108,6 +108,19 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.strictEqual((await call('POST', '/api/behavior/profiles', { key: 'legal', name: 'Legal', system_prompt: 'You are NexGen.' })).s, 201);
   assert.strictEqual((await call('PUT', '/api/behavior/profiles/legal', { system_prompt: '  ' })).s, 400);
   assert.strictEqual((await call('DELETE', '/api/behavior/profiles/chat')).s, 409);
+  // suggested behaviors: listed in the overview, added on request, never duplicated, deleted ones are not re-added automatically
+  r = await call('GET', '/api/behavior/overview');
+  const sugN = r.j.suggested.length; assert.ok(sugN >= 15); assert.ok(r.j.suggested.every(x => x.domains.length > 0));
+  assert.ok(!r.j.suggested.find(x => x.key === 'legal'));       // 'legal' was created above, so it is not offered again
+  r = await call('POST', '/api/behavior/add-suggested', { keys: ['maths_stats', 'legal'] });
+  assert.strictEqual(r.s, 201); assert.deepStrictEqual(r.j.added, ['maths_stats']); assert.deepStrictEqual(r.j.skipped, ['legal']);
+  assert.strictEqual(prisma.behaviorProfile.rows.find(p => p.key === 'legal').name, 'Legal');   // the existing one is untouched
+  assert.ok(prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats').systemPrompt.includes('mathematics'));
+  assert.ok(!('domains' in prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats')));
+  r = await call('POST', '/api/behavior/add-suggested', {}); assert.strictEqual(r.j.added.length, sugN - 1);
+  assert.ok(prisma.behaviorProfile.rows.find(p => p.key === 'mining_safety').requiresExpert);
+  assert.strictEqual((await call('POST', '/api/behavior/add-suggested', {})).j.added.length, 0);
+  await call('DELETE', '/api/behavior/profiles/social'); r = await call('GET', '/api/behavior/overview'); assert.deepStrictEqual(r.j.suggested.map(x => x.key), ['social']);
   // pipelines, mix plan, benchmark targets
   r = await call('GET', '/api/behavior/pipelines');
   const pl = Object.fromEntries(r.j.pipelines.map(p => [p.id, p]));

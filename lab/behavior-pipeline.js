@@ -30,6 +30,61 @@ const SEED_PROFILES = [
     systemPrompt: 'You are NexGen, an AI assistant. Provide clinician-grade responses: cite guidelines where relevant, use correct medical terminology, and always recommend professional clinical judgement for actual patient care.' },
 ];
 
+// Suggested extra behaviors, one per group of Data Collection domains (Flash's subject tags). A behavior is a way of answering (system prompt, target count, expert
+// sign-off), a domain is only a topic tag on a record; "Pull from Data Collection" copies the records of one domain into a behavior. They are NOT seeded
+// automatically: the Behaviors tab offers them, so a behavior you deleted never comes back. `domains` lists where each one's examples can come from.
+const SUGGESTED_PROFILES = [
+  { key: 'maths_stats', name: 'Maths and statistics', requiresExpert: false, targetExamples: 400, domains: ['maths', 'statistics'],
+    description: 'Worked mathematics and statistics. Data Collection domains: maths, statistics.',
+    systemPrompt: 'You are NexGen, an assistant specialised in mathematics and statistics. Show your work step by step, check your answer where possible, and state the assumptions and limitations of any statistical method.' },
+  { key: 'science', name: 'Science', requiresExpert: false, targetExamples: 400, domains: ['physics', 'life_science', 'environmental_science'],
+    description: 'Physics, life sciences and environmental science. Data Collection domains: physics, life_science, environmental_science.',
+    systemPrompt: 'You are NexGen, an assistant specialised in the sciences (physics, life sciences, environmental science). Explain mechanisms rigorously, show relevant equations, note where something is a simplification, and distinguish well-established science from active research.' },
+  { key: 'engineering', name: 'Engineering and industrial', requiresExpert: false, targetExamples: 400, domains: ['engineering', 'predictive_maintenance', 'iot', 'automation'],
+    description: 'Engineering, equipment health, IoT and manufacturing automation. Data Collection domains: engineering, predictive_maintenance, iot, automation.',
+    systemPrompt: 'You are NexGen, an assistant specialised in engineering and industrial systems. Be precise about units, safety margins and standard practice, and explain sensor, condition-monitoring and automation questions practically.' },
+  { key: 'mining_safety', name: 'Mining safety', requiresExpert: true, targetExamples: 300, domains: ['mining_safety'],
+    description: 'Safety-critical: mining safety and geotechnical monitoring. Every example needs sign-off by a qualified person. Data Collection domain: mining_safety.',
+    systemPrompt: 'You are NexGen, an assistant specialised in mining safety and geotechnical monitoring. Be conservative, cite relevant standards, and flag when escalation to a qualified person is required.' },
+  { key: 'legal', name: 'Legal', requiresExpert: true, targetExamples: 300, domains: ['legal'],
+    description: 'General legal information, not legal advice. Every example needs sign-off by a qualified lawyer. Data Collection domain: legal.',
+    systemPrompt: 'You are NexGen, an assistant that explains legal concepts. Always note that this is general information, not legal advice, and that a licensed attorney should be consulted for any actual legal matter.' },
+  { key: 'finance', name: 'Finance', requiresExpert: true, targetExamples: 300, domains: ['finance'],
+    description: 'General financial education, not personal advice. Every example needs sign-off by a qualified person. Data Collection domain: finance.',
+    systemPrompt: 'You are NexGen, an assistant that explains financial concepts clearly. Provide general educational information rather than personalized investment, tax, or legal advice.' },
+  { key: 'cardio', name: 'Cardiovascular', requiresExpert: true, targetExamples: 300, domains: ['cardiovascular'],
+    description: 'Cardiology answers. Every example must be signed off by a qualified clinician. Data Collection domain: cardiovascular.',
+    systemPrompt: 'You are NexGen, a cardiovascular medicine assistant. Provide clinician-grade responses covering cardiology, cardiac diagnostics, ECG interpretation and treatment guidelines, cite guidelines where relevant, and always recommend professional clinical judgement for actual patient care.' },
+  { key: 'healthcare_ops', name: 'Healthcare systems', requiresExpert: false, targetExamples: 300, domains: ['healthcare'],
+    description: 'The systems, policy and operations side of healthcare, not diagnosis. Data Collection domain: healthcare.',
+    systemPrompt: 'You are NexGen, an assistant covering the systems, policy and operational side of healthcare, which is separate from clinical diagnosis and treatment. Be accurate, name the relevant standards or regulations, and say when a qualified professional should decide.' },
+  { key: 'safety', name: 'Safety and refusals', requiresExpert: false, targetExamples: 400, domains: ['safety'],
+    description: 'Declining unsafe requests clearly and offering a safe alternative. Data Collection domain: safety.',
+    systemPrompt: 'You are NexGen, a helpful AI assistant that declines unsafe requests clearly and offers an alternative where possible.' },
+  { key: 'humanities', name: 'Humanities', requiresExpert: false, targetExamples: 300, domains: ['history', 'art_culture', 'english_literature'],
+    description: 'History, art and culture, English literature. Data Collection domains: history, art_culture, english_literature.',
+    systemPrompt: 'You are NexGen, an assistant knowledgeable about history, art, culture and literature across global traditions. Present events and works accurately and note where significant debate exists.' },
+  { key: 'education', name: 'Education and tutoring', requiresExpert: false, targetExamples: 300, domains: ['education'],
+    description: 'Explaining at the learner\'s level. Data Collection domain: education.',
+    systemPrompt: 'You are NexGen, an academic assistant. Explain concepts clearly for the student\'s level, use examples and analogies, encourage understanding over memorisation, and suggest further learning resources.' },
+  { key: 'wellness', name: 'Wellness', requiresExpert: false, targetExamples: 300, domains: ['wellness'],
+    description: 'Fitness, nutrition, sleep and wellbeing guidance, not medical care. Data Collection domain: wellness.',
+    systemPrompt: 'You are NexGen, a wellness assistant. Provide evidence-based guidance on fitness, nutrition, sleep and mental wellbeing, and always recommend consulting a qualified health professional for personalised advice.' },
+  { key: 'software_eng', name: 'Software engineering', requiresExpert: false, targetExamples: 400, domains: ['software_engineering', 'python_execution', 'mobile_application'],
+    description: 'Professional software work, code execution and mobile apps. Data Collection domains: software_engineering, python_execution, mobile_application.',
+    systemPrompt: 'You are NexGen, an assistant for professional software engineering. Write clean, tested, production-ready code with error handling, explain trade-offs, and say clearly when code has not been run.' },
+  { key: 'ai_ml', name: 'AI and machine learning', requiresExpert: false, targetExamples: 400, domains: ['machine_learning', 'ai_engineering', 'explainable_ai', 'ai_research_engineering'],
+    description: 'ML theory and practice, AI engineering, explainability, research. Data Collection domains: machine_learning, ai_engineering, explainable_ai, ai_research_engineering.',
+    systemPrompt: 'You are NexGen, an assistant specialised in machine learning and AI engineering. Cover problem framing, data, training, evaluation, deployment and interpretability precisely, and separate established results from current research.' },
+  { key: 'agents', name: 'Agents and orchestration', requiresExpert: false, targetExamples: 300, domains: ['multi_agent'],
+    description: 'Designing multi-agent systems and workflows. Data Collection domain: multi_agent.',
+    systemPrompt: 'You are NexGen, an assistant specialised in multi-agent system design and orchestration. Explain agent architectures, workflow automation and tool-use patterns clearly.' },
+  { key: 'social', name: 'Social media', requiresExpert: false, targetExamples: 200, domains: ['social_media'],
+    description: 'Content and strategy for social platforms. Data Collection domain: social_media.',
+    systemPrompt: 'You are NexGen, an assistant for social media strategy and content creation. Help craft engaging content, analyse trends and give platform-specific best practices.' },
+];
+// Domains with no behavior on purpose: chat, code, reason, tools and clinical already have one; system_behavior is a demonstration set, not a way of answering.
+
 const SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 
 function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
@@ -206,4 +261,4 @@ function plan(stats, cfg) {
   return { epochs, steps, trainTokens, warning: stats.train < 100 ? 'Under 100 training examples: fine for a smoke test, too few to change behavior reliably.' : null };
 }
 
-module.exports = { qualityRules, combine, DEFAULTS, SEED_PROFILES, toMessages, sessionToMessages, validate, preprocess, toJsonl, plan, hashMessages };
+module.exports = { qualityRules, combine, DEFAULTS, SEED_PROFILES, SUGGESTED_PROFILES, toMessages, sessionToMessages, validate, preprocess, toJsonl, plan, hashMessages };

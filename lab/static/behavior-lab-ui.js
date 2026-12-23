@@ -85,6 +85,11 @@
       card(dc('div', { className: 'card-label' }, 'HOW THE MODEL BEHAVES'),
         hint('Each behavior is one mode of the model (chat, code, reasoning…). Its system prompt is written into every training example for that mode, so the model learns to act that way. At run time the same prompt must be sent, or the learned behavior will not trigger. ' + num(total) + ' approved example(s) across all behaviors.'),
         dc('div', { style: 'display:flex;flex-direction:column;gap:10px' }, ...d.behaviors.map(behaviorCard)),
+        (d.suggested || []).length > 0 && dc('div', { style: 'margin-top:12px;padding:12px;border:1px dashed var(--border);border-radius:6px' },
+          label('SUGGESTED BEHAVIORS (' + d.suggested.length + ' NOT ADDED YET)'),
+          hint('A behavior is a way of answering: its system prompt, target count and whether an expert must sign off. A Data Collection domain is only a subject tag on a record. One behavior can draw on several domains, and the Collect tab copies the approved records of one domain into a behavior. These groups cover the Flash domains that have no behavior yet. Safety-critical ones (legal, finance, mining safety, cardiovascular) need expert sign-off. You can edit or delete any of them afterwards.'),
+          dc('div', { style: 'display:flex;flex-direction:column;gap:4px;margin-bottom:8px' }, ...d.suggested.map(x => dc('div', { style: 'font-size:12px;color:var(--text2)' }, dc('span', { style: 'font-weight:600' }, x.name), dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, '  ' + x.domains.join(', ')), x.requires_expert ? dc('span', { style: mono + 'font-size:9px;color:var(--yellow,#fbbf24)' }, '  NEEDS EXPERT') : null))),
+          btn('Add all ' + d.suggested.length + ' suggested behaviors', 'btn-sm btn-cyan', run('Adding', async () => { const o = await call('POST', '/api/behavior/add-suggested', {}); B.msg = o.added.length + ' behaviors added.'; }))),
         B.newB ? newBehaviorForm() : btn('+ New behavior', 'btn-sm btn-cyan', () => { B.newB = { key: '', name: '', system_prompt: '', requires_expert: false }; render(); })));
   }
   function behaviorCard(b) {

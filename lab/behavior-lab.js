@@ -133,6 +133,7 @@ module.exports = function registerBehaviorLab(app, deps) {
     groups.forEach(g => { (counts[g.profileKey] = counts[g.profileKey] || { pending: 0, approved: 0, rejected: 0 })[g.reviewStatus] = g._count._all; });
     res.json({
       behaviors: profiles.map(p => publicProfile(p, counts[p.key])),
+      suggested: bp.SUGGESTED_PROFILES.filter(x => !profiles.some(p => p.key === x.key)).map(x => ({ key: x.key, name: x.name, domains: x.domains, requires_expert: x.requiresExpert })),
       datasets: datasets.map(publicDataset), qc, ai_judge: !!judgeProvider(), judge_provider: judgeProvider(),
       tiers: Object.fromEntries(Object.entries(TRAIN_TIERS).map(([k, v]) => [k, { base_model: v.base, gpu: v.gpu, lora_r: v.loraR, lr: v.lr }])),
       defaults: bp.DEFAULTS,
@@ -146,6 +147,18 @@ module.exports = function registerBehaviorLab(app, deps) {
     if (await prisma.behaviorProfile.findUnique({ where: { key: b.key } })) return res.status(409).json({ error: 'A behavior with that key already exists.' });
     const p = await prisma.behaviorProfile.create({ data: { key: b.key, name: String(b.name).slice(0, 80), description: String(b.description || '').slice(0, 500), systemPrompt: String(b.system_prompt).slice(0, 4000), requiresExpert: !!b.requires_expert, targetExamples: Math.max(10, Math.min(100000, +b.target_examples || 300)) } });
     res.status(201).json(publicProfile(p));
+  }));
+
+  // Adds the suggested behaviors that do not exist yet (never re-adds one you already have; one you deleted stays deleted until you press the button again).
+  app.post('/api/behavior/add-suggested', ...write, wrap(async (req, res) => {
+    const want = Array.isArray(req.body && req.body.keys) ? new Set(req.body.keys) : null, added = [], skipped = [];
+    for (const x of bp.SUGGESTED_PROFILES) {
+      if (want && !want.has(x.key)) continue;
+      if (await prisma.behaviorProfile.findUnique({ where: { key: x.key } })) { skipped.push(x.key); continue; }
+      const { domains, ...data } = x;
+      await prisma.behaviorProfile.create({ data }); added.push(x.key);
+    }
+    res.status(201).json({ added, skipped });
   }));
 
   app.put('/api/behavior/profiles/:key', ...write, wrap(async (req, res) => {
