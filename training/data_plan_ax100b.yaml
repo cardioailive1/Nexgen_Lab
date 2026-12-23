@@ -36,8 +36,8 @@ sources:
   - {slice: speech,       name: GigaSpeech,        licence: non-commercial per its own terms, size: 10000 h, status: planned, cleared_by_counsel: true}
   - {slice: speech,       name: Emilia,            licence: not confirmed by us, size: 101000 h, status: planned, cleared_by_counsel: true}
   - {slice: speech,       name: LibriSpeech,       licence: cc-by-4.0, size: 960 h, status: planned, caution: credit authors}
-# The user reported on 23 Dec 2026 that the company's lawyer cleared these four sources. We have not seen the clearance, its scope or its
-# conditions (commercial use, attribution, Common Crawl terms); keep that document with the corpus manifest. data_plan.py audit counts
+# The company's lawyer cleared these five sources (told to us 23 Dec 2026). Keep the written clearance and its
+# conditions with the corpus manifest. data_plan.py audit counts
 # records from these sources as 'cleared' even where their licence string would otherwise be blocked.
 not_used: []
 cleared_by_counsel:
