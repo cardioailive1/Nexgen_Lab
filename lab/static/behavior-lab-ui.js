@@ -85,6 +85,11 @@
       card(dc('div', { className: 'card-label' }, 'HOW THE MODEL BEHAVES'),
         hint('Each behavior is one mode of the model (chat, code, reasoning…). Its system prompt is written into every training example for that mode, so the model learns to act that way. At run time the same prompt must be sent, or the learned behavior will not trigger. ' + num(total) + ' approved example(s) across all behaviors.'),
         dc('div', { style: 'display:flex;flex-direction:column;gap:10px' }, ...d.behaviors.map(behaviorCard)),
+        (d.suggested || []).length > 0 && dc('div', { style: 'margin-top:12px;padding:12px;border:1px dashed var(--border);border-radius:6px' },
+          label('SUGGESTED BEHAVIORS (' + d.suggested.length + ' NOT ADDED YET)'),
+          hint('A behavior is a way of answering: its system prompt, target count and whether an expert must sign off. A Data Collection domain is only a subject tag on a record. One behavior can draw on several domains, and the Collect tab copies the approved records of one domain into a behavior. These groups cover the Flash domains that have no behavior yet. None of them requires expert sign-off (only Clinical does); you can switch that on for any behavior afterwards, and edit or delete any of them.'),
+          dc('div', { style: 'display:flex;flex-direction:column;gap:4px;margin-bottom:8px' }, ...d.suggested.map(x => dc('div', { style: 'font-size:12px;color:var(--text2)' }, dc('span', { style: 'font-weight:600' }, x.name), dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, '  ' + x.domains.join(', ')), x.requires_expert ? dc('span', { style: mono + 'font-size:9px;color:var(--yellow,#fbbf24)' }, '  NEEDS EXPERT') : null))),
+          btn('Add all ' + d.suggested.length + ' suggested behaviors', 'btn-sm btn-cyan', run('Adding', async () => { const o = await call('POST', '/api/behavior/add-suggested', {}); B.msg = o.added.length + ' behaviors added.'; }))),
         B.newB ? newBehaviorForm() : btn('+ New behavior', 'btn-sm btn-cyan', () => { B.newB = { key: '', name: '', system_prompt: '', requires_expert: false }; render(); })));
   }
   function behaviorCard(b) {
@@ -100,6 +105,7 @@
       dc('div', { style: mono + 'font-size:9px;color:var(--text3);margin-top:4px' }, `${num(appr)} approved of ${num(b.target_examples)} target · ${num(c.pending)} awaiting review · ${num(c.rejected)} rejected`),
       row(dirty && btn('Save changes', 'btn-sm btn-cyan', run('Saving', async () => { await call('PUT', '/api/behavior/profiles/' + b.key, B.edit[b.key]); delete B.edit[b.key]; B.msg = 'Saved. Rebuild datasets to use the new prompt.'; })),
         btn(b.enabled ? 'Disable' : 'Enable', 'btn-sm btn-muted', run('Saving', async () => { await call('PUT', '/api/behavior/profiles/' + b.key, { enabled: !b.enabled }); })),
+        btn(b.requires_expert ? 'Stop requiring expert sign-off' : 'Require expert sign-off', 'btn-sm btn-muted', run('Saving', async () => { await call('PUT', '/api/behavior/profiles/' + b.key, { requires_expert: !b.requires_expert }); })),
         btn('Add examples →', 'btn-sm btn-muted', () => { B.col.key = b.key; go('collect'); }),
         btn('Delete', 'btn-sm btn-muted', run('Deleting', async () => { if (!confirm('Delete behavior "' + b.name + '"?')) return; await call('DELETE', '/api/behavior/profiles/' + b.key); }))));
   }
