@@ -1,0 +1,41 @@
+# Data plan for Axiom Core (AX-100B): 110 B training tokens from public-domain and openly licensed sources only.
+# STATUS: plan only. Nothing in it has been downloaded or processed. Sizes and licences come from each dataset's own page or paper
+# (see the data-plan doc); the token budgets are targets we chose. Check it with:  python data_plan.py check
+# Check a built corpus against it with:  python data_plan.py audit records/*.jsonl
+status: plan_only
+model: ax-100b
+total_tokens_b: 110
+# Positions per sample, used to turn pictures and seconds of speech into tokens. ASSUMPTIONS to confirm against the model code.
+assumptions:
+  image_tokens_each: 1024        # 448 px, patch 14, no pooling
+  speech_positions_per_second: 12.5   # Mimi frames; the 8 codebooks are predicted per frame
+slices:
+  - {name: general_text,   tokens_b: 52, share_note: books, papers, encyclopedia, forums, government text}
+  - {name: multilingual,   tokens_b: 14, share_note: non-English public-domain and open text}
+  - {name: code,           tokens_b: 14, share_note: permissively licensed code only}
+  - {name: math_science,   tokens_b: 10, share_note: open-access papers and maths text}
+  - {name: instructions,   tokens_b: 5,  share_note: open-licence Q&A and dialogue; own data only with the owner's written consent}
+  - {name: images,         tokens_b: 12, share_note: captioned public-domain / CC0 images}
+  - {name: speech,         tokens_b: 3,  share_note: speech as Mimi codes}
+sources:
+  - {slice: general_text, name: Common Pile v0.1,  licence: public-domain-or-open-definition-2.1, size: 8 TB raw, status: planned}
+  - {slice: general_text, name: Common Corpus,     licence: public-domain-or-open,               size: 2.0 T tokens, status: planned}
+  - {slice: multilingual, name: Common Corpus (non-English part), licence: public-domain-or-open,  size: over 40% of 2.0 T tokens, status: planned}
+  - {slice: code,         name: Common Pile code,  licence: permissive,                          size: part of 8 TB, status: planned}
+  - {slice: code,         name: The Stack v2 (filtered to permissive licences), licence: mixed-per-file, size: 600+ languages, status: planned, caution: public legal complaints; opt-outs must be honoured}
+  - {slice: math_science, name: Common Pile papers / open-access arXiv and PMC, licence: open, size: part of 8 TB, status: planned}
+  - {slice: instructions, name: YouTube-Commons transcripts, licence: cc-by-4.0, size: about 2 M videos, status: planned, caution: credit every channel}
+  - {slice: images,       name: PD12M,             licence: cc0-or-public-domain (collection CDLA-Permissive-2.0), size: 12.4 M images, status: planned}
+  - {slice: speech,       name: Libri-Light,       licence: public-domain, size: 60000 h, status: planned, caution: unlabelled, needs transcripts}
+  - {slice: speech,       name: Common Voice,      licence: cc0-1.0, size: about 1400 h English (v9), status: planned}
+  - {slice: speech,       name: VoxPopuli,         licence: cc0-1.0, size: about 550 h English, status: planned}
+  - {slice: speech,       name: LibriSpeech,       licence: cc-by-4.0, size: 960 h, status: planned, caution: credit authors}
+not_used:
+  - {name: FineWeb / FineWeb-Edu, why: web pages are not cleared; collection is ODC-By on top of Common Crawl terms; needs a lawyer's decision}
+  - {name: Dolma,                 why: same web-text caveat}
+  - {name: GigaSpeech,            why: non-commercial licence}
+  - {name: Emilia,                why: licence not confirmed; treat as off limits until read}
+licences:
+  allowed: [public-domain, pdm, cc0-1.0, cc-by-4.0, cc-by-3.0, cdla-permissive-1.0, cdla-permissive-2.0, mit, apache-2.0, bsd-2-clause, bsd-3-clause, isc, unlicense]
+  needs_decision: [cc-by-sa-4.0, cc-by-sa-3.0, odc-by, gpl-2.0, gpl-3.0, lgpl-3.0, mpl-2.0]
+  # anything else, including empty/unknown and any -nc or -nd licence, is blocked

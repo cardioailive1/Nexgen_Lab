@@ -153,3 +153,14 @@ The series is **NexgenAxiom**. Its tiers, written short: **Axiom Seed** (1B, the
 `pipeline.py --speech-pairs-raw demo/pairs.jsonl --codec mimi --max-steps 1000` on the demo data with four spoken replies (a two-note pattern per prompt, `make_demo_export.py --with-speech`). Training took 1,312 s; `audio_ce` fell from a real number to about 0.0001. Then `check_speech_demo.py` made the model say each reply, decoded it with Mimi (25 frames, 2.0 s each) and measured the pitch of four half-second windows: **16 of 16 right**. Pictures 40/40 and tones 39/40 on fresh inputs in the same run.
 
 What it says: the whole speech-out chain (reply wavs to Mimi codes, training the voice head, generating codes frame by frame, stopping, decoding to sound) works on a GPU with the real codec. What it does NOT say: there are only four fixed replies, so the model may mostly have memorised them. It is not a test of new sentences, natural speech or a real voice. Next for the voice: many different sentences and a real recorded or licensed voice.
+
+## Data plan for Axiom Core: 110 B tokens (23 Dec 2026)
+
+Status: **plan only. No data has been downloaded or processed.** The plan is in `training/data_plan_ax100b.yaml` and shown in the Lab (Behavior Lab, Pretrain MoE, "DATA PLAN" card).
+
+- Mix: 52 B general text, 14 B multilingual, 14 B code, 10 B maths and science, 5 B instructions, 12 B image tokens (about 11.7 M pictures at 1,024 tokens, assumed), 3 B speech positions (about 67,000 hours at 12.5 a second, assumed). Confirm the two assumptions against the model code before building.
+- Sources: public-domain and openly licensed only: Common Pile, Common Corpus, PD12M, Libri-Light, Common Voice, VoxPopuli, LibriSpeech, YouTube-Commons transcripts. Left out: FineWeb and Dolma (web pages not cleared), GigaSpeech (non-commercial), Emilia (licence not confirmed).
+- Licence rules: allowed / needs a decision (share-alike, copyleft) / blocked (non-commercial, no-derivatives, unknown).
+- Tools: `python data_plan.py check` (plan adds up) and `python data_plan.py audit records/*.jsonl` (tokens per slice against target, and any record whose licence is not allowed). Records are one JSON line per document or batch: `{"slice", "source", "licence", "tokens"}`; they also feed the EU training-content summary.
+- Tests: `python -m unittest test_data_plan` (CPU). The Lab card numbers are checked against the YAML by that test.
+- Open: web data and share-alike licences (lawyer), own data (owner consent), the voice, a 128k-vocab tokenizer trained on the mix, and a small trial build before the full corpus.
