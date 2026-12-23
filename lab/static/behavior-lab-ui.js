@@ -365,12 +365,34 @@
         gate(G, 'Voice (speech out) trained on real Mimi codes (1B proof, 16 of 16 pitch windows right; four fixed replies, toy task)', 'DONE'),
         gate(R, '2 to 8 GPU test over NCCL (expert parallelism and FSDP)', 'NOT DONE'),
         gate(R, 'Measured speed at 8 or more GPUs (cost is an estimate until then)', 'NOT DONE'),
-        gate(R, 'About 110 B licensed tokens of text, plus pictures and audio', 'NOT DONE')),
+        gate(R, 'About 110 B licensed tokens of text, pictures and audio (the plan is written, see the data plan card below; no data is built)', 'PLAN ONLY')),
       btn('Load Axiom Core into the planner', 'btn-sm btn-cyan', () => apply('model100')));
     const paintAxiom = (b, solid) => { b.style.borderColor = AXC; b.style.color = solid ? '#fff' : AXT; if (solid) b.style.background = AXC; };
     axiom.style.border = '1px solid ' + AXC; axiom.style.boxShadow = 'inset 5px 0 0 ' + AXC;           // the NexgenAxiom series colour: dark ocean blue, kept apart from the green/amber/red status colours
     const axTitle = axiom.querySelector('.card-label'); if (axTitle) axTitle.style.color = AXT;
     const axBtn = [...axiom.querySelectorAll('button')].pop(); if (axBtn) paintAxiom(axBtn, true);
+    // DATA PLAN: keep this block equal to training/data_plan_ax100b.yaml (training/test_data_plan.py checks the numbers).
+    // DATA_PLAN_BEGIN
+    const DP = {"total":110,"slices":[["general_text",28,"books, papers, encyclopedia, forums, government text (openly licensed)","Common Pile, Common Corpus"],["web_text",24,"filtered web text, mostly educational","FineWeb-Edu, FineWeb, Dolma (cleared by the company's lawyer)"],["multilingual",14,"non-English public-domain and open text","Common Corpus"],["code",14,"permissively licensed code only","Common Pile code, The Stack v2 filtered to permissive"],["math_science",10,"open-access papers and maths text","Common Pile papers, open-access arXiv and PMC"],["instructions",5,"open-licence Q&A and dialogue","YouTube-Commons transcripts (CC-BY), own data only with written consent"],["images",12,"about 11.7 M captioned pictures at 1,024 tokens each (assumed)","PD12M (CC0 / public domain)"],["speech",3,"Mimi codes, about 67,000 hours at 12.5 positions a second (assumed)","Libri-Light, Common Voice, VoxPopuli, LibriSpeech, GigaSpeech and Emilia (the last two cleared by the lawyer)"]],"cleared":[["FineWeb, FineWeb-Edu, Dolma","web pages are not individually cleared; collection is ODC-By on top of Common Crawl terms"],["GigaSpeech","cleared by the lawyer"],["Emilia","cleared by the lawyer"]]};
+
+    // DATA_PLAN_END
+    const dpColors = ['#1C79B8', '#2E8FCF', '#58B2EA', '#7FC4EE', '#A6D7F4', '#C9E6F8', '#E0A94A', '#9B8CE0'];
+    const dataPlan = card(row(dc('div', { className: 'card-label' }, 'DATA PLAN: 110 B TOKENS FOR AXIOM CORE'), pill('PLAN ONLY · NO DATA DOWNLOADED', 'var(--amber,#FFC85C)')),
+      hint('Openly licensed sources plus five sources the company\'s lawyer has cleared (keep the written clearance and its conditions with the corpus records). Source sizes and licences were read from each dataset\'s own page or paper; the token split is a target we chose. Nothing has been downloaded, cleaned or tokenised, and the sandbox cannot reach the download sites, so the build runs on a pod. The full write-up with links is the data-plan document; the machine-readable plan is training/data_plan_ax100b.yaml.'),
+      dc('div', { style: 'display:flex;height:22px;border-radius:6px;overflow:hidden;margin:6px 0 4px;border:1px solid var(--border)' }, ...DP.slices.map((x, i) => dc('div', { title: x[0] + ' ' + x[1] + ' B', style: 'width:' + (x[1] / DP.total * 100) + '%;background:' + dpColors[i % dpColors.length] }))),
+      ...DP.slices.map((x, i) => dc('div', { style: 'display:flex;gap:8px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)' },
+        dc('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:2px;background:' + dpColors[i % dpColors.length] + ';flex:none' }),
+        dc('span', { style: mono + 'width:110px;flex:none;font-size:11px' }, x[0]),
+        dc('span', { style: mono + 'width:90px;flex:none;font-size:11px' }, x[1] + ' B · ' + (x[1] / DP.total * 100).toFixed(1) + '%'),
+        dc('span', { style: 'flex:1' }, x[2] + '. Source: ' + x[3]))),
+      dc('div', { style: 'margin:8px 0' }, label('RULES'),
+        hint('Allowed: public domain, CC0, CC-BY, CDLA-Permissive, MIT, Apache, BSD. Needs a decision: share-alike (CC-BY-SA) and copyleft code. Never: non-commercial, no-derivatives, or unknown terms, except the five sources the lawyer cleared. Every document keeps a source and licence record; anything unclear is dropped. Own Console and Behavior Lab data is not used without the owner\'s written consent. Honour opt-outs, remove personal data, remove test-set leaks. This is an engineering plan, not legal advice.')),
+      dc('div', { style: 'margin:6px 0' }, label('CLEARED BY THE LAWYER: KEEP THE WRITTEN CLEARANCE AND ITS CONDITIONS'), ...DP.cleared.map(x => gate(A, x[0] + ': ' + x[1], 'CLEARED'))),
+      dc('div', { style: 'margin:6px 0' }, label('CHECK IT (ON THE POD)'),
+        code('python data_plan.py check                    # the plan adds up to 110 B and every slice has a source\npython data_plan.py audit records/*.jsonl    # tokens per slice vs target; lists any record whose licence is not allowed (counsel-cleared sources count)')),
+      hint('Still to decide: share-alike licences, whether own data may be used and under what consent, and the voice (one speaker who agreed in writing, or public-domain voices). Then a small trial (about 1 B text tokens, 100,000 pictures, 100 hours of speech) before the full build.'));
+    dataPlan.style.border = '1px solid ' + AXC; dataPlan.style.boxShadow = 'inset 5px 0 0 ' + AXC;
+    const dpTitle = dataPlan.querySelector('.card-label'); if (dpTitle) dpTitle.style.color = AXT;
     if (!X.pipe) X.pipe = { name: 'axiom-proof', cfg: 'config_moe_proof.yaml', exp: 'export', text: '', gpus: 1, tok: 'byte', demo: false };
     const PP = X.pipe;
     const pipeCmd = ['python pipeline.py --name ' + (PP.name || 'my-run') + ' --config ' + PP.cfg + (PP.exp ? ' --export ' + PP.exp : '') + (PP.text ? " --text '" + PP.text + "'" : '')
@@ -389,7 +411,7 @@
       code(pipeCmd[0]),
       hint('Run it from the training folder on the pod. Add --from train to restart at a stage, --print to see every command without running, --max-steps 20 for a short test. The result is runs/<name>/report.json. Held-out loss shows the model fits your data; test the finished model on your own held-out file before serving it.'));
     return dc('div', {},
-      axiom, pipe,
+      axiom, dataPlan, pipe,
       card(dc('div', { className: 'card-label' }, 'PRETRAIN THE MULTIMODAL MODEL FROM SCRATCH'),
         hint('One model that thinks, sees, hears and speaks, with its weights starting random: this is not fine-tuning. Brain: a decoder-only transformer where every layer\'s feed-forward is a Mixture-of-Experts, so a router picks a few of many experts for each token and only a small part of the model works on each token. Eyes: a vision encoder turns each image into tokens. Ears: an audio encoder turns speech into tokens. Voice: the model writes speech as audio-codec codes. All of them live in one sequence and train together. The code is in training/ (moe_model.py, train_moe_scratch.py). Prove it at the 1B size first; the large design is sized here and written as a spec, but a model of that size needs a cluster, months and a large budget. Numbers below are estimates.'),
         row(...Object.entries(S.MOE_PRESETS).map(([k, p]) => { const b = btn(p.name, 'btn-sm ' + (X.preset === k ? 'btn-cyan' : 'btn-muted'), () => apply(k)); if (k === 'model100') paintAxiom(b, X.preset === k); return b; })),
