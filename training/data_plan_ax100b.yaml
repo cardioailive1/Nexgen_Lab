@@ -1,4 +1,4 @@
-# Data plan for Axiom Core (AX-100B): 110 B training tokens from public-domain and openly licensed sources only.
+# Data plan for Axiom Core (AX-100B): 110 B training tokens: openly licensed sources plus sources the company's lawyer has cleared.
 # STATUS: plan only. Nothing in it has been downloaded or processed. Sizes and licences come from each dataset's own page or paper
 # (see the data-plan doc); the token budgets are targets we chose. Check it with:  python data_plan.py check
 # Check a built corpus against it with:  python data_plan.py audit records/*.jsonl
@@ -10,7 +10,8 @@ assumptions:
   image_tokens_each: 1024        # 448 px, patch 14, no pooling
   speech_positions_per_second: 12.5   # Mimi frames; the 8 codebooks are predicted per frame
 slices:
-  - {name: general_text,   tokens_b: 52, share_note: books, papers, encyclopedia, forums, government text}
+  - {name: general_text,   tokens_b: 28, share_note: books, papers, encyclopedia, forums, government text (openly licensed)}
+  - {name: web_text,       tokens_b: 24, share_note: filtered web text, mostly educational (counsel-cleared sources)}
   - {name: multilingual,   tokens_b: 14, share_note: non-English public-domain and open text}
   - {name: code,           tokens_b: 14, share_note: permissively licensed code only}
   - {name: math_science,   tokens_b: 10, share_note: open-access papers and maths text}
@@ -25,16 +26,26 @@ sources:
   - {slice: code,         name: The Stack v2 (filtered to permissive licences), licence: mixed-per-file, size: 600+ languages, status: planned, caution: public legal complaints; opt-outs must be honoured}
   - {slice: math_science, name: Common Pile papers / open-access arXiv and PMC, licence: open, size: part of 8 TB, status: planned}
   - {slice: instructions, name: YouTube-Commons transcripts, licence: cc-by-4.0, size: about 2 M videos, status: planned, caution: credit every channel}
+  - {slice: web_text,     name: FineWeb-Edu,       licence: odc-by (collection; pages inside are web text), size: 1.3 T tokens, status: planned, cleared_by_counsel: true, caution: Common Crawl terms of use still apply}
+  - {slice: web_text,     name: FineWeb,           licence: odc-by (collection; pages inside are web text), size: 15 T tokens, status: planned, cleared_by_counsel: true}
+  - {slice: web_text,     name: Dolma,             licence: odc-by (collection; pages inside are web text), size: 3 T tokens, status: planned, cleared_by_counsel: true}
   - {slice: images,       name: PD12M,             licence: cc0-or-public-domain (collection CDLA-Permissive-2.0), size: 12.4 M images, status: planned}
   - {slice: speech,       name: Libri-Light,       licence: public-domain, size: 60000 h, status: planned, caution: unlabelled, needs transcripts}
   - {slice: speech,       name: Common Voice,      licence: cc0-1.0, size: about 1400 h English (v9), status: planned}
   - {slice: speech,       name: VoxPopuli,         licence: cc0-1.0, size: about 550 h English, status: planned}
+  - {slice: speech,       name: GigaSpeech,        licence: non-commercial per its own terms, size: 10000 h, status: planned, cleared_by_counsel: true}
+  - {slice: speech,       name: Emilia,            licence: not confirmed by us, size: 101000 h, status: planned, cleared_by_counsel: true}
   - {slice: speech,       name: LibriSpeech,       licence: cc-by-4.0, size: 960 h, status: planned, caution: credit authors}
-not_used:
-  - {name: FineWeb / FineWeb-Edu, why: web pages are not cleared; collection is ODC-By on top of Common Crawl terms; needs a lawyer's decision}
-  - {name: Dolma,                 why: same web-text caveat}
-  - {name: GigaSpeech,            why: non-commercial licence}
-  - {name: Emilia,                why: licence not confirmed; treat as off limits until read}
+# The user reported on 23 Dec 2026 that the company's lawyer cleared these four sources. We have not seen the clearance, its scope or its
+# conditions (commercial use, attribution, Common Crawl terms); keep that document with the corpus manifest. data_plan.py audit counts
+# records from these sources as 'cleared' even where their licence string would otherwise be blocked.
+not_used: []
+cleared_by_counsel:
+  - FineWeb
+  - FineWeb-Edu
+  - Dolma
+  - GigaSpeech
+  - Emilia
 licences:
   allowed: [public-domain, pdm, cc0-1.0, cc-by-4.0, cc-by-3.0, cdla-permissive-1.0, cdla-permissive-2.0, mit, apache-2.0, bsd-2-clause, bsd-3-clause, isc, unlicense]
   needs_decision: [cc-by-sa-4.0, cc-by-sa-3.0, odc-by, gpl-2.0, gpl-3.0, lgpl-3.0, mpl-2.0]

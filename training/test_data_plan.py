@@ -17,19 +17,20 @@ class T(unittest.TestCase):
         for lic, want in [('CC0-1.0', 'allowed'), (' MIT ', 'allowed'), ('cc-by-sa-4.0', 'needs_decision'), ('cc-by-nc-4.0', 'blocked'),
                           ('cc-by-nd-4.0', 'blocked'), ('', 'blocked'), (None, 'blocked'), ('some-custom', 'blocked')]:
             self.assertEqual(dp.licence_class(lic, plan), want, lic)
+        self.assertEqual(dp.licence_class('cc-by-nc-4.0', plan, 'Emilia'), 'cleared')
 
     def test_audit_counts_only_allowed(self):
         plan, _ = dp.load_plan()
         recs = [dict(slice='code', source='a', licence='mit', tokens=1000), dict(slice='code', source='b', licence='gpl-3.0', tokens=500),
-                dict(slice='speech', source='c', licence='cc-by-nc-4.0', tokens=70), dict(slice='nope', source='d', licence='mit', tokens=5)]
+                dict(slice='speech', source='c', licence='cc-by-nc-4.0', tokens=70), dict(slice='speech', source='GigaSpeech', licence='cc-by-nc-4.0', tokens=30), dict(slice='nope', source='d', licence='mit', tokens=5)]
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, 'r.jsonl')
             with open(p, 'w') as fh:
                 fh.write('\n'.join(json.dumps(r) for r in recs) + '\n')
             n, got, cls, bad = dp.audit([p], plan)
-            self.assertEqual(n, 4)
+            self.assertEqual(n, 5)
             self.assertEqual(got['code'], 1000)
-            self.assertNotIn('speech', got)
+            self.assertEqual(got['speech'], 30)
             self.assertEqual(sum(bad.values()), 570)
             r = subprocess.run([sys.executable, os.path.join(HERE, 'data_plan.py'), 'audit', p], capture_output=True, text=True)
             self.assertEqual(r.returncode, 1)

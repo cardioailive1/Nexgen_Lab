@@ -6,7 +6,7 @@
 A record file has one JSON object per line: {"slice": "code", "source": "Common Pile code", "licence": "mit", "tokens": 1234}.
 Write one record per document (or per batch of documents with the same source and licence) while preparing data; the same records
 feed the public training-content summary the EU AI Act asks of general-purpose models. Licence names are lower-cased and trimmed.
-Anything not on the allowed list is counted as blocked or as needing a decision, never silently accepted. This script reads records; it
+Anything not on the allowed list is counted as blocked or as needing a decision, never silently accepted, except records whose source is listed in cleared_by_counsel in the plan. This script reads records; it
 does not download or check the data itself, and it is not legal advice.
 """
 import argparse
@@ -40,8 +40,10 @@ def load_plan(path=PLAN):
     return plan, problems
 
 
-def licence_class(licence, plan):
-    """'allowed', 'needs_decision' or 'blocked' for one licence string."""
+def licence_class(licence, plan, source=None):
+    """'cleared' (source cleared by counsel), 'allowed', 'needs_decision' or 'blocked' for one record."""
+    if source and source.strip().lower() in {x.lower() for x in plan.get('cleared_by_counsel') or []}:
+        return 'cleared'
     lic = (licence or '').strip().lower()
     if not lic:
         return 'blocked'
@@ -70,9 +72,9 @@ def audit(files, plan):
                 r = json.loads(line)
                 n += 1
                 t = float(r.get('tokens', 0))
-                c = licence_class(r.get('licence'), plan)
+                c = licence_class(r.get('licence'), plan, r.get('source'))
                 cls[r.get('slice', '?')][c] += t
-                if c == 'allowed':
+                if c in ('allowed', 'cleared'):
                     got[r.get('slice', '?')] += t
                 else:
                     bad[(r.get('source', '?'), (r.get('licence') or '(none)'), c)] += t
@@ -88,7 +90,7 @@ def cmd_check(plan, problems):
     sp = [s for s in plan['slices'] if s['name'] == 'speech'][0]['tokens_b'] * 1e9 / a['speech_positions_per_second'] / 3600
     print('  images: about %.1f M pictures at %d tokens each; speech: about %.0f hours at %s positions/s (assumptions, confirm in the model code)'
           % (img / 1e6, a['image_tokens_each'], sp, a['speech_positions_per_second']))
-    print('  sources: %d planned, %d deliberately not used' % (len(plan['sources']), len(plan['not_used'])))
+    print('  sources: %d planned; cleared by counsel (per the user, clearance not seen): %s' % (len(plan['sources']), ', '.join(plan.get('cleared_by_counsel') or ['none'])))
     print('  allowed licences: ' + ', '.join(plan['licences']['allowed']))
     print('  need a decision: ' + ', '.join(plan['licences']['needs_decision']))
     for p in problems:
@@ -104,7 +106,7 @@ def cmd_audit(files, plan):
     for s in plan['slices']:
         tgt = s['tokens_b'] * 1e9
         g = got.get(s['name'], 0.0)
-        extra = {k: v for k, v in cls.get(s['name'], {}).items() if k != 'allowed'}
+        extra = {k: v for k, v in cls.get(s['name'], {}).items() if k not in ('allowed', 'cleared')}
         print('  %-14s allowed %8.3f B of %5.1f B (%5.1f%%)%s' % (s['name'], g / 1e9, s['tokens_b'], 100 * g / tgt,
               ('   NOT COUNTED: ' + ', '.join('%s %.3f B' % (k, v / 1e9) for k, v in sorted(extra.items()))) if extra else ''))
     unknown = [k for k in cls if k not in {s['name'] for s in plan['slices']}]
