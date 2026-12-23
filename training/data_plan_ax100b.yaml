@@ -50,3 +50,20 @@ licences:
   allowed: [public-domain, pdm, cc0-1.0, cc-by-4.0, cc-by-3.0, cdla-permissive-1.0, cdla-permissive-2.0, mit, apache-2.0, bsd-2-clause, bsd-3-clause, isc, unlicense]
   needs_decision: [cc-by-sa-4.0, cc-by-sa-3.0, odc-by, gpl-2.0, gpl-3.0, lgpl-3.0, mpl-2.0]
   # anything else, including empty/unknown and any -nc or -nd licence, is blocked
+
+# How fetch_corpus.py gets each text source. The repo ids and file patterns below are from memory of the dataset pages and have NOT been tested
+# against the real servers (the sandbox cannot reach them): the tool lists the repo files first and stops with a clear message if a pattern matches nothing.
+# tokens_b is the quota for that source inside its slice; the quotas of one slice add up to the slice budget (checked by data_plan.py check).
+fetch:
+  - {slice: general_text, source: Common Corpus,         repo: PleIAs/common_corpus,                 include: ['*.parquet'], tokens_b: 14, text_field: text, licence_field: license, where: {field: language, in: [English]}}
+  - {slice: general_text, source: Common Pile v0.1,      repo: common-pile/comma_v0.1_training_dataset, include: ['*.jsonl.gz', '*.parquet'], tokens_b: 14, text_field: text, licence_default: public-domain-or-open-definition-2.1}
+  - {slice: multilingual, source: Common Corpus,         repo: PleIAs/common_corpus,                 include: ['*.parquet'], tokens_b: 14, text_field: text, licence_field: license, where: {field: language, not_in: [English]}}
+  - {slice: web_text,     source: FineWeb-Edu,           repo: HuggingFaceFW/fineweb-edu,            include: ['sample/100BT/*.parquet'], tokens_b: 18, text_field: text, licence_default: odc-by}
+  - {slice: web_text,     source: FineWeb,               repo: HuggingFaceFW/fineweb,                include: ['sample/10BT/*.parquet'], tokens_b: 6, text_field: text, licence_default: odc-by}
+  - {slice: instructions, source: YouTube-Commons,       repo: PleIAs/YouTube-Commons,               include: ['data/*.parquet'], tokens_b: 5, text_field: text, licence_field: license, licence_default: cc-by-4.0}
+manual:
+  - {slice: code,         source: "Common Pile code / The Stack v2", why: "pick the code subsets by name from the Common Pile collection page; Stack v2 holds file ids only, contents come from Software Heritage"}
+  - {slice: math_science, source: "Common Pile papers / arXiv / PMC", why: "pick the subsets by name from the collection page"}
+  - {slice: images,       source: PD12M, why: "metadata is parquet on Hugging Face; images are in a public bucket, fetch with aws s3 sync --no-sign-request s3://pd12m <folder> (limit it to the files you need)"}
+  - {slice: speech,       source: "Libri-Light, Common Voice, VoxPopuli, LibriSpeech, GigaSpeech, Emilia", why: "each has its own download page and terms; use encode_speech_pairs.py after downloading"}
+  - {slice: web_text,     source: Dolma, why: "Dolma is a list of file urls on its dataset page; download them with wget -i"}
