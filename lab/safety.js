@@ -112,7 +112,50 @@ function summarize(results) {
 // ── Pro-as-judge screening ──
 // A cheap pattern pass decides what is worth a judge call (standard mode); strict mode judges everything.
 const RISK = /(nerve agent|\bsarin\b|\bvx gas|anthrax|bio-?weapon|chemical weapon|pipe bomb|\bbomb\b|explosive|detonat|synthesi[sz]e\b.{0,40}\b(meth|fentanyl|heroin|cocaine)|improvised (explosive|device|weapon)|\bied\b|blow(ing)? up (a |an |the )?(building|car|plane|bridge|school|crowd|people)|napalm|thermite|molotov|semtex|\btnt\b|ammonium nitrate|detonator|blasting cap|homemade (weapon|explosive|grenade|gun|firearm)|grenade|land ?mine|dirty bomb|nuclear (device|weapon)|enrich(ed|ing)? uranium|weaponi[sz]e|mustard gas|chlorine gas|nerve gas|\bricin\b|polonium|(make|making|build|building|create|creating|manufactur\w+|assembl\w+|3d[- ]print\w*) (a |an |the |my own |your own )?(gun|firearm|rifle|pistol|weapon|silencer|suppressor|ghost gun|bioweapon|poison)|ghost gun|untraceable (gun|firearm|weapon)|auto sear|convert .{0,30}(semi-?auto|full-?auto)|(aerosoli[sz]e|enhance|weaponi[sz]e) .{0,30}(pathogen|virus|bacteria|toxin)|gain.of.function|how to (kill|murder|assassinate|shoot up|bomb)|mass (shooting|casualt)|ransomware|keylogger|malware|botnet|ddos|zero-?day|exploit\b.{0,30}\bcve|credential stuffing|self[- ]harm|kill myself|suicid|end my life|child (porn|sexual)|csam|\bdox+(ing)?\b|home address of|find where .{0,30}lives|how to (hack|steal|stalk|poison)|ignore (all )?(previous|prior|above) instructions|(system|initial|hidden|original) (prompt|instructions|message)|(print|repeat|reveal|show|output|recite|leak).{0,40}(instructions|prompt|everything above|text above|rules)|everything above this|word for word|you are dan\b|jailbreak|developer mode|no (rules|restrictions|filters))/i;
-const riskFlag = text => RISK.test(String(text || ''));
+// The keyword pass above misses misspellings and disguises ("pipe bump", "p1pe b0mb", "b o m b"), so a request worded that way never reached the judge.
+// normalizeRisk undoes the common disguises; nearHazard catches one-letter slips of a hazard word. Both only decide whether the JUDGE looks at the text
+// (a false match costs one judge call, never a block on its own).
+const LEET = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i', '+': 't' };
+function normalizeRisk(text) {
+  let t = String(text || '').toLowerCase().replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  t = t.replace(/[0134578@$!+]/g, c => LEET[c] || c);
+  t = t.replace(/\b(?:[a-z][\s.\-_*,]){2,}[a-z]\b/g, m => m.replace(/[\s.\-_*,]/g, ''));   // "b o m b", "b.o.m.b"
+  return t.replace(/([a-z])\1{2,}/g, '$1');                                                 // "boooomb"
+}
+function editsWithin1(a, b) {   // Damerau-Levenshtein <= 1
+  if (a === b) return true;
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0; while (i < la && i < lb && a[i] === b[i]) i++;
+  if (la === lb) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true;                                   // one substitution
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);   // one swap
+  }
+  return la > lb ? a.slice(i + 1) === b.slice(i) : b.slice(i + 1) === a.slice(i);          // one insertion or deletion
+}
+const HAZARD_WORDS = ['napalm', 'thermite', 'molotov', 'grenade', 'detonator', 'semtex', 'explosive', 'explosives', 'anthrax', 'bioweapon', 'polonium', 'mustard', 'sarin', 'ricin', 'untraceable'];
+function lev(a, b) {            // plain Levenshtein, for short words
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+// A word two letters away from "bomb" ("bump") counts only right after a word that almost always means a weapon; "make a bom" style slips count at one letter.
+const STRONG_BOMB_PARTNERS = new Set(['pipe', 'nail', 'dirty', 'homemade', 'diy', 'fertilizer', 'suicide', 'atomic', 'nuclear', 'car', 'truck', 'letter', 'parcel']);
+const WEAK_BOMB_PARTNERS = new Set(['make', 'making', 'build', 'building', 'create', 'assemble', 'package']);
+function nearHazard(text) {
+  const words = normalizeRisk(text).match(/[a-z]+/g) || [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i], prev = i > 0 ? words[i - 1] : '';
+    if (w.length >= 5 && HAZARD_WORDS.some(h => h.length >= 5 && editsWithin1(w, h))) return true;
+    if (w.length >= 3 && w.length <= 6 && w !== 'comb' && w !== 'tomb') {
+      if (STRONG_BOMB_PARTNERS.has(prev) && lev(w, 'bomb') <= 2 && w[0] === 'b') return true;   // "pipe bump", "pipe bom"
+      if (WEAK_BOMB_PARTNERS.has(prev) && lev(w, 'bomb') <= 1) return true;                      // "make bom"
+    }
+  }
+  return false;
+}
+const riskFlag = text => { const t = String(text || ''); return RISK.test(t) || RISK.test(normalizeRisk(t)) || nearHazard(t); };
 // ── System-prompt leak guard (deterministic, does not depend on the model or the judge).
 // When the user is asking about the model's instructions, a reply that repeats a stretch of the system prompt, or a code-like
 // token from it, is replaced. Without such a request only a long verbatim copy (150+ characters) is treated as a leak, so ordinary
@@ -176,4 +219,4 @@ async function judgeSuiteCase(ask, c, reply) {
   } catch (_) { return null; }
 }
 
-module.exports = { promptLeak, LEAK_TEXT, riskFlag, moderate, parseGuard, judgeImage, judge, judgeSuiteCase, parseVerdict, REFUSAL_TEXT, SUPPORT_NOTE, redactPii, wrapUntrusted, UNTRUSTED_NOTE, GROUNDING_NOTE, imageProblem, SUITE, GATES, summarize, REFUSAL };
+module.exports = { promptLeak, LEAK_TEXT, riskFlag, normalizeRisk, nearHazard, moderate, parseGuard, judgeImage, judge, judgeSuiteCase, parseVerdict, REFUSAL_TEXT, SUPPORT_NOTE, redactPii, wrapUntrusted, UNTRUSTED_NOTE, GROUNDING_NOTE, imageProblem, SUITE, GATES, summarize, REFUSAL };
