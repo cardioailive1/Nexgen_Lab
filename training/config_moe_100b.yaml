@@ -1,4 +1,4 @@
-# NexgenAxiom series, tier AXIOM CORE (AX-100B): 103B total, 5.3B active; named 23 Dec 2026. The size chosen on 22 Dec 2026: multimodal sparse MoE from scratch, about 103B parameters, about 5.3B used per token.
+# Axiom series, tier AXIOM CORE (AX-100B): 103B total, 5.3B active; named 23 Dec 2026. The size chosen on 22 Dec 2026: multimodal sparse MoE from scratch, about 103B parameters, about 5.3B used per token.
 #   brain: 40 layers, each with 256 experts of which 8 are used per token (d_model 2560)
 #   eyes / ears / voice: same design as the proof model, at the target's sizes (448 px pictures, 128 mels, 8 codes per speech frame)
 # STATUS: spec_only. Nothing at this size has been run. Start it only after the gates in MOE_FROM_SCRATCH.md pass

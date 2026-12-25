@@ -1,4 +1,4 @@
-# NexgenAxiom series, tier AXIOM SEED (AX-1B). The NexGen model, PROOF size: a multimodal sparse Mixture-of-Experts model trained from scratch (about 1B parameters, about 0.2B active per token).
+# Axiom series, tier AXIOM SEED (AX-1B). The NexGen model, PROOF size: a multimodal sparse Mixture-of-Experts model trained from scratch (about 1B parameters, about 0.2B active per token).
 #   brain  : 16-layer sparse MoE decoder (64 experts per layer, 8 used per token)
 #   eyes   : vision encoder, 64x64 images -> 64 tokens each
 #   ears   : audio encoder, 16 kHz speech as log-mel -> one token per 40 ms
