@@ -9628,6 +9628,17 @@ app.use('/generated', (req, res) => {
 // root opens the customer Console and the internal staff Lab is never served; everything else works as before.
 const CONSOLE_HOSTS = new Set((process.env.CONSOLE_HOSTS || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean));
 const isConsoleHost = req => CONSOLE_HOSTS.size > 0 && CONSOLE_HOSTS.has(String(req.hostname || '').toLowerCase());
+// The company website (corverxis.com). On these hosts the root serves the Corverxis home page, /product and /console work as
+// usual, and the internal staff Lab is never served. Add more with SITE_HOSTS (comma-separated).
+const SITE_HOSTS = new Set(['corverxis.com', 'www.corverxis.com', ...(process.env.SITE_HOSTS || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)]);
+const isSiteHost = req => SITE_HOSTS.has(String(req.hostname || '').toLowerCase());
+const HOME_PAGE = path.join(__dirname, 'static', 'corverxis-home.html');
+app.use((req, res, next) => {
+  if (!isSiteHost(req) || req.method !== 'GET') return next();
+  if (req.path === '/' ) return res.sendFile(HOME_PAGE);
+  if (req.path === '/index.html') return res.redirect(302, '/');
+  next();
+});
 app.use((req, res, next) => {
   if (!isConsoleHost(req) || req.method !== 'GET') return next();
   if (req.path === '/' || req.path === '/index.html') return res.redirect(302, '/console');
@@ -9651,12 +9662,14 @@ app.get('/pricing', (req, res) => {
   res.status(404).send('Pricing page not found.');
 });
 
+app.get('/home', (req, res) => res.sendFile(HOME_PAGE));   // the Corverxis home page, also shown in the Console's Home tab
 app.get('/console', (req, res) => res.sendFile(path.join(__dirname, 'static', 'console.html')));
 
 // ── Lab SPA catch-all ─────────────────────────────────────────────────────────
 app.get('*', (req, res) => {
   // A missing page (for example /nexchat.html) must not fall through to the internal Lab.
   if (/\.[a-z0-9]{2,5}$/i.test(req.path)) return res.status(404).send('Not found.');
+  if (isSiteHost(req)) return res.redirect(302, '/');   // the staff Lab is not served on the company website domain
   if (isConsoleHost(req)) return res.redirect(302, '/console');   // the staff Lab is not served on the customer domain
   res.sendFile(path.join(__dirname, 'static', 'index.html'));
 });
