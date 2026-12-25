@@ -1191,6 +1191,9 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
 <!-- MAIN VIEW TABS -->
 <div class="main-tab-bar" id="nxNav">
   <a class="brand nx-brand" href="/product"><div class="brand-dot"><svg width="38" height="38" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#00C8FF" stroke-linejoin="round"><polygon points="32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5" stroke-width="2.4"/><polygon points="32,15 46.5,23.5 46.5,40.5 32,49 17.5,40.5 17.5,23.5" stroke-width="1.8" opacity=".75"/><g stroke-width="1.4" opacity=".55"><path d="M32 3v12M57 17.5L46.5 23.5M57 46.5L46.5 40.5M32 61V49M7 46.5l10.5-6M7 17.5l10.5 6M32 24v8M32 32l-8 5M32 32l8 5"/></g><circle cx="32" cy="32" r="4.5" stroke-width="2.2"/><g fill="#00C8FF" stroke="none"><circle cx="32" cy="3" r="3"/><circle cx="57" cy="17.5" r="3"/><circle cx="57" cy="46.5" r="3"/><circle cx="32" cy="61" r="3"/><circle cx="7" cy="46.5" r="3"/><circle cx="7" cy="17.5" r="3"/></g></svg></div><div class="brand-txt"><span class="brand-name">NexGen <b>Console</b></span><span class="brand-sub">CORVERXIS</span></div></a>
+  <div class="nx-grp">Corverxis</div>
+  <button class="main-tab" onclick="mainTab('home',this)">&#127968; Home</button>
+  <button class="main-tab" onclick="mainTab('product',this)">&#128230; Product</button>
   <div class="nx-grp">Workspace</div>
   <button class="main-tab active" onclick="mainTab('chat',this)">&#128172; Chat</button>
   <button class="main-tab" onclick="mainTab('code',this)">&#128187; Code</button>
@@ -1205,7 +1208,7 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
   <button class="main-tab" onclick="mainTab('workbench',this)">&#128736; Workbench</button>
   <button class="main-tab" onclick="mainTab('terminal',this)">&#9166; Terminal</button>
   <button class="main-tab" onclick="mainTab('livetest',this)" style="color:#22D3A5">&#9654; Live Test</button>
-  <div class="nx-grp">Corverxis</div>
+  <div class="nx-grp">Enterprise</div>
   <button class="main-tab" onclick="mainTab('enterprise',this)">&#127970; Enterprise</button>
   <div class="nx-navfoot"><a href="/product">&larr; Back to NexGen home</a></div>
 </div>
@@ -1981,6 +1984,9 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
 
 
 <!-- ENTERPRISE APPS VIEW -->
+<div class="main-view" id="view-home"><iframe id="frame-home" title="Corverxis Technologies home" data-src="/home" style="flex:1;width:100%;border:0;background:#0B1725"></iframe></div>
+<div class="main-view" id="view-product"><iframe id="frame-product" title="NexGen product page" data-src="/product" style="flex:1;width:100%;border:0;background:#021830"></iframe></div>
+
 <div class="main-view" id="view-enterprise">
   <div style="flex:1;overflow-y:auto;background:var(--bg)">
 
@@ -3318,6 +3324,7 @@ function mainTab(key, btn) {
   document.querySelectorAll('.main-view').forEach(function(v){ v.classList.remove('active'); });
   var view = document.getElementById('view-' + key);
   if (view) view.classList.add('active');
+  if (key === 'home' || key === 'product') { var fr = document.getElementById('frame-' + key); if (fr && !fr.getAttribute('src')) fr.setAttribute('src', fr.getAttribute('data-src')); }
   if (key === 'apikeys')  loadKeys();
   if (key === 'organization') { loadOrgs().then(function(){ loadOrgMembers(); loadEnvironments(); loadSessions(); loadMemory(); renderOrgView(); }); renderOrgView(); }
   if (key === 'agents') { loadAgentsAndDeployments(); renderAgentsView(); }
