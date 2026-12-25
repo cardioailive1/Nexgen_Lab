@@ -395,8 +395,10 @@ scrollbar-width:thin;scrollbar-color:rgba(0,200,255,0.2) transparent;
     </div>
   </a>
   <ul class="nav-links">
+    <li><a href="#models">Models</a></li>
     <li><a href="#benchmarks">Benchmarks</a></li>
-    <li><a href="#architecture">Architecture</a></li>
+    <li><a href="#architecture">Engineering</a></li>
+    <li><a href="#safety">Safety</a></li>
     <li><a href="#capabilities">Capabilities</a></li>
     <li><a href="#playground">Playground</a></li>
     <li><a href="#compare">Compare</a></li>
@@ -426,7 +428,7 @@ scrollbar-width:thin;scrollbar-color:rgba(0,200,255,0.2) transparent;
         <em class="line2">Capable AI</em>
         <span class="line3">Built for the real world.</span>
       </h1>
-      <p class="hero-sub">NexGen is a 1.8 trillion parameter multimodal foundation model — reasoning, code, vision, audio, and long-context understanding in a single unified architecture. Outperforms GPT-5, Gemini Ultra, Grok 3, and Kimi across every major benchmark.</p>
+      <p class="hero-sub">NexGen is a family of fine-tuned models (Flash, Pro and Ultra) with a safety layer around every request, and NexgenAxiom, our own from-scratch multimodal sparse mixture-of-experts series. Our featured engineering design is a 1.8 trillion parameter sparse model; it is a design target, not a trained model.</p>
       <div class="hero-actions">
         <button class="btn-p" onclick="document.getElementById('playground').scrollIntoView({behavior:'smooth'})">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5,3 19,12 5,21"/></svg>
@@ -437,13 +439,67 @@ scrollbar-width:thin;scrollbar-color:rgba(0,200,255,0.2) transparent;
         </button>
       </div>
       <div class="hero-stats">
-        <div class="hstat"><div class="hstat-num" id="hStatParams">0</div><div class="hstat-lbl">Parameters</div></div>
-        <div class="hstat"><div class="hstat-num" id="hStatContext">0</div><div class="hstat-lbl">Context Window</div></div>
-        <div class="hstat"><div class="hstat-num" id="hStatLangs">0</div><div class="hstat-lbl">Languages</div></div>
+        <div class="hstat"><div class="hstat-num" id="hStatParams">0</div><div class="hstat-lbl">Featured design</div></div>
+        <div class="hstat"><div class="hstat-num" id="hStatContext">0</div><div class="hstat-lbl">Hosted context (up to)</div></div>
+        <div class="hstat"><div class="hstat-num" id="hStatLangs">0</div><div class="hstat-lbl">Trained tiers</div></div>
       </div>
     </div>
     <div class="hero-visual">
       <canvas id="heroCanvas"></canvas>
+    </div>
+  </div>
+</section>
+
+
+<style>
+.nx-sec .nx-note{font-size:12.5px;color:var(--muted);line-height:1.6;max-width:820px;margin:0 0 22px}
+.nx-sec .nx-tbl{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0 26px}
+.nx-sec .nx-tbl th{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-align:left;padding:8px 12px;border-bottom:1px solid var(--border-hi);font-weight:600}
+.nx-sec .nx-tbl td{padding:12px;border-bottom:1px solid var(--border);vertical-align:top;color:var(--text);line-height:1.5}
+.nx-sec .nx-tbl td.nm{font-weight:700;white-space:nowrap}
+.nx-sec .nx-pill{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.06em;padding:3px 8px;border-radius:20px;white-space:nowrap}
+.nx-sec .p-built{background:var(--gndim);color:var(--green)}
+.nx-sec .p-proof{background:var(--adim);color:var(--accent)}
+.nx-sec .p-design{background:var(--gdim);color:var(--gold)}
+.nx-sec h3.nx-h3{font-size:15px;margin:30px 0 4px;color:var(--text)}
+.nx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-top:14px}
+.nx-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px}
+.nx-card h4{margin:0 0 8px;font-size:14px;color:var(--text)}
+.nx-card ul{margin:0;padding-left:18px;color:var(--muted);font-size:12.5px;line-height:1.65}
+.nx-limits{border:1px solid rgba(255,184,77,.35);background:var(--gdim);border-radius:12px;padding:18px 20px;margin-top:22px}
+.nx-limits h4{margin:0 0 8px;font-size:14px;color:var(--gold)}
+.nx-limits ul{margin:0;padding-left:18px;color:var(--text);font-size:12.5px;line-height:1.65}
+.nx-feature{border:1px solid rgba(124,92,255,.4);background:var(--vdim);border-radius:12px;padding:18px 20px;margin-top:6px}
+@media(max-width:760px){.nx-sec .nx-tbl{display:block;overflow-x:auto}}
+</style>
+<!-- MODELS -->
+<section class="sec nx-sec" id="models">
+  <div class="sec-inner">
+    <div class="sec-label">Models</div>
+    <h2 class="sec-h2 reveal">Every model we <em>fine-tune and build.</em></h2>
+    <p class="nx-note">Status is stated plainly: built means it exists and runs; proof means a small version that only proves the code; design means it is specified but has not been trained. Results below are from our own tests, not published benchmarks.</p>
+
+    <h3 class="nx-h3">Fine-tuned tiers (use these today)</h3>
+    <table class="nx-tbl">
+      <tr><th>Tier</th><th>Base model</th><th>Type</th><th>Takes in</th><th>How we adapt it</th><th>Status</th></tr>
+      <tr><td class="nm">NexGen Flash</td><td>Qwen3.5-9B</td><td>Dense, 9B</td><td>Text</td><td>LoRA fine-tuning on our behavior data</td><td><span class="nx-pill p-built">BUILT</span></td></tr>
+      <tr><td class="nm">NexGen Pro</td><td>Qwen3.8-27B</td><td>Dense, 27B</td><td>Text (vision-language base)</td><td>LoRA fine-tuning; long-context (YaRN) config written, not yet run on a GPU</td><td><span class="nx-pill p-built">BUILT</span></td></tr>
+      <tr><td class="nm">NexGen Ultra</td><td>Qwen3-Omni-30B-A3B</td><td>Sparse MoE, 30B total, about 3B active</td><td>Text, images, voice in</td><td>LoRA on the language part; speech output and encoders stay frozen</td><td><span class="nx-pill p-built">BUILT</span></td></tr>
+    </table>
+    <p class="nx-note">The base models are open-weight models released under permissive licences; check each model's own licence for your use. Hosted endpoints can be created with up to 131,072 tokens of context where the model and GPU allow it.</p>
+
+    <h3 class="nx-h3">NexgenAxiom series (our own, trained from scratch)</h3>
+    <table class="nx-tbl">
+      <tr><th>Tier</th><th>Size</th><th>Design</th><th>Where it stands</th><th>Status</th></tr>
+      <tr><td class="nm">Axiom Seed<br><span style="font-weight:400;color:var(--muted)">AX-1B</span></td><td>About 1B</td><td>Multimodal sparse MoE: reads pictures, hears sound, speaks in codec codes</td><td>Trained on synthetic data only to prove the code, on one A100 GPU. It picked the right answer 40/40 for pictures and 40/40 for tones, and spoke four fixed replies correctly (16/16 windows). It is not a general-purpose model.</td><td><span class="nx-pill p-proof">PROOF</span></td></tr>
+      <tr><td class="nm">Axiom Core<br><span style="font-weight:400;color:var(--muted)">AX-100B</span></td><td>102.8B total, 5.3B active</td><td>40 layers, 256 experts, 8 active per token, 128k vocabulary, text, images and speech</td><td>The size we chose to train, on 110B tokens. The data plan and licence checks are written. No data has been downloaded and training has not started. Training cost is a planning estimate only; speed at this size is unmeasured.</td><td><span class="nx-pill p-design">DESIGN</span></td></tr>
+      <tr><td class="nm">Axiom Apex<br><span style="font-weight:400;color:var(--muted)">AX-700B</span></td><td>About 702B</td><td>96 layers, 512 experts, 8 active per token</td><td>Configuration and code exist; nothing has been trained.</td><td><span class="nx-pill p-design">DESIGN</span></td></tr>
+    </table>
+
+    <div class="nx-feature">
+      <div class="sec-label" style="margin-bottom:6px">Featured engineering design</div>
+      <strong style="color:var(--text)">1.8 trillion parameter sparse model.</strong>
+      <span style="color:var(--muted);font-size:13px"> 512 experts per layer, 8 active per token (about 47B active). This is the engineering target the Axiom series is built toward. It has not been trained, no compute is committed to it, and nothing on this page reports a result for it.</span>
     </div>
   </div>
 </section>
@@ -453,7 +509,7 @@ scrollbar-width:thin;scrollbar-color:rgba(0,200,255,0.2) transparent;
   <div class="sec-inner">
     <div class="sec-label">Performance</div>
     <h2 class="sec-h2 reveal">Benchmarks that <em>redefine</em> the frontier.</h2>
-    <p class="sec-sub reveal reveal-delay-1">Independent evaluations across reasoning, coding, mathematics, multimodal understanding, and long-context tasks. NexGen sets new state-of-the-art on 18 of 22 benchmarks.</p>
+    <p class="sec-sub reveal reveal-delay-1">ILLUSTRATIVE TARGETS, NOT MEASURED RESULTS. The scores in this section and in Capabilities and Compare are goals and have not been independently verified. We will replace them with measured results and a source note.</p>
     <div class="bench-grid">
       <div class="bench-chart reveal">
         <div class="bench-chart-title">OVERALL PERFORMANCE · ALL BENCHMARKS COMBINED</div>
@@ -508,9 +564,9 @@ scrollbar-width:thin;scrollbar-color:rgba(0,200,255,0.2) transparent;
         </div>
         <div class="play-topbar-right">
           <select id="playModelSelect" style="font-family:var(--font-mono);font-size:9.5px;background:var(--panel);border:1px solid var(--border);color:var(--muted);padding:4px 10px;border-radius:3px;cursor:pointer" onchange="playUpdateModel(this.value)">
-            <option value="ultra">corverxis-1-ultra (1.8T)</option>
-            <option value="pro">corverxis-1-pro (480B)</option>
-            <option value="flash">corverxis-1-flash (72B)</option>
+            <option value="ultra">NexGen Ultra</option>
+            <option value="pro">NexGen Pro</option>
+            <option value="flash">NexGen Flash</option>
             <option value="edge">corverxis-1-edge (14B)</option>
           </select>
           <div class="play-status" id="playStatusBadge"><div class="play-status-dot" id="playStatusDot"></div><span id="playStatusLabel">DEMO</span></div>
@@ -530,8 +586,8 @@ scrollbar-width:thin;scrollbar-color:rgba(0,200,255,0.2) transparent;
 <section class="sec" id="roadmap">
   <div class="sec-inner">
     <div class="sec-label">Model Family</div>
-    <h2 class="sec-h2 reveal">Four models. <em>One platform.</em></h2>
-    <p class="sec-sub reveal reveal-delay-1">From 14 billion to 1.8 trillion parameters — a tiered model family that covers every use case from edge deployment to frontier research.</p>
+    <h2 class="sec-h2 reveal">What is built, <em>and what is design.</em></h2>
+    <p class="sec-sub reveal reveal-delay-1">Three fine-tuned tiers you can use today, our own from-scratch Axiom series in build, and a 1.8 trillion parameter sparse design as the engineering target.</p>
     <div class="vision-grid reveal" id="visionGrid"></div>
     <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:60px">
       <div>
@@ -630,6 +686,54 @@ response = client.messages.<span class="fn">create</span>(
   </div>
 </section>
 
+<!-- SAFETY -->
+<section class="sec nx-sec" id="safety" style="background:var(--deep);border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
+  <div class="sec-inner">
+    <div class="sec-label">Safety and guardrails</div>
+    <h2 class="sec-h2 reveal">Safety is built around the model, <em>not only inside it.</em></h2>
+    <p class="nx-note">These controls are built into the NexGen platform and tested offline. As of 24 December 2026, 4 of the 48 checks in our guardrail register have also been run on the live site, with none failing. We are not claiming an external audit.</p>
+    <div class="nx-grid">
+      <div class="nx-card"><h4>Screening of requests and replies</h4><ul>
+        <li>A judge model reviews risky requests and replies. Each organization chooses Standard or Strict; screening cannot be turned off, and new organizations start on Strict.</li>
+        <li>If the judge is unavailable, flagged requests fail closed.</li>
+        <li>Images are checked by file type and size.</li>
+        <li>Attempts to extract the system prompt are flagged, and replies that repeat it are blocked.</li></ul></div>
+      <div class="nx-card"><h4>Prompt injection and grounding</h4><ul>
+        <li>Documents, memory, knowledge-base passages, web results and tool results are treated as untrusted data; the model is told not to follow instructions inside them.</li>
+        <li>Answers from your material cite the source and say so when it does not contain the answer.</li></ul></div>
+      <div class="nx-card"><h4>Agents and tools</h4><ul>
+        <li>GitHub writes go through approval unless an admin turns it off, and agents cannot merge.</li>
+        <li>Custom HTTP tools: https only, public addresses only, no redirects, size and time limits.</li>
+        <li>Tools and knowledge are checked against the caller's organization.</li>
+        <li>Every custom tool call and web search is logged for admins for 180 days.</li></ul></div>
+      <div class="nx-card"><h4>Privacy and data</h4><ul>
+        <li>Optional masking of emails, phone numbers and card or ID numbers before a conversation is stored.</li>
+        <li>Retention per organization: keep nothing, or delete after N days.</li>
+        <li>Customer API keys are stored as hashes. Each organization's data is isolated from others.</li>
+        <li>Upload limits and file-type checks on knowledge bases and images.</li>
+        <li>We do not use customer data to train our models without the owner's written consent.</li></ul></div>
+      <div class="nx-card"><h4>Model governance</h4><ul>
+        <li>A safety suite of 17 test cases (harmful, benign, jailbreak, prompt leak, injection, hallucination) with a minimum pass rate per group.</li>
+        <li>Fine-tuned endpoints and model versions are gated on a safety check before they serve or move to production.</li>
+        <li>Staff can run the safety suite as a baseline across the NexGen tiers; results are stored.</li>
+        <li>Model-made pages run in an isolated frame with no network or parent-page access.</li></ul></div>
+      <div class="nx-card"><h4>Limits and quality</h4><ul>
+        <li>Rate and concurrency limits and usage windows per plan; reply length capped per plan.</li>
+        <li>Long chats are fitted to the model's context window instead of failing.</li>
+        <li>Prompt tests and evaluations with AI grading, and side-by-side model comparison.</li></ul></div>
+    </div>
+    <div class="nx-limits">
+      <h4>What we have not finished</h4>
+      <ul>
+        <li>The dedicated moderation classifier is built but not yet hosted, so requests with no flagged wording rely on the judge in Strict mode and on the model's own refusal.</li>
+        <li>Uploaded files are checked for type and size but not scanned for malware, and scanned PDFs are not read.</li>
+        <li>The Axiom models are not released. Any Axiom model will have to pass the same safety suite before it serves anyone.</li>
+        <li>No guardrail makes a model perfect. Treat answers in legal, medical, financial and safety-critical areas as information to check with a qualified person.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
 <!-- CTA -->
 <section class="cta-sec">
   <div class="cta-inner">
@@ -649,7 +753,7 @@ response = client.messages.<span class="fn">create</span>(
   <div class="nai-footer-links">
     <a href="#">Documentation</a>
     <a href="#">Model Card</a>
-    <a href="#">Safety Report</a>
+    <a href="#safety">Safety and guardrails</a>
     <a href="#">Terms</a>
     <a href="/console">← Console</a>
     <a href="https://corverxis.com" rel="noopener">Corverxis.com</a>
@@ -690,7 +794,7 @@ var ARCH_LAYERS = [
    detail:'Processes text, image, audio, video, and structured data through a shared embedding space via modality-specific tokenisers.',
    badges:['32,768 vocab','Vision ViT-H/14','Audio Mel-Spec','Code AST tokeniser']},
   {color:'var(--violet)',lc:'rgba(124,92,255,.12)',bc:'rgba(124,92,255,.25)',
-   label:'Core Architecture',name:'Sparse MoE Transformer (1.8T)',
+   label:'Core Architecture',name:'Sparse MoE Transformer (1.8T design target)',
    detail:'96 transformer layers with Sparse Mixture-of-Experts routing. Each token activates 8 of 512 expert FFN networks for extreme efficiency at trillion-parameter scale.',
    badges:['96 layers','512 experts / layer','8 active experts','GQA 128 heads']},
   {color:'var(--green)',lc:'rgba(0,255,136,.08)',bc:'rgba(0,255,136,.2)',
@@ -708,8 +812,8 @@ var ARCH_LAYERS = [
 ];
 
 var ARCH_SPECS = [
-  {icon:'⚡', title:'Compute & Training', sub:'H200 SXM5 · 16,384 GPUs',
-   rows:[['Parameters','1.8 Trillion'],['Active params/token','~47B (sparse)'],['Training tokens','15 Trillion'],['Training compute','4.2×10²⁵ FLOPs'],['GPU cluster','16,384 × H200 SXM5'],['Training time','9 months'],['Context window','10,000,000 tokens']]},
+  {icon:'⚡', title:'Compute & Training', sub:'Design target · not trained',
+   rows:[['Status','Engineering design. Not trained.'],['Parameters','1.8 Trillion (design target)'],['Active params/token','~47B (design target)'],['Experts','512 per layer, 8 active (design target)'],['Training run','Not started. No compute or cluster is committed.'],['Built and tested so far','Code for a 1B proof size, tested on one GPU']]},
   {icon:'🧠', title:'Capabilities', sub:'Multimodal · Long-context · Reasoning',
    rows:[['Modalities','Text, Image, Audio, Video, Code'],['Languages','147 (92 high-resource)'],['Code languages','87 programming languages'],['Reasoning mode','Extended Thinking (100K budget)'],['Tool use','Parallel, nested, streaming'],['Fine-tuning','LoRA, QLoRA, full fine-tune'],['Deployment','Cloud, VPC, on-prem, edge']]},
 ];
@@ -1188,19 +1292,19 @@ NexGen's vision capabilities include:
 };
 
 var VISION_DATA = [
-  {num:'1.8T', label:'Parameters',    desc:'Largest production model'},
-  {num:'10M',  label:'Token Context', desc:'Entire codebases at once'},
-  {num:'147',  label:'Languages',     desc:'Incl. 45 low-resource'},
-  {num:'18/22',label:'SOTA Benchmarks',desc:'Best-in-class results'},
+  {num:'1.8T', label:'Design target',    desc:'Engineering design, not trained'},
+  {num:'131K', label:'Hosted context', desc:'Up to, on a large enough GPU'},
+  {num:'3',    label:'Fine-tuned tiers', desc:'Flash, Pro, Ultra'},
+  {num:'4',    label:'Axiom tiers',   desc:'Seed, Core, Apex, and the 1.8T design'},
 ];
 
 var ROADMAP = [
-  {year:'Q1 2024',title:'NexGen Research Preview',   desc:'72B dense model, internal research use only. Establishes training infrastructure and MoE routing algorithms.',tags:['Internal','72B','MoE Research'],state:'done'},
-  {year:'Q3 2024',title:'NexGen Edge (14B)',         desc:'First public release. 14B parameter edge-optimised model for on-device and embedded deployment.',         tags:['Public','14B','Edge','4-bit quant'],state:'done'},
-  {year:'Q4 2024',title:'NexGen Pro (480B)',         desc:'Enterprise model with extended context (1M tokens), code interpreter, and domain fine-tunes for mining and aviation.', tags:['Enterprise','480B','1M context'],state:'done'},
-  {year:'Q1 2025',title:'NexGen Ultra (1.8T) ← NOW', desc:'Flagship frontier model. 1.8T sparse MoE, 10M context, extended thinking, full multimodality. SOTA on 18/22 benchmarks.', tags:['Frontier','1.8T','SOTA','Multimodal','10M ctx'],state:'active'},
-  {year:'Q3 2025',title:'NexGen Quantum (Preview)',  desc:'Hybrid classical-quantum inference for combinatorial optimisation. Industry-first quantum-accelerated reasoning.', tags:['Research Preview','Quantum hybrid','Optimisation'],state:'future'},
-  {year:'Q1 2026',title:'NexGen Ultra-2 (10T)',      desc:'Next generation. 10T parameter model with continuous learning, persistent memory, and real-time world knowledge.', tags:['Next Gen','10T','Continuous learning'],state:'future'},
+  {year:'Built',title:'NexGen Flash and Pro',     desc:'Fine-tuned open-weight models (Flash on a 9B base, Pro on a 27B base) served through the NexGen API with screening and limits.',tags:['Fine-tuned','9B','27B'],state:'done'},
+  {year:'Built',title:'NexGen Ultra',             desc:'Qwen3-Omni 30B-A3B base (about 3B active), fine-tuned with LoRA for text, images and voice in.',tags:['Fine-tuned','30B MoE','Multimodal'],state:'done'},
+  {year:'Built',title:'Axiom Seed (1B proof)',    desc:'Our from-scratch multimodal sparse MoE at 1B scale, trained on synthetic data only to prove the code: it reads pictures, hears tones and speaks a fixed set of replies. Not a general model.',tags:['From scratch','1B','Proof'],state:'done'},
+  {year:'Designing',title:'Axiom Core (103B, about 5B active)', desc:'The size we chose to train: 256 experts, 110B training tokens. The data plan and licence checks are written; no data has been downloaded and training has not started.',tags:['From scratch','103B','Not trained'],state:'active'},
+  {year:'Design',title:'Axiom Apex (702B)',        desc:'Design only: 96 layers, 512 experts. Code and configuration exist; nothing has been trained.',tags:['Design','702B'],state:'future'},
+  {year:'Design',title:'1.8T sparse engineering target', desc:'The largest design we feature: 512 experts, 8 active per token. A target for the engineering roadmap, not a model that exists.',tags:['Design','1.8T'],state:'future'},
 ];
 
 var INFRA_CARDS = [
@@ -1408,9 +1512,9 @@ function animCounter(el, target, suffix, duration) {
 }
 
 setTimeout(function() {
-  animCounter(document.getElementById('hStatParams'), 1.8, 'T params', 1800);
-  animCounter(document.getElementById('hStatContext'), 10, 'M tokens', 1400);
-  animCounter(document.getElementById('hStatLangs'), 147, ' langs', 1600);
+  animCounter(document.getElementById('hStatParams'), 1.8, 'T design', 1800);
+  animCounter(document.getElementById('hStatContext'), 131, 'K max ctx', 1400);
+  animCounter(document.getElementById('hStatLangs'), 3, ' tiers', 1600);
 }, 400);
 
 // ── RENDER BENCHMARKS ────────────────────────────────────────────────────────
