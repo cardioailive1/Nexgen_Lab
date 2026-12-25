@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NexGen by Corverxis Technologies: models, Axiom series and safety</title>
-<meta name="description" content="NexGen Flash, Pro and Ultra, the from-scratch NexgenAxiom series, and the safety layer around every request. Built by Corverxis Technologies.">
+<meta name="description" content="NexGen Flash, Pro and Ultra, the Axiom series, trained from scratch, and the safety layer around every request. Built by Corverxis Technologies.">
 <meta name="theme-color" content="#021830">
 <script>
 /* Set the theme before first paint so there is no flash. Storage can throw, so it is wrapped. */
@@ -137,6 +137,8 @@ h1 em{font-style:normal;background:linear-gradient(100deg,#05D2FD 10%,#7ae8ff 55
 .tabs{display:inline-flex;padding:5px;border-radius:14px;background:var(--card);border:1px solid var(--line);margin-top:34px;gap:4px;flex-wrap:wrap}
 .tab{padding:10px 18px;border-radius:10px;font-size:14px;font-weight:620;color:var(--muted);transition:.2s}
 .tab[aria-selected=true]{background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:var(--accent-ink);box-shadow:0 6px 20px var(--glow)}
+.scratch{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:24px;padding:14px 18px;border:1px solid var(--line2);border-radius:14px;background:var(--accent-soft)}
+.scratch p{font-size:14px;color:var(--muted);flex:1;min-width:240px}
 .panel{display:none}.panel.on{display:block;animation:fi .4s ease}
 @keyframes fi{from{opacity:0;transform:translateY(8px)}}
 
@@ -285,7 +287,7 @@ footer a:hover{color:var(--accent)}
     <div>
       <span class="pill"><i></i>Flash and Pro available in the Console</span>
       <h1>Frontier engineering,<br><em>honestly measured.</em></h1>
-      <p class="sub">NexGen is a family of fine-tuned models with a safety layer around every request, plus NexgenAxiom, our own from-scratch multimodal mixture-of-experts series. Built by Corverxis Technologies.</p>
+      <p class="sub">NexGen is a family of fine-tuned models with a safety layer around every request, plus Axiom, our own multimodal mixture-of-experts series, trained from scratch. Built by Corverxis Technologies.</p>
       <div class="cta">
         <a class="btn btn-p" href="/console">Start in the Console →</a>
         <a class="btn btn-g" href="#developers">Build a request</a>
@@ -332,9 +334,10 @@ footer a:hover{color:var(--accent)}
     <p class="lead reveal">Status is stated plainly: <b>available</b> means you can call it in the Console, <b>proof</b> means a small version that proves the code, and <b>design</b> means it is specified but not trained. Results shown come from our own tests, not published benchmarks.</p>
     <div class="tabs reveal" role="tablist" data-group="m">
       <button class="tab" role="tab" aria-selected="true" data-p="m1">Fine-tuned tiers</button>
-      <button class="tab" role="tab" aria-selected="false" data-p="m2">NexgenAxiom series</button>
+      <button class="tab" role="tab" aria-selected="false" data-p="m2">Axiom series · trained from scratch</button>
     </div>
     <div class="panel on" id="m1">
+      <div class="scratch"><span class="badge b-design">Fine-tuned</span><p>Flash, Pro and Ultra start from open-weight base models trained by others, and we adapt them with LoRA fine-tuning on our own data.</p></div>
       <div class="grid g3">
         <article class="card reveal"><div class="top"><span class="badge b-built">Available</span><span class="tier">nexgen-flash-v1</span></div>
           <h3>NexGen Flash</h3><p>Fast and low cost for high-volume work.</p>
@@ -349,6 +352,7 @@ footer a:hover{color:var(--accent)}
       <p class="note">The base models are open-weight models; check each one's own licence for your use. Hosted endpoints can be created with up to 131,072 tokens of context where the model and GPU allow it.</p>
     </div>
     <div class="panel" id="m2">
+      <div class="scratch"><span class="badge b-proof">Trained from scratch</span><p>Axiom models are not fine-tunes. We design the architecture, build the training data and run pre-training ourselves, starting from random weights, with no open-weight model underneath.</p></div>
       <div class="grid g3">
         <article class="card"><div class="top"><span class="badge b-proof">Proof</span><span class="tier">AX-1B</span></div>
           <h3>Axiom Seed</h3><p>About 1B parameters. A multimodal sparse MoE that reads pictures, hears sound and speaks in codec codes. Trained on synthetic data on one A100 only to prove the code.</p>
@@ -527,7 +531,7 @@ footer a:hover{color:var(--accent)}
     <h2 class="title reveal">Straight answers.</h2>
     <div class="faq" id="faq-list">
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Is NexGen a 1.8 trillion parameter model?</button><div><p>No. The 1.8T sparse model is an engineering design and has not been trained. The tiers you can use are fine-tuned open-weight models of 9B and 27B parameters, with a 30B sparse model (about 3B active) on the way.</p></div></div>
-      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">What is the difference between NexGen and NexgenAxiom?</button><div><p>NexGen Flash, Pro and Ultra are fine-tunes of open-weight base models. NexgenAxiom is our own model family trained from scratch; only the 1B proof exists so far.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">What is the difference between NexGen and Axiom?</button><div><p>NexGen Flash, Pro and Ultra are fine-tunes of open-weight base models that other labs trained. Axiom is trained from scratch by us: our own architecture, our own training run, no borrowed weights. Only the 1B proof exists so far.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Where are the benchmark scores?</button><div><p>We have not published any. We would rather show none than show scores we cannot back with a source. They will appear here with the test, date and method once measured.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Is my data used to train your models?</button><div><p>Not without the data owner's written consent. Organizations can also mask personal data and choose how long conversations are kept.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Can I turn screening off?</button><div><p>No. You can choose Standard or Strict. New organizations start on Strict.</p></div></div>

@@ -146,7 +146,7 @@ Tested on CPU end to end with demo data (`test_pipeline.py`): it finishes, a sec
 
 ## Names (23 Dec 2026)
 
-The series is **NexgenAxiom**. Its tiers, written short: **Axiom Seed** (1B, the proof model, `config_moe_proof*.yaml`), **Axiom Core** (103B total / 5.3B active, the size chosen to train, `config_moe_100b.yaml`) and **Axiom Apex** (702B total, the long-term design, `config_moe_target.yaml`, spec only). For file and folder names use the size codes **AX-1B**, **AX-100B** and **AX-700B** (checkpoint folders `checkpoints/ax-100b` and `checkpoints/ax-700b`). The proof configs keep their old checkpoint folders so existing commands keep working. Trademark and name availability have not been checked.
+The series is **Axiom**. Its tiers, written short: **Axiom Seed** (1B, the proof model, `config_moe_proof*.yaml`), **Axiom Core** (103B total / 5.3B active, the size chosen to train, `config_moe_100b.yaml`) and **Axiom Apex** (702B total, the long-term design, `config_moe_target.yaml`, spec only). For file and folder names use the size codes **AX-1B**, **AX-100B** and **AX-700B** (checkpoint folders `checkpoints/ax-100b` and `checkpoints/ax-700b`). The proof configs keep their old checkpoint folders so existing commands keep working. Trademark and name availability have not been checked.
 
 ## Does the voice work? (23 Dec 2026, A100, real Mimi codes, Axiom Seed 1B proof)
 
