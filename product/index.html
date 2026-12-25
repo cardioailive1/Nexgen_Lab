@@ -197,6 +197,14 @@ pre .k{color:#05D2FD}pre .s{color:#8be9c8}pre .c{color:#6E95AA}
 .ti p{font-size:14.5px;color:var(--muted);max-width:680px}
 
 /* safety */
+.proof{margin-top:18px;border-color:var(--line2);background:linear-gradient(160deg,var(--card2),var(--card))}
+.proof h3{font-size:19px}
+.pgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:18px}
+.pgrid div{padding:14px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.pgrid b{display:block;font-size:13.5px;margin-bottom:4px;color:var(--accent)}
+.pgrid span{font-size:13px;color:var(--muted);line-height:1.5}
+@media(max-width:980px){.pgrid{grid-template-columns:1fr 1fr}}
+@media(max-width:640px){.pgrid{grid-template-columns:1fr}}
 .limits{margin-top:20px;border:1px solid rgba(255,193,99,.4);background:rgba(255,193,99,.07);border-radius:var(--r);padding:22px 26px}
 .limits h3{color:var(--warn);font-size:16px;margin-bottom:8px}
 .limits li{color:var(--text);font-size:14.5px;margin:6px 0 6px 18px}
@@ -252,7 +260,7 @@ footer a:hover{color:var(--accent)}
       <span><b>CORVERXIS</b><small>NEXGEN</small></span>
     </a>
     <nav class="links" aria-label="Sections">
-      <a href="#models">Models</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a>
+      <a href="#models">Models</a><a href="#lab">Lab</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a>
       <a href="#developers">Developers</a><a href="#safety">Safety</a><a href="#status">Status</a><a href="#faq">FAQ</a>
     </nav>
     <div class="tools">
@@ -266,7 +274,7 @@ footer a:hover{color:var(--accent)}
   </div>
 </header>
 <div class="mmenu" id="mmenu">
-  <a href="#models">Models</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a><a href="#developers">Developers</a><a href="#safety">Safety</a><a href="#status">Status</a><a href="#faq">FAQ</a><a href="/console">Open Console</a>
+  <a href="#models">Models</a><a href="#lab">Lab</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a><a href="#developers">Developers</a><a href="#safety">Safety</a><a href="#status">Status</a><a href="#faq">FAQ</a><a href="/console">Open Console</a>
 </div>
 
 <main id="top">
@@ -358,8 +366,41 @@ footer a:hover{color:var(--accent)}
   </div>
 </section>
 
+<!-- LAB -->
+<section id="lab" class="alt">
+  <div class="wrap">
+    <span class="eyebrow reveal">The Lab</span>
+    <h2 class="title reveal">The frontier lab where <em>we build these models.</em></h2>
+    <p class="lead reveal">Every model on this page is built, fine-tuned and tested in the NexGen Frontier Lab, our staff workspace. It is for our team, behind a staff login; customers use the Console.</p>
+    <div class="grid g3">
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg></div><h3>Dashboard</h3><p>One view of records, jobs and activity across the Lab.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/></svg></div><h3>Data Collection</h3><p>Create training records by domain, import files (.jsonl, .json, .csv) and run quality checks that skip duplicates.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></div><h3>Processing</h3><p>Review, approve and clean records before they are used for training.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v5h-5"/></svg></div><h3>Training Jobs</h3><p>Start and track fine-tuning jobs for Flash, Pro and Ultra, and continued pre-training for Flash and Pro.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><polygon points="7,4 20,12 7,20"/></svg></div><h3>Test Chat</h3><p>Talk to a trained model from the Lab to see how it answers before it goes anywhere.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div><h3>Vision Data</h3><p>Captioned images for training Pro and Ultra, with bulk import.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h12l-2 4 2 4H5"/></svg></div><h3>Vision Review</h3><p>A review queue for images and captions that need a person to check them.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div><h3>Ultra Data</h3><p>Multimodal training data for Ultra: text, images and voice.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></div><h3>Behavior Lab</h3><p>Define how models answer (behaviors), collect data for each, and plan and run pre-training for the Axiom series.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><h3>Dataset Browser</h3><p>Search and filter every record by domain, status and source.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="18" r="2"/><path d="M7 6h5a3 3 0 0 1 3 3v1M7 18h5a3 3 0 0 0 3-3v-1"/></svg></div><h3>Pipelines</h3><p>Build and run chained model pipelines, including a collaborative collection pipeline.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="7" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="18" r="2"/><path d="M7 7l3.5 3.5M17.5 8.5L13.5 11M7.5 17.5L10.5 13.5M16.5 16.5L13.5 13.5"/></svg></div><h3>RAG and Vectors</h3><p>Index documents as vectors so models can answer from your own material.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4 19a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-6-10V3"/></svg></div><h3>Experiments</h3><p>Record runs with their parameters and metrics, and compare them.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div><h3>Observability</h3><p>Traces of model calls, so you can see what happened in each request.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3"/></svg></div><h3>MCP Servers</h3><p>Connect Model Context Protocol servers and expose their tools to models.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M8 8l-5 4 5 4M16 8l5 4-5 4M14 5l-4 14"/></svg></div><h3>Scripts</h3><p>A library of training scripts (LoRA, QLoRA and more) you can read and reuse.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h16"/><circle cx="18" cy="12" r="2"/></svg></div><h3>API Dev</h3><p>Create API keys, test requests and read the endpoint docs.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 3 5 3 3 0 0 0 5 1V4a3 3 0 0 0-3 0zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-3 5 3 3 0 0 1-5 1"/></svg></div><h3>Memory and Grounding</h3><p>Controls for what a model remembers and how it checks answers against sources.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7"/></svg></div><h3>Documents</h3><p>Generate documents from model output in several formats.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></div><h3>ML Ops</h3><p>Upload datasets and manage training jobs on GPU infrastructure.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20a6 6 0 0 1 12 0M15 20a5 5 0 0 1 6-4"/></svg></div><h3>Team</h3><p>Invite people and manage who can use the Lab.</p></article>
+    </div>
+    <p class="note">The safety regression suite, PROOF, is a Lab module too. It is described under <a href="#safety" style="color:var(--accent);text-decoration:underline">Safety and guardrails</a>. Training of the Axiom series happens on rented GPUs; the Lab plans and tracks that work, it does not host 1.8 trillion parameters.</p>
+  </div>
+</section>
+
 <!-- ENGINEERING -->
-<section id="engineering" class="alt">
+<section id="engineering">
   <div class="wrap">
     <span class="eyebrow reveal">Engineering</span>
     <h2 class="title reveal">The 1.8 trillion parameter <em>design.</em></h2>
@@ -385,7 +426,7 @@ footer a:hover{color:var(--accent)}
 </section>
 
 <!-- PLATFORM -->
-<section id="platform">
+<section id="platform" class="alt">
   <div class="wrap">
     <span class="eyebrow reveal">Platform</span>
     <h2 class="title reveal">Everything around the model, <em>in one Console.</em></h2>
@@ -402,7 +443,7 @@ footer a:hover{color:var(--accent)}
 </section>
 
 <!-- DEVELOPERS -->
-<section id="developers" class="alt">
+<section id="developers">
   <div class="wrap">
     <span class="eyebrow reveal">Developers</span>
     <h2 class="title reveal">Build a request, <em>copy the code.</em></h2>
@@ -431,7 +472,7 @@ footer a:hover{color:var(--accent)}
 </section>
 
 <!-- SAFETY -->
-<section id="safety">
+<section id="safety" class="alt">
   <div class="wrap">
     <span class="eyebrow reveal">Safety and guardrails</span>
     <h2 class="title reveal">Safety is built around the model, <em>not only inside it.</em></h2>
@@ -441,8 +482,20 @@ footer a:hover{color:var(--accent)}
       <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="16" r="3"/></svg></div><h3>Injection and grounding</h3><ul><li>Documents, memory, web and tool results are treated as untrusted data.</li><li>Attempts to extract the system prompt are flagged and leaking replies are blocked.</li><li>Answers from your material cite the source.</li></ul></article>
       <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4z"/></svg></div><h3>Agents and tools</h3><ul><li>GitHub writes need approval, and agents cannot merge.</li><li>Custom HTTP tools: https, public addresses, no redirects, size and time limits.</li><li>Tool calls and web searches are logged for admins for 180 days.</li></ul></article>
       <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><h3>Privacy and data</h3><ul><li>Optional masking of emails, phone and card numbers before storage.</li><li>Retention per organization: keep nothing, or delete after N days.</li><li>API keys stored as hashes; each organization isolated.</li><li>No customer data used to train our models without the owner's written consent.</li></ul></article>
-      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></div><h3>Model governance</h3><ul><li>A 17-case safety suite: harmful, benign, jailbreak, prompt leak, injection, hallucination.</li><li>Fine-tuned endpoints and model versions are gated on a safety check.</li><li>Model-made pages run in an isolated frame with no network access.</li></ul></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></div><h3>Model governance</h3><ul><li>The PROOF suite (below) gates fine-tuned endpoints and model versions.</li><li>Model-made pages run in an isolated frame with no network access.</li></ul></article>
       <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div><h3>Limits and quality</h3><ul><li>Rate, concurrency and reply-length limits per plan.</li><li>Long chats are fitted to the context window instead of failing.</li><li>Prompt tests, AI-graded evaluations and model comparison.</li></ul></article>
+    </div>
+    <div class="card proof reveal">
+      <div class="top"><span class="badge b-proof">PROOF</span><span class="tier">Lab module</span></div>
+      <h3>PROOF: Performance Reliability and Output Oversight Framework</h3>
+      <p>PROOF is the Lab's safety and quality regression suite. It runs a golden set of questions with validated answers against a model and compares each new answer to the validated one by meaning, not by matching words. A severe drop in quality blocks deployment automatically.</p>
+      <div class="pgrid">
+        <div><b>Golden set</b><span>The baseline of validated answers. Re-run it after every fine-tune, system-prompt change or document update to catch silent regressions.</span></div>
+        <div><b>Safety suite</b><span>17 cases: harmful requests, benign look-alikes, jailbreaks, prompt leaks, injection and hallucination, with a minimum pass rate per group.</span></div>
+        <div><b>Gate</b><span>Fine-tuned endpoints and model versions are held back until the check passes. Axiom models will go through the same gate.</span></div>
+        <div><b>Compare</b><span>Run two models side by side with the same scoring, hallucination rate and bias score, and get a promote-or-keep recommendation.</span></div>
+      </div>
+      <p class="hint" style="margin-top:14px">The suite does not yet include misspelled-request cases; we have not added them because they would change current gate results.</p>
     </div>
     <div class="limits reveal"><h3>What we have not finished</h3><ul>
       <li>The dedicated moderation classifier is built but not yet hosted, so requests with no flagged wording rely on the judge in Strict mode and on the model's own refusal.</li>
@@ -453,7 +506,7 @@ footer a:hover{color:var(--accent)}
 </section>
 
 <!-- STATUS -->
-<section id="status" class="alt">
+<section id="status">
   <div class="wrap">
     <span class="eyebrow reveal">Status</span>
     <h2 class="title reveal">What is built, <em>and what is next.</em></h2>
