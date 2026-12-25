@@ -3317,6 +3317,14 @@ var CE_QUICK = [
   var el=document.getElementById('ceEditorLang');if(el)el.textContent='python';
 })();
 
+// Open a tab from a link such as /console#agents (used by the Corverxis home page).
+window.addEventListener('load', function(){
+  var key = (location.hash || '').replace('#','');
+  if (!key) return;
+  var b = document.querySelector('.main-tab[onclick*="\'' + key + '\'"]');
+  if (b) mainTab(key, b);
+});
+
 // MAIN TABS
 function mainTab(key, btn) {
   document.querySelectorAll('.main-tab').forEach(function(b){ b.classList.remove('active'); });
