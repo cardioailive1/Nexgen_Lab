@@ -9635,10 +9635,47 @@ const isSiteHost = req => SITE_HOSTS.has(String(req.hostname || '').toLowerCase(
 const HOME_PAGE = path.join(__dirname, 'static', 'corverxis-home.html');
 app.use((req, res, next) => {
   if (!isSiteHost(req) || req.method !== 'GET') return next();
-  if (req.path === '/' ) return res.sendFile(HOME_PAGE);
+  if (req.path === '/' ) return sendPage(res, PAGE_FILES.home, 'home');
   if (req.path === '/index.html') return res.redirect(302, '/');
   next();
 });
+// ── AI search: robots.txt, sitemap.xml, llms.txt, IndexNow key file, and pages with canonical + structured data ──
+const aiSearch = require('./aisearch');
+const SITE_ORIGIN = (process.env.SITE_ORIGIN || 'https://corverxis.com').replace(/\/$/, '');
+const _pageCache = new Map();
+function sendPage(res, files, kind) {
+  let html = _pageCache.get(kind);
+  if (!html) {
+    const f = files.find(x => require('fs').existsSync(x));
+    if (!f) return res.status(404).send('Page not found.');
+    html = aiSearch.decorate(require('fs').readFileSync(f, 'utf8'), kind, SITE_ORIGIN);
+    _pageCache.set(kind, html);
+  }
+  res.type('html').send(html);
+}
+const PAGE_FILES = {
+  home: [HOME_PAGE],
+  product: [path.join(__dirname, 'static', 'product.html'), path.join(__dirname, '..', 'product', 'index.html')],
+  pricing: [path.join(__dirname, 'static', 'pricing.html'), path.join(__dirname, '..', 'product', 'pricing.html')],
+};
+app.get('/robots.txt', (req, res) => res.type('text/plain').send(aiSearch.robotsTxt(SITE_ORIGIN, isSiteHost(req))));
+app.get('/sitemap.xml', (req, res) => isSiteHost(req) ? res.type('application/xml').send(aiSearch.sitemapXml(SITE_ORIGIN)) : res.status(404).send('Not found.'));
+app.get('/llms.txt', (req, res) => {
+  if (!isSiteHost(req)) return res.status(404).send('Not found.');
+  let plans = [];
+  try { plans = aiSearch.plansFromConsole(require('fs').readFileSync(path.join(__dirname, 'static', 'console.html'), 'utf8')); } catch (e) {}
+  res.type('text/plain').send(aiSearch.llmsTxt(SITE_ORIGIN, plans));
+});
+const INDEXNOW_KEY = process.env.INDEXNOW_KEY || '';
+if (aiSearch.indexNowKeyOk(INDEXNOW_KEY)) {
+  app.get('/' + INDEXNOW_KEY + '.txt', (req, res) => res.type('text/plain').send(INDEXNOW_KEY));
+  // Tell Bing (and so Copilot) about the public pages once per start-up, which is once per deploy. Set INDEXNOW_ON_START=0 to stop it.
+  if (process.env.INDEXNOW_ON_START !== '0') setTimeout(() => {
+    aiSearch.indexNow(new URL(SITE_ORIGIN).host, INDEXNOW_KEY, aiSearch.PAGES.map(p => SITE_ORIGIN + (p.path === '/' ? '/' : p.path)))
+      .then(r => console.log('[indexnow]', JSON.stringify(r)));
+  }, 60000).unref();
+}
+
 app.use((req, res, next) => {
   if (!isConsoleHost(req) || req.method !== 'GET') return next();
   if (req.path === '/' || req.path === '/index.html') return res.redirect(302, '/console');
@@ -9648,21 +9685,11 @@ app.use(express.static(path.join(__dirname, 'static'), { index: false }));
 // ── Serve NexGen product page ─────────────────────────────────────────────────
 // Product HTML lives in product/ at the repo root. The lab server copies it
 // into lab/static/product.html during the build step so Express can serve it.
-app.get('/product', (req, res) => {
-  const productPath = path.join(__dirname, 'static', 'product.html');
-  const fallback    = path.join(__dirname, '..', 'product', 'index.html');
-  if (require('fs').existsSync(productPath)) return res.sendFile(productPath);
-  if (require('fs').existsSync(fallback))    return res.sendFile(fallback);
-  res.status(404).send('Product page not found. Deploy product/index.html.');
-});
+app.get('/product', (req, res) => sendPage(res, PAGE_FILES.product, 'product'));
 
-app.get('/pricing', (req, res) => {
-  const pricingPath = path.join(__dirname, 'static', 'pricing.html');
-  if (require('fs').existsSync(pricingPath)) return res.sendFile(pricingPath);
-  res.status(404).send('Pricing page not found.');
-});
+app.get('/pricing', (req, res) => sendPage(res, PAGE_FILES.pricing, 'pricing'));
 
-app.get('/home', (req, res) => res.sendFile(HOME_PAGE));   // the Corverxis home page, also shown in the Console's Home tab
+app.get('/home', (req, res) => sendPage(res, PAGE_FILES.home, 'home'));   // the Corverxis home page, also shown in the Console's Home tab
 // The Console's own tab list (key, icon, label, description, group), read from console.html so the home page's "Start in the Console"
 // list always matches the Console. Only tabs that carry a data-desc attribute are listed.
 let _consoleTabsCache = null, _consolePlansCache = [];
