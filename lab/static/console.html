@@ -1209,7 +1209,7 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
   <button class="main-tab" onclick="mainTab('terminal',this)" data-desc="A built-in terminal for running Python and Bash.">&#9166; Terminal</button>
   <button class="main-tab" onclick="mainTab('livetest',this)" data-desc="Run live requests against Flash and Pro and see the replies." style="color:#22D3A5">&#9654; Live Test</button>
   <div class="nx-grp">Enterprise</div>
-  <button class="main-tab" onclick="mainTab('enterprise',this)" data-desc="The enterprise applications: NexChat, NexAgent, NexGenLife, NexGenLegal and more.">&#127970; Enterprise</button>
+  <button class="main-tab" onclick="mainTab('enterprise',this)" data-desc="The enterprise applications: NexChat, NexAgent, NexGenLife, NexGenLegal, NexGen Finance and more.">&#127970; Enterprise</button>
   <div class="nx-navfoot"><a href="/product">&larr; Back to NexGen home</a></div>
 </div>
 
@@ -2294,6 +2294,40 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
             <div class="ent-stat"><div class="ent-stat-v">Draft</div><div class="ent-stat-l">Aid Only</div></div>
           </div>
           <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenlegal')" style="border-color:rgba(124,140,255,.3);color:#7C8CFF">Open NexGenLegal &#8599;</button>
+        </div>
+      </div>
+
+      <!-- NexGen Finance -->
+      <div class="ent-card" onclick="entRequest('nexgenfinance')" style="border-color:rgba(245,184,61,.2)">
+        <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(245,184,61,.1),rgba(245,184,61,.03))">
+          <div class="ent-icon" style="background:rgba(245,184,61,.15);border:1px solid rgba(245,184,61,.25)">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="#F5B83D" stroke-width="1.7" stroke-linecap="round"/><path d="M4 7l6-3 6 6 5-4" stroke="#F5B83D" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity=".6"/></svg>
+          </div>
+          <div>
+            <div class="ent-name">NexGen Finance</div>
+            <div class="ent-sub">Financial Statements, Accounting &amp; Audit</div>
+          </div>
+          <span class="ent-badge" style="background:rgba(0,232,122,.1);border:1px solid rgba(0,232,122,.22);color:#00E87A">LIVE</span>
+        </div>
+        <div class="ent-body">
+          <p class="ent-desc">AI-powered financial statements, accounting and audit support, market analysis and trading intelligence in one workspace, powered by NexGen Ultra. Outputs are AI-generated drafts and must be reviewed by a qualified professional; they are not accounting, audit, tax or investment advice.</p>
+          <div class="ent-pills">
+            <span class="ent-pill" style="border-color:rgba(245,184,61,.25);color:#F5B83D">Financial Statements</span>
+            <span class="ent-pill" style="border-color:rgba(245,184,61,.25);color:#F5B83D">Accounting</span>
+            <span class="ent-pill" style="border-color:rgba(245,184,61,.25);color:#F5B83D">Audit</span>
+            <span class="ent-pill" style="border-color:rgba(245,184,61,.25);color:#F5B83D">Market Analysis</span>
+            <span class="ent-pill" style="border-color:rgba(245,184,61,.25);color:#F5B83D">Trading Agent</span>
+            <span class="ent-pill" style="border-color:rgba(245,184,61,.25);color:#F5B83D">Algorithmic Trading</span>
+            <span class="ent-pill" style="border-color:rgba(245,184,61,.25);color:#F5B83D">High-Frequency Trading</span>
+          </div>
+        </div>
+        <div class="ent-footer">
+          <div class="ent-stats">
+            <div class="ent-stat"><div class="ent-stat-v">7</div><div class="ent-stat-l">Modules</div></div>
+            <div class="ent-stat"><div class="ent-stat-v">4</div><div class="ent-stat-l">Plans</div></div>
+            <div class="ent-stat"><div class="ent-stat-v">Draft</div><div class="ent-stat-l">Aid Only</div></div>
+          </div>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenfinance')" style="border-color:rgba(245,184,61,.3);color:#F5B83D">Open NexGen Finance &#8599;</button>
         </div>
       </div>
 
@@ -3770,8 +3804,8 @@ function nxShowProposals(msgEl,props){
 }
 
 // ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
-var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI',nexgenstudy:'NexGen Study',nexgenlegal:'NexGenLegal'};
-var ENT_LINKS={nexagent:'https://nexgen-ai-9wlr.onrender.com/',nexgenstudy:'https://nexgenaistudy.com/',nexgenlife:'https://nexgenailife.com/',nexgenlegal:'https://nexgenailegal.com/'};
+var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI',nexgenstudy:'NexGen Study',nexgenlegal:'NexGenLegal',nexgenfinance:'NexGen Finance'};
+var ENT_LINKS={nexagent:'https://nexgen-ai-9wlr.onrender.com/',nexgenstudy:'https://nexgenaistudy.com/',nexgenlife:'https://nexgenailife.com/',nexgenlegal:'https://nexgenailegal.com/',nexgenfinance:'https://nexgen-finance.onrender.com/'};
 function entRequest(slug){
   // NexAgent Studio opens the studio itself; the other enterprise applications are signed up for on the Corverxis platform site.
   window.open(ENT_LINKS[slug]||'https://corverxis.com','_blank','noopener');
@@ -6484,7 +6518,7 @@ function docDLhtml(id){
       </div>
       <div style="display:flex;align-items:flex-start;gap:10px">
         <div style="width:28px;height:28px;border-radius:7px;background:rgba(0,207,255,.08);border:1px solid rgba(0,207,255,.12);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:13px">&#127970;</div>
-        <div><div style="font-size:12px;font-weight:600;color:#E8F2FB;margin-bottom:2px">Enterprise Apps — 8 AI Platforms</div><div style="font-size:11px;color:#4A6C84;line-height:1.6">NexChat, NexAgent, NexGenLegal, NexGenLife, NexGen Study and more — all in one place.</div></div>
+        <div><div style="font-size:12px;font-weight:600;color:#E8F2FB;margin-bottom:2px">Enterprise Apps — 8 AI Platforms</div><div style="font-size:11px;color:#4A6C84;line-height:1.6">NexChat, NexAgent, NexGenLegal, NexGen Finance, NexGenLife, NexGen Study and more — all in one place.</div></div>
       </div>
     </div>
   </div>
