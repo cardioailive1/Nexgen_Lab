@@ -9665,7 +9665,7 @@ app.get('/pricing', (req, res) => {
 app.get('/home', (req, res) => res.sendFile(HOME_PAGE));   // the Corverxis home page, also shown in the Console's Home tab
 // The Console's own tab list (key, icon, label, description, group), read from console.html so the home page's "Start in the Console"
 // list always matches the Console. Only tabs that carry a data-desc attribute are listed.
-let _consoleTabsCache = null;
+let _consoleTabsCache = null, _consolePlansCache = [];
 app.get('/api/console/tabs', (req, res) => {
   try {
     if (!_consoleTabsCache) {
@@ -9682,9 +9682,15 @@ app.get('/api/console/tabs', (req, res) => {
         const label = dec(m[4]).trim(); const sp = label.indexOf(' ');
         tabs.push({ key: m[2], icon: label.slice(0, sp), label: label.slice(sp + 1), desc: dec(d[1]), group });
       }
-      _consoleTabsCache = tabs;
+      // Plans come from the NX_PLANS list in console.html (the same structure as /pricing), so there is one place to edit prices.
+      const plans = [];
+      const pl = /\{\s*id:'([a-z]+)'\s*,\s*name:'([^']*)'\s*,\s*price:'([^']*)'\s*,\s*per:'([^']*)'(?:\s*,\s*sub:'([^']*)')?[^\n]*?tag:'([^']*)'/g;
+      const ps = html.indexOf('var NX_PLANS = ['), pe = html.indexOf('];', ps);
+      let q; const seg = ps >= 0 ? html.slice(ps, pe) : '';
+      while ((q = pl.exec(seg))) plans.push({ id: q[1], name: q[2], price: q[3], per: q[4], sub: q[5] || '', tag: q[6] });
+      _consoleTabsCache = tabs; _consolePlansCache = plans;
     }
-    res.set('Cache-Control', 'public, max-age=300').json({ tabs: _consoleTabsCache });
+    res.set('Cache-Control', 'public, max-age=300').json({ tabs: _consoleTabsCache, plans: _consolePlansCache });
   } catch (e) { res.status(500).json({ error: 'Could not read the Console tab list.' }); }
 });
 app.get('/console', (req, res) => res.sendFile(path.join(__dirname, 'static', 'console.html')));
