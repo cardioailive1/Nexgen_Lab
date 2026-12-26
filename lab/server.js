@@ -9726,6 +9726,18 @@ app.post('/api/nexgenbot/search', nexgenBotLimit, (req, res) => {               
 });
 app.get('/api/nexgenbot/status', (req, res) => res.json(nexgenBot.stats()));
 
+// Enterprise applications for the product page: every card in the Console's Enterprise tab, plus the home page's live products the Console lacks.
+let _appsCache = null;
+app.get('/api/console/apps', (req, res) => {
+  try {
+    if (!_appsCache) {
+      const fs = require('fs');
+      _appsCache = require('./enterprise-apps').buildApps(fs.readFileSync(path.join(__dirname, 'static', 'console.html'), 'utf8'), fs.readFileSync(path.join(__dirname, 'static', 'corverxis-home.html'), 'utf8'));
+    }
+    res.set('Cache-Control', 'public, max-age=300').json({ apps: _appsCache });
+  } catch (e) { console.error('[apps]', e.message); res.status(500).json({ error: 'Could not read the application list.' }); }
+});
+
 app.get('/api/console/tabs', (req, res) => {
   try {
     if (!_consoleTabsCache) {

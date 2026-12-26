@@ -112,6 +112,12 @@ h1 em{font-style:normal;background:linear-gradient(100deg,#05D2FD 10%,#7ae8ff 55
 @keyframes mq{to{transform:translateX(-50%)}}
 
 /* cards / grids */
+.app-top{display:flex;align-items:center;gap:10px;margin-bottom:10px}.app-top h3{margin:0;font-size:18px}
+.app-tag{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:8px}
+.app-src{margin-left:auto;font-size:10.5px;padding:3px 9px;border-radius:99px;border:1px solid var(--line2);color:var(--mute,var(--muted));white-space:nowrap}
+.app-live{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--ok)}.app-live i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(53,224,161,.18)}
+.app-card{display:flex;flex-direction:column}.app-card p{flex:1}
+.app-open{display:inline-block;margin-top:14px;font-size:13px;font-weight:700;color:var(--accent);text-decoration:none}.app-open:hover{text-decoration:underline}
 .grid{display:grid;gap:18px;margin-top:44px}
 .g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:repeat(2,1fr)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:26px;position:relative;transition:transform .25s,border-color .25s,box-shadow .25s;overflow:hidden}
@@ -264,7 +270,7 @@ footer a:hover{color:var(--accent)}
       <span><b>CORVERXIS</b><small>NEXGEN</small></span>
     </a>
     <nav class="links" aria-label="Sections">
-      <a href="#models">Models</a><a href="#lab">Lab</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a>
+      <a href="#models">Models</a><a href="#lab">Lab</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a><a href="#apps">Apps</a>
       <a href="#developers">Developers</a><a href="#safety">Safety</a><a href="#status">Status</a><a href="#faq">FAQ</a>
     </nav>
     <div class="tools">
@@ -278,7 +284,7 @@ footer a:hover{color:var(--accent)}
   </div>
 </header>
 <div class="mmenu" id="mmenu">
-  <a href="#models">Models</a><a href="#lab">Lab</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a><a href="#developers">Developers</a><a href="#safety">Safety</a><a href="#status">Status</a><a href="#faq">FAQ</a><a href="/console">Open Console</a>
+  <a href="#models">Models</a><a href="#lab">Lab</a><a href="#engineering">Engineering</a><a href="#platform">Platform</a><a href="#apps">Apps</a><a href="#developers">Developers</a><a href="#safety">Safety</a><a href="#status">Status</a><a href="#faq">FAQ</a><a href="/console">Open Console</a>
 </div>
 
 <main id="top">
@@ -458,6 +464,17 @@ footer a:hover{color:var(--accent)}
       <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></div><h3>Evaluations and batch</h3><p>Prompt tests with AI grading, side-by-side model comparison, and batch jobs for large runs.</p></article>
     </div>
     <p class="note">Billing and plans are being finished; see <a href="/pricing" style="color:var(--accent);text-decoration:underline">Pricing</a> for what is open today.</p>
+  </div>
+</section>
+
+<!-- ENTERPRISE APPLICATIONS -->
+<section id="apps">
+  <div class="wrap">
+    <span class="eyebrow reveal">Enterprise applications</span>
+    <h2 class="title reveal">Applications built on NexGen, <em>live today.</em></h2>
+    <p class="lead reveal">Every application in the Console's Enterprise tab, plus the other live Corverxis products. This list is read from the Console and the company site, so it stays current.</p>
+    <div class="grid g3" id="appGrid" aria-live="polite"></div>
+    <p class="note" id="appNote">Outputs from the drafting and finance applications are AI-generated drafts. A qualified professional should review them.</p>
   </div>
 </section>
 
@@ -681,7 +698,30 @@ footer a:hover{color:var(--accent)}
 </script>
 <script>/* Inside the Console's Product tab, links that leave the page open in the full window. */
 (function(){try{if(window.top===window.self)return}catch(e){}
-document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';if(h.charAt(0)==='#'||/^javascript:/i.test(h))return;a.setAttribute('target','_top')},true)})();</script>
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';if(h.charAt(0)==='#'||/^javascript:/i.test(h)||a.getAttribute('target')==='_blank')return;a.setAttribute('target','_top')},true)})();</script>
 <script src="/nexgenbot-widget.js" defer></script>
+<script>
+/* Enterprise applications: read live from /api/console/apps; the built-in list below is only used if that request fails. */
+(function(){
+var grid=document.getElementById('appGrid');if(!grid)return;
+var FALLBACK=[["NexChat Enterprise","AI Communication Platform"],["NexAgent Studio","Multi-Agent Orchestration"],["NexCloud","AI Cloud Infrastructure"],["NexGen AI Playground","Interactive AI Workbench"],["API Keys Portal","Customer Self-Service"],["NexGenLife","Life Sciences Platform"],["CliniqAI","Clinical Decision Support"],["NexGen Study","AI Academic Assistant"],["NexGenLegal","Legal & Government Documentation"],["NexGen Finance","Financial Statements, Accounting & Audit"],["NexAgent","AI Agent Platform"],["NexGen Chat","AI Chat Platform"],["Ghana Digital Health","Health AI Platform"],["NexGen Social","AI Social Network"],["MedCRM","Medical CRM Platform"],["NexGen Sense","Sensor AI & Predictive Maintenance"]].map(function(x,i){return{name:x[0],tag:x[1],desc:'',url:'',source:i<10?'console':'home'}});
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+function render(apps){
+  grid.textContent='';
+  apps.forEach(function(a){
+    var card=el('article','card app-card reveal in'),top=el('div','app-top'),h=el('h3',null,a.name);
+    top.appendChild(h);top.appendChild(el('span','app-src',a.source==='console'?'In the Console':'Live product'));
+    card.appendChild(top);card.appendChild(el('div','app-tag',a.tag));
+    var live=el('div','app-live');live.appendChild(el('i'));live.appendChild(document.createTextNode('Live'));card.appendChild(live);
+    if(a.desc)card.appendChild(el('p',null,a.desc));else card.appendChild(el('p'));
+    var l=el('a','app-open',a.url?'Open '+a.name+' \u2197':'Open in the Console \u2197');
+    l.href=a.url||'/console#enterprise';l.target='_blank';l.rel='noopener';card.appendChild(l);
+    grid.appendChild(card);
+  });
+}
+render(FALLBACK);
+fetch('/api/console/apps').then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){if(d&&d.apps&&d.apps.length)render(d.apps)}).catch(function(){});
+})();
+</script>
 </body>
 </html>
