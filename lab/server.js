@@ -6739,7 +6739,7 @@ app.post('/api/ml/training-jobs/:id/terminate-gpu', authenticate, async (req, re
 
 const SUPABASE_URL = 'https://qimznxxpmnwvnumamqfx.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_8ozrgPtY6Vb1RHopk0HNxg_w8aUc5FJ';   // ⚠ get from Supabase → Settings → API Keys — must match console.html's SKEY exactly
-const PLAN_KEY_LIMITS = { free:1, flash:3, pro:10, ultra:-1, enterprise:-1 };   // -1 = unlimited
+const PLAN_KEY_LIMITS = { free:1, flash:3, pro:20, max:-1, ultra:-1, enterprise:-1 };   // -1 = unlimited
 
 async function verifySupabaseUser(accessToken) {
   try {
