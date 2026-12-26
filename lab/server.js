@@ -9663,6 +9663,30 @@ app.get('/pricing', (req, res) => {
 });
 
 app.get('/home', (req, res) => res.sendFile(HOME_PAGE));   // the Corverxis home page, also shown in the Console's Home tab
+// The Console's own tab list (key, icon, label, description, group), read from console.html so the home page's "Start in the Console"
+// list always matches the Console. Only tabs that carry a data-desc attribute are listed.
+let _consoleTabsCache = null;
+app.get('/api/console/tabs', (req, res) => {
+  try {
+    if (!_consoleTabsCache) {
+      const html = require('fs').readFileSync(path.join(__dirname, 'static', 'console.html'), 'utf8');
+      const navStart = html.indexOf('id="nxNav"'), navEnd = html.indexOf('class="nx-navfoot"', navStart);
+      const nav = navStart >= 0 && navEnd > navStart ? html.slice(navStart, navEnd) : '';
+      const dec = t => t.replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(+n)).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+      const tabs = []; let group = '';
+      const re = /<div class="nx-grp">([^<]*)<\/div>|<button class="main-tab[^"]*" onclick="mainTab\('([a-z]+)',this\)"([^>]*)>([\s\S]*?)<\/button>/g;
+      let m;
+      while ((m = re.exec(nav))) {
+        if (m[1] !== undefined) { group = dec(m[1]); continue; }
+        const d = /data-desc="([^"]*)"/.exec(m[3]); if (!d) continue;
+        const label = dec(m[4]).trim(); const sp = label.indexOf(' ');
+        tabs.push({ key: m[2], icon: label.slice(0, sp), label: label.slice(sp + 1), desc: dec(d[1]), group });
+      }
+      _consoleTabsCache = tabs;
+    }
+    res.set('Cache-Control', 'public, max-age=300').json({ tabs: _consoleTabsCache });
+  } catch (e) { res.status(500).json({ error: 'Could not read the Console tab list.' }); }
+});
 app.get('/console', (req, res) => res.sendFile(path.join(__dirname, 'static', 'console.html')));
 
 // ── Lab SPA catch-all ─────────────────────────────────────────────────────────
