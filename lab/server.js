@@ -9666,6 +9666,39 @@ app.get('/home', (req, res) => res.sendFile(HOME_PAGE));   // the Corverxis home
 // The Console's own tab list (key, icon, label, description, group), read from console.html so the home page's "Start in the Console"
 // list always matches the Console. Only tabs that carry a data-desc attribute are listed.
 let _consoleTabsCache = null, _consolePlansCache = [];
+// ── NexgenBOT: answers questions from an index of our own pages and guides ──────────────────────────────────
+// Index and retrieval live in nexgenbot.js (in memory; rebuilt at start-up). NexGen Flash writes the answer from the retrieved
+// passages. Without an inference endpoint it returns the matching passages. Unanswered questions go to the log as [nexgenbot:unanswered].
+const nexgenBot = require('./nexgenbot').create({
+  staticDir: path.join(__dirname, 'static'), productDir: path.join(__dirname, '..', 'product'), kbDir: path.join(__dirname, 'kb'),
+  callModel: async (system, messages) => {
+    const url = process.env.NEXGEN_FLASH_INFERENCE_URL;
+    if (!url) return null;
+    const r = await callInferenceUrl(url, { model: 'nexgen-flash-v1', messages: [{ role: 'system', content: system }, ...messages], max_tokens: 400, temperature: 0.2 });
+    if (!r.ok) throw new Error('inference ' + r.status);
+    const t = r.data && r.data.choices && r.data.choices[0] && r.data.choices[0].message && r.data.choices[0].message.content;
+    return t ? String(t).replace(/<think>[\s\S]*?<\/think>/gi, '').trim() || null : null;
+  },
+});
+const nexgenBotLimit = require('./nexgenbot').limiter(20, 10 * 60 * 1000);
+async function nexgenBotHandler(req, res) {
+  try {
+    const q = req.body && req.body.question;
+    if (typeof q !== 'string') return res.status(400).json({ error: 'Send { "question": "..." }.' });
+    if (safety.riskFlag(q)) return res.json({ answer: safety.REFUSAL_TEXT, sources: [], answered: false });
+    const r = await nexgenBot.ask(q, req.body.history);
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json({ answer: r.answer, sources: r.sources, answered: r.answered });
+  } catch (e) { console.error('[nexgenbot]', e.message); res.status(500).json({ error: 'NexgenBOT could not answer right now.' }); }
+}
+app.post('/api/nexgenbot/ask', nexgenBotLimit, nexgenBotHandler);                 // the website widget (no sign-in, rate limited)
+app.post('/v1/nexgenbot/ask', requireApiKey, nexgenBotHandler);                    // other apps, with an API key
+app.post('/api/nexgenbot/search', nexgenBotLimit, (req, res) => {                  // retrieval only: the matching passages, no model
+  const q = req.body && typeof req.body.question === 'string' ? req.body.question.slice(0, 500) : '';
+  res.json({ results: nexgenBot.search(q, 5).map(r => ({ title: r.c.title, url: r.c.url, text: r.c.text, score: Math.round(r.s * 100) / 100 })) });
+});
+app.get('/api/nexgenbot/status', (req, res) => res.json(nexgenBot.stats()));
+
 app.get('/api/console/tabs', (req, res) => {
   try {
     if (!_consoleTabsCache) {

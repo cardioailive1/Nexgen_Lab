@@ -18501,4 +18501,5 @@ var csLoaded=false;
 function csLoad(){if(csLoaded)return;csLoaded=true;
 fetch('/api/console/tabs',{credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){if(!d.tabs||!d.tabs.length)throw 0;csRender(d.tabs);csPlans(d.plans&&d.plans.length?d.plans:CS_PLANS_FALLBACK)}).catch(function(){csLoaded=false;csRender(CS_FALLBACK);csPlans(CS_PLANS_FALLBACK)})}
 function openConsoleStart(){csLoad();document.getElementById('consoleStartModal').classList.add('open')}function closeConsoleStart(){document.getElementById('consoleStartModal').classList.remove('open')}document.addEventListener('keydown',function(e){if(e.key==='Escape')closeConsoleStart()});</script>
+<script src="/nexgenbot-widget.js" defer></script>
 </body></html>
