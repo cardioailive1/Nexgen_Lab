@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { chunkText } = require('./knowledge');
 
-const STOP = new Set('a an the and or of to in on for with is are was were be been it its this that these those do does did can could should would will how what which who when where why i you we they my your our me us at by from as if not no yes about into than then so but also any much many have there get give tell show let make use using today now current currently'.split(' '));
+const STOP = new Set('a an the and or of to in on for with is are was were be been it its this that these those do does did can could should would will how what which who when where why i you we they my your our me us at by from as if not no yes about into than then so but also any much many have there get give tell show let make use using today now current currently company companies'.split(' '));
 const SYN = { cost: 'price', pricing: 'price', pay: 'price', paid: 'price', subscription: 'plan', subscribe: 'plan', industry: 'sector', vertical: 'sector', verticals: 'sector', sectors: 'sector', login: 'account', signin: 'account', password: 'account', trial: 'free' };
 const stem = w => { if (w.length > 4 && w.endsWith('ies')) w = w.slice(0, -3) + 'y'; else if (w.length > 4 && w.endsWith('s') && !w.endsWith('ss')) w = w.slice(0, -1); return SYN[w] || w; };
 const tok = s => String(s || '').toLowerCase().replace(/[^a-z0-9$.+]+/g, ' ').split(' ').map(w => w.replace(/^[.+]+|[.+]+$/g, '')).filter(w => w && !STOP.has(w)).map(stem);
