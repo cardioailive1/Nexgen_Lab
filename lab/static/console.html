@@ -2194,7 +2194,7 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
             <div class="ent-stat"><div class="ent-stat-v">60+</div><div class="ent-stat-l">Templates</div></div>
             <div class="ent-stat"><div class="ent-stat-v">6</div><div class="ent-stat-l">Modules</div></div>
           </div>
-          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenlife')" style="border-color:rgba(0,229,160,.3);color:#00E5A0">Sign up at corverxis.com &#8599;</button>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenlife')" style="border-color:rgba(0,229,160,.3);color:#00E5A0">Open NexGenLife &#8599;</button>
         </div>
       </div>
 
@@ -2261,6 +2261,39 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
             <div class="ent-stat"><div class="ent-stat-v">Ultra</div><div class="ent-stat-l">Model</div></div>
           </div>
           <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenstudy')" style="border-color:rgba(255,138,91,.3);color:#FF8A5B">Open NexGen Study &#8599;</button>
+        </div>
+      </div>
+
+      <!-- NexGenLegal -->
+      <div class="ent-card" onclick="entRequest('nexgenlegal')" style="border-color:rgba(124,140,255,.2)">
+        <div class="ent-card-top" style="background:linear-gradient(135deg,rgba(124,140,255,.1),rgba(124,140,255,.03))">
+          <div class="ent-icon" style="background:rgba(124,140,255,.15);border:1px solid rgba(124,140,255,.25)">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3v18M6 21h12M5 7h14" stroke="#7C8CFF" stroke-width="1.6" stroke-linecap="round"/><path d="M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z" stroke="#7C8CFF" stroke-width="1.6" stroke-linejoin="round" fill="rgba(124,140,255,.1)"/></svg>
+          </div>
+          <div>
+            <div class="ent-name">NexGenLegal</div>
+            <div class="ent-sub">Legal &amp; Government Documentation</div>
+          </div>
+          <span class="ent-badge" style="background:rgba(0,232,122,.1);border:1px solid rgba(0,232,122,.22);color:#00E87A">LIVE</span>
+        </div>
+        <div class="ent-body">
+          <p class="ent-desc">An AI drafting platform for legal and government documents, for lawyers, law firms, legal departments and public bodies. Drafts are an aid and should be reviewed by a qualified legal professional.</p>
+          <div class="ent-pills">
+            <span class="ent-pill" style="border-color:rgba(124,140,255,.25);color:#7C8CFF">Court &amp; Litigation</span>
+            <span class="ent-pill" style="border-color:rgba(124,140,255,.25);color:#7C8CFF">Contracts &amp; Agreements</span>
+            <span class="ent-pill" style="border-color:rgba(124,140,255,.25);color:#7C8CFF">Government &amp; Executive</span>
+            <span class="ent-pill" style="border-color:rgba(124,140,255,.25);color:#7C8CFF">Legislative Drafting</span>
+            <span class="ent-pill" style="border-color:rgba(124,140,255,.25);color:#7C8CFF">International &amp; Treaty Law</span>
+            <span class="ent-pill" style="border-color:rgba(124,140,255,.25);color:#7C8CFF">Clause Library</span>
+          </div>
+        </div>
+        <div class="ent-footer">
+          <div class="ent-stats">
+            <div class="ent-stat"><div class="ent-stat-v">5</div><div class="ent-stat-l">Modules</div></div>
+            <div class="ent-stat"><div class="ent-stat-v">4</div><div class="ent-stat-l">Plans</div></div>
+            <div class="ent-stat"><div class="ent-stat-v">Draft</div><div class="ent-stat-l">Aid Only</div></div>
+          </div>
+          <button class="ent-cta" onclick="event.stopPropagation();entRequest('nexgenlegal')" style="border-color:rgba(124,140,255,.3);color:#7C8CFF">Open NexGenLegal &#8599;</button>
         </div>
       </div>
 
@@ -3737,8 +3770,8 @@ function nxShowProposals(msgEl,props){
 }
 
 // ── Usage allowance chip (5-hour + weekly windows of the active organization's plan)
-var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI',nexgenstudy:'NexGen Study'};
-var ENT_LINKS={nexagent:'https://nexgen-ai-9wlr.onrender.com/',nexgenstudy:'https://nexgenaistudy.com/'};
+var ENT_APPS={nexchat:'NexChat',nexagent:'NexAgent',nexcloud:'NexCloud','nexarion-ai':'Nexarion AI','nexgen-api-keys':'NexGen API Keys',nexgenlife:'NexGenLife',cliniqai:'CliniqAI',nexgenstudy:'NexGen Study',nexgenlegal:'NexGenLegal'};
+var ENT_LINKS={nexagent:'https://nexgen-ai-9wlr.onrender.com/',nexgenstudy:'https://nexgenaistudy.com/',nexgenlife:'https://nexgenailife.com/',nexgenlegal:'https://nexgenailegal.com/'};
 function entRequest(slug){
   // NexAgent Studio opens the studio itself; the other enterprise applications are signed up for on the Corverxis platform site.
   window.open(ENT_LINKS[slug]||'https://corverxis.com','_blank','noopener');
