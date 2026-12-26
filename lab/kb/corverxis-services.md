@@ -52,3 +52,6 @@ A life sciences platform covering regulatory submissions, clinical trials and qu
 
 ## NexGenLegal
 Legal and government documentation: drafting for lawyers and public bodies. Open it at https://nexgenailegal.com/.
+
+## NexGen Finance
+AI-powered financial statements, accounting and audit support, market analysis and trading intelligence in one workspace, powered by NexGen Ultra. It covers financial statements, accounting, audit, market analysis, a trading agent, algorithmic trading and high-frequency trading. Outputs are AI-generated drafts to be reviewed by a qualified professional, not accounting, audit, tax or investment advice. Open it at https://nexgen-finance.onrender.com/.
