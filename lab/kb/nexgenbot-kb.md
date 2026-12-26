@@ -34,7 +34,7 @@ Send a POST request to https://nexgenfrontierlab.com/v1/console/chat/completions
 Chat, Code, Organization, Agents, Usage, Analytics, Docs, API Keys, Workbench, Terminal, Live Test and Enterprise, plus Home and Product tabs.
 
 ## Enterprise applications
-Enterprise applications include NexChat Enterprise, NexAgent Studio, NexGen Console, NexCloud, NexGen Study, NexGenLife and NexGenLegal. Open the Enterprise tab in the Console to launch them.
+Enterprise applications include NexChat Enterprise, NexAgent Studio, NexCloud, NexGen Study, NexGenLife and NexGenLegal. Open the Enterprise tab in the Console to launch them.
 
 ## Safety
 Requests are screened before they are answered. Prompt-injection text in documents is wrapped as untrusted. Personal data can be masked. Agent actions can require approval. Each organization is isolated. PROOF is a 17-case safety regression suite in the Frontier Lab. Not everything is finished; the product page lists what is not.
@@ -57,5 +57,5 @@ Corverxis builds AI models and enterprise applications for every vertical, inclu
 ## Compliance and certifications
 This guide does not state any compliance certification. For questions about HIPAA, SOC 2, data residency or security reviews, email support@corverxis.com.
 
-## Passwords and accounts
-For help with a password, sign-in or account problem, email support@corverxis.com.
+## Account problems
+To reset a password, use Forgot password on the Console sign-in screen. For any other account problem, email support@corverxis.com.

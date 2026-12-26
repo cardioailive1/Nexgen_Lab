@@ -7,8 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const { chunkText } = require('./knowledge');
 
-const STOP = new Set('a an the and or of to in on for with is are was were be been it its this that these those do does did can could should would will how what which who when where why i you we they my your our me us at by from as if not no yes about into than then so but also any much many have there get give tell show let make use using today now current currently company companies best good top'.split(' '));
-const SYN = { cost: 'price', pricing: 'price', pay: 'price', paid: 'price', subscription: 'plan', subscribe: 'plan', industry: 'sector', vertical: 'sector', verticals: 'sector', sectors: 'sector', login: 'account', signin: 'account', password: 'account', trial: 'free' };
+const STOP = new Set('a an the and or of to in on for with is are was were be been it its this that these those do does did can could should would will how what which who when where why i you we they my your our me us at by from as if not no yes about into than then so but also any much many have there get give tell show let make use using today now current currently company companies best good top explain describe'.split(' '));
+const SYN = { cost: 'price', pricing: 'price', pay: 'price', paid: 'price', subscription: 'plan', subscribe: 'plan', industry: 'sector', vertical: 'sector', verticals: 'sector', sectors: 'sector', login: 'account', signin: 'account', trial: 'free' };
 const stem = w => { if (w.length > 4 && w.endsWith('ies')) w = w.slice(0, -3) + 'y'; else if (w.length > 4 && w.endsWith('s') && !w.endsWith('ss')) w = w.slice(0, -1); return SYN[w] || w; };
 const tok = s => String(s || '').toLowerCase().replace(/[^a-z0-9$.+]+/g, ' ').split(' ').map(w => w.replace(/^[.+]+|[.+]+$/g, '')).filter(w => w && !STOP.has(w)).map(stem);
 
@@ -46,7 +46,7 @@ function create({ staticDir, productDir, kbDir, callModel, log = console }) {
           for (const c of chunkText(part, 900, 120)) {
             if (c.length < 60) continue;
             const body = head && !c.startsWith('## ') ? head + '. ' + c : c;
-            out.push({ id: src.id + '#' + (n++), source: src.id, title: src.title, url: src.url, text: body, t: tok(body) });
+            out.push({ id: src.id + '#' + (n++), source: src.id, title: src.title, url: src.url, text: body, t: tok(body), head: head ? tok(head) : null });
           }
         }
         if (src.first) break;       // first file that exists wins (built copy, else the repo copy)
@@ -71,6 +71,7 @@ function create({ staticDir, productDir, kbDir, callModel, log = console }) {
         const idf = Math.log(1 + (N - (df.get(w) || 0) + 0.5) / ((df.get(w) || 0) + 0.5));
         s += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * c.t.length / avgLen));
       }
+      if (c.head) { const hs = new Set(c.head); s += 3 * q.filter(w => hs.has(w)).length / q.length; }   // a question that names the section's heading
       if (c.source === 'kb') s *= 1.25;           // the curated guide beats raw page text
       if (hit) scored.push({ c, s, hit, cov: hit / q.length });
     }
