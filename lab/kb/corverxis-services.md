@@ -41,9 +41,6 @@ An AI communication platform with a knowledge base, single sign-on and audit tra
 ## NexAgent Studio
 Multi-agent orchestration with visual workflows.
 
-## NexGen Console
-The developer workbench: chat, code, API keys and training. Open it at /console.
-
 ## NexCloud
 AI cloud infrastructure with managed inference and vector databases.
 
@@ -55,6 +52,3 @@ A life sciences platform covering regulatory submissions, clinical trials and qu
 
 ## NexGenLegal
 Legal and government documentation: drafting for lawyers and public bodies. Open it at https://nexgenailegal.com/.
-
-## Start a project
-To start building, open the Console at /console. For a custom project with the Corverxis team, email support@corverxis.com.
