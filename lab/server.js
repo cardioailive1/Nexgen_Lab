@@ -2278,7 +2278,7 @@ function extractRecommendation(recLine) {
 const SEED_ENDPOINTS = [
   {
     id:'ep-chat-001', name:'Chat Completions', method:'POST', path:'/v1/chat/completions', version:'v1',
-    description:'Create a chat completion. OpenAI-compatible. Supports streaming via the stream parameter.',
+    description:'Create a chat completion. Supports streaming via the stream parameter.',
     auth:'api_key', status:'active',
     requestSchema:{ type:'object', required:['model','messages'],
       properties:{ model:{type:'string',example:'nexgen-flash-v1'},
