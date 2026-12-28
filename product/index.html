@@ -467,6 +467,21 @@ footer a:hover{color:var(--accent)}
   </div>
 </section>
 
+<!-- CASE LAW CONNECTOR -->
+<section id="caselaw">
+  <div class="wrap">
+    <span class="eyebrow reveal">Case-law connector</span>
+    <h2 class="title reveal">Case law, <em>checked against the source.</em></h2>
+    <p class="lead reveal">Connect NexGen models to CourtListener, the Free Law Project's database of US court records. The model can search, check a citation and read a case, and it links the source for every case it names.</p>
+    <div class="grid g3">
+      <article class="card reveal"><h3>What it does</h3><p>Searches opinions, dockets, filings and oral arguments by keyword, court and date. Checks whether a citation is real and which case it points to. Reads a case by its ID, with the opening of the opinion text. Every case links to its CourtListener page.</p></article>
+      <article class="card reveal"><h3>What it does not include</h3><p>PACER data, judge data, alerts, bulk analysis and memos. Oral arguments can be searched, but there are no transcripts.</p></article>
+      <article class="card reveal"><h3>How to use it</h3><p>Available on paid plans. In the Console, switch on <b>Case law</b> in Chat. In the API, send <code>courtlistener: true</code>. In an agent, add the tool <code>builtin:courtlistener</code>. Any MCP client can connect to <code>/mcp/courtlistener</code> with a NexGen API key.</p></article>
+    </div>
+    <p class="note">NexGen connects to CourtListener for you, so you do not need a CourtListener account or token. This is research help, not legal advice. Check results against the linked source.</p>
+  </div>
+</section>
+
 <!-- ENTERPRISE APPLICATIONS -->
 <section id="apps">
   <div class="wrap">
@@ -562,6 +577,7 @@ footer a:hover{color:var(--accent)}
     <span class="eyebrow reveal">FAQ</span>
     <h2 class="title reveal">Straight answers.</h2>
     <div class="faq" id="faq-list">
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Can NexGen models look up case law?</button><div><p>Yes, on paid plans. The case-law connector uses CourtListener to search opinions, dockets, filings and oral arguments, check citations and read cases, and it links the source for each case. It does not include PACER data, judge data, alerts, bulk analysis or memos, and oral arguments have no transcripts. NexGen connects to CourtListener for you, so you do not need your own account. It is research help, not legal advice.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Which models has Corverxis trained?</button><div><p>NexGen Flash, Pro and Ultra are fine-tunes of open-weight base models. Flash and Pro are available in the Console, and Ultra hosting is coming soon. Axiom Seed, our 1B proof model, is trained on demo data only. Axiom Core and Axiom Apex are designs that have not been trained yet.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">What is NexGen Pro?</button><div><p>NexGen Pro is a fine-tuned model tier from Corverxis Technologies, available in the Console and through the API. It is the stronger of the two hosted tiers, next to NexGen Flash.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">What is the status of Axiom Core?</button><div><p>Axiom Core is a design with 102.8B total and 5.3B active parameters, planned to train on 110B tokens. It has not been trained yet.</p></div></div>
