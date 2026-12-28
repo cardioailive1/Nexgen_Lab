@@ -1,7 +1,7 @@
 # NexGen Console quick answers
 
 ## What is NexGen
-NexGen is a family of fine-tuned models by Corverxis Technologies: NexGen Flash, NexGen Pro and NexGen Ultra. A safety layer screens every request. Corverxis also builds Axiom, its own multimodal mixture-of-experts series trained from scratch.
+NexGen is a family of fine-tuned models by Corverxis Technologies: NexGen Flash, NexGen Pro and NexGen Ultra. A safety layer screens every request. NexGen Flash, Pro and Ultra are fine-tunes of open-weight base models and are not proprietary Corverxis models. Axiom is the only Corverxis proprietary model series: its own multimodal mixture-of-experts design, trained from scratch.
 
 ## Which models can I use today
 Flash and Pro are available in the Console. NexGen Ultra hosting is coming soon. The Max and Ultra plans include Ultra when it launches.
