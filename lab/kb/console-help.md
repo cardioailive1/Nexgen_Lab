@@ -48,3 +48,6 @@ Open the Docs tab in the Console for API documentation and guides. The product p
 
 ## I need help
 Email support@corverxis.com.
+
+## Case law (CourtListener)
+Case-law search is a connector built on CourtListener, the free legal database from the Free Law Project. It lets NexGen Flash, Pro and Ultra search US court opinions, dockets and filings, check whether a citation is real, and read a case. It is available on paid plans. In the Console, open Chat and switch on Case law. In the API, send courtlistener: true in the /v1/chat/completions request. An agent can use it by adding the tool id builtin:courtlistener to its tool_ids. It is also an MCP server at /mcp/courtlistener that any MCP client can use with a NexGen API key. It is research help and not legal advice, and results should be checked against the linked source. If it says case-law search is not set up, the server administrator has not added the CourtListener token yet.

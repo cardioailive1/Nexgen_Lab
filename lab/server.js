@@ -22,6 +22,7 @@ const limits        = require('./limits');       // plan limits: rate, concurren
 const structured    = require('./structured');   // tool calling + JSON output
 const thinkingMode = require('./thinking');
 const marketdata = require('./marketdata');
+const courtlistener = require('./courtlistener');   // CourtListener case-law tools: MCP endpoint, chat flag, agent tool
 const githubIntegration = require('./github-integration');   // GitHub tools for agents + nexgen.yaml sync
 const cookieParser  = require('cookie-parser');
 const bcrypt        = require('bcryptjs');
@@ -3086,6 +3087,7 @@ app.get('/v1/models', requireApiKey, async (req, res) => {
         json_output:           { json_object: true, json_schema: true, validated: true },
         knowledge_bases:       true,
         web_search:            'paid plans (needs BRAVE_API_KEY on the server)',
+        case_law:              'paid plans: send courtlistener: true. Also an MCP server at /mcp/courtlistener (needs COURTLISTENER_TOKEN on the server)',
       },
     })),
   });
@@ -8173,6 +8175,7 @@ const toDeployment = d => ({
 });
 
 githubIntegration.register(app, { prisma, authenticateCustomer, requireOrgMembership, roleAtLeast });
+courtlistener.register(app, { requireApiKey });
 
 
 // ── Knowledge bases ───────────────────────────────────────────────────────────
@@ -8191,7 +8194,8 @@ async function cleanAgentKnowledge(orgId, body) {
   if (body.tool_ids !== undefined) {
     const ids = Array.isArray(body.tool_ids) ? [...new Set(body.tool_ids.map(String))].slice(0, 10) : null;
     if (!ids) return { error: 'tool_ids must be a list.' };
-    if (ids.length) { const rows = await prisma.agentTool.findMany({ where:{ id:{ in: ids }, organizationId: orgId }, select:{ id:true } }); if (rows.length !== ids.length) return { error: 'One of the tools was not found in this organization.' }; }
+    const customIds = ids.filter(x => x !== courtlistener.BUILTIN_ID);   // the built-in CourtListener tool is not a database row
+    if (customIds.length) { const rows = await prisma.agentTool.findMany({ where:{ id:{ in: customIds }, organizationId: orgId }, select:{ id:true } }); if (rows.length !== customIds.length) return { error: 'One of the tools was not found in this organization.' }; }
     out.toolIds = ids;
   }
   if (body.web_search !== undefined) out.webSearch = !!body.web_search;
@@ -9151,6 +9155,8 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     let resolved, deploymentRow = null, requestBody = { ...req.body }, costTier = keyRow.planAtCreation, kbIdsForChat = [], agentToolRows = [], agentWebSearch = false, agentWantsWeb = false, toolAgentRef = null;
     delete requestBody.session_id;   // internal routing field, never forwarded upstream
     const chatWebSearch = req.body.web_search === true; delete requestBody.web_search;
+    const chatCourt = req.body.courtlistener === true; delete requestBody.courtlistener;
+    let agentCourt = false;
     delete requestBody.organization_id;
     delete requestBody.knowledge_base;
     // The routing layer returns one complete JSON reply. Upstream SSE cannot be parsed by callInferenceUrl
@@ -9200,7 +9206,9 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (resolved.servedByTier) requestBody.model = `nexgen-${resolved.servedByTier}-v1`;
       }
       kbIdsForChat = Array.isArray(agent.knowledgeBaseIds) ? agent.knowledgeBaseIds : [];
-      agentToolRows = Array.isArray(agent.toolIds) && agent.toolIds.length ? await prisma.agentTool.findMany({ where:{ id:{ in: agent.toolIds }, organizationId: keyRow.organizationId } }) : [];
+      agentCourt = Array.isArray(agent.toolIds) && agent.toolIds.includes(courtlistener.BUILTIN_ID);
+      const agentToolIds = Array.isArray(agent.toolIds) ? agent.toolIds.filter(x => x !== courtlistener.BUILTIN_ID) : [];
+      agentToolRows = agentToolIds.length ? await prisma.agentTool.findMany({ where:{ id:{ in: agentToolIds }, organizationId: keyRow.organizationId } }) : [];
       agentWantsWeb = !!agent.webSearch;
       agentWebSearch = !!agent.webSearch && !!process.env.BRAVE_API_KEY;
       agentForGithub = agent; toolAgentRef = { id: agent.id, name: agent.name };
@@ -9357,10 +9365,23 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       } else if (chatWebSearch) agentWebSearch = true;
       if (agentWebSearch) requestBody.system = ((requestBody.system || '') + '\n\nYou can search the web with the web_search tool. Use it for current or recent information, and cite the source URLs you used. Today is ' + new Date().toISOString().slice(0, 10) + '.').trim();
     }
+    // CourtListener case law (any tier). The server holds the token; paid plans only when a caller asks for it directly.
+    let useCourt = false;
+    if (chatCourt || agentCourt) {
+      if (!courtlistener.configured()) {
+        if (chatCourt) return res.status(503).json({ error: 'Case-law search is not set up on this server yet. An admin needs to set COURTLISTENER_TOKEN.', code: 'courtlistener_unavailable' });
+        requestBody.system = ((requestBody.system || '') + '\n\nCase-law lookup is switched on for you but is not available right now. If the user needs a case or citation checked, say plainly that you cannot check it and do not guess.').trim();
+      } else if (chatCourt && keyRow.planAtCreation === 'free') {
+        return res.status(403).json({ error: 'Case-law search is available on paid plans. Upgrade your plan to use it.', code: 'tier_not_allowed', plan: 'free' });
+      } else {
+        useCourt = true;
+        requestBody.system = ((requestBody.system || '') + '\n\n' + courtlistener.INSTRUCTIONS).trim();
+      }
+    }
 
     // ── Fit the conversation into the model's window (shared tiers only; a dedicated endpoint or custom URL has its own limit).
     if (resolved && !resolved.dedicated && resolved.servedByTier) {
-      const fit = fitContext(requestBody, { reserve: (agentToolRows.length || agentWebSearch) ? 700 : 0 });
+      const fit = fitContext(requestBody, { reserve: (agentToolRows.length || agentWebSearch || useCourt) ? 900 : 0 });
       if (!fit.ok) {
         return res.status(400).json({ error: `This message is too long for the model's ${NEXGEN_CONTEXT_TOKENS.toLocaleString('en-US')}-token window once the system prompt and any reference material are included. Shorten it, or start a new chat.`, code: 'context_too_long' });
       }
@@ -9379,7 +9400,7 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // Not combined with tool calling / JSON output (the reasoning would break the JSON), so those requests answer without it.
     let thinkInfo = thinkingMode.parse(requestBody, requestBody.max_tokens);
     delete requestBody.thinking;
-    if (thinkInfo && !thinkInfo.unavailable && (structuredPlan || agentToolRows.length || agentWebSearch || (agentForGithub && agentForGithub.githubConnectionId))) thinkInfo = { budget: 0, unavailable: 'Extended thinking is not combined with tools or JSON output; this request was answered without it.' };
+    if (thinkInfo && !thinkInfo.unavailable && (structuredPlan || agentToolRows.length || agentWebSearch || useCourt || (agentForGithub && agentForGithub.githubConnectionId))) thinkInfo = { budget: 0, unavailable: 'Extended thinking is not combined with tools or JSON output; this request was answered without it.' };
     if (thinkInfo && !thinkInfo.unavailable) requestBody.system = ((requestBody.system || '') + '\n\n' + thinkingMode.instruction(thinkInfo.budget)).trim();
 
     // ── GitHub: an agent linked to a connection can read (and, if allowed, open PRs in) the org's repos.
@@ -9403,10 +9424,10 @@ app.post('/v1/console/chat/completions', async (req, res) => {
       if (ghConn) {
         if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with GitHub access yet.' });
         result = await githubIntegration.runAgentLoop({ structured, conn: ghConn, agent: agentForGithub, orgId: keyRow.organizationId, requestBody, prisma, call: b => upstream(b) });
-      } else if (agentToolRows.length || agentWebSearch) {
+      } else if (agentToolRows.length || agentWebSearch || useCourt) {
         if (requestBody.stream) return res.status(400).json({ error: 'Streaming is not supported for agents with tools yet.' });
         const toolAudit = [];
-        try { result = await agentTools.runToolLoop({ structured, tools: agentToolRows.map(loadAgentTool), webSearch: agentWebSearch, requestBody, call: b => upstream(b), audit: toolAudit }); }
+        try { result = await agentTools.runToolLoop({ structured, tools: agentToolRows.map(loadAgentTool), webSearch: agentWebSearch, extra: useCourt ? courtlistener.loopTools() : [], requestBody, call: b => upstream(b), audit: toolAudit }); }
         finally {
           if (toolAudit.length) prisma.agentToolAudit.createMany({ data: toolAudit.map(a => ({ organizationId: keyRow.organizationId, agentId: toolAgentRef && toolAgentRef.id, agentName: toolAgentRef && toolAgentRef.name, ...a })) }).catch(e => console.error('Tool audit failed:', e.message));
         }

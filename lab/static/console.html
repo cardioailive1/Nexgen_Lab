@@ -1319,6 +1319,7 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
         <div class="togrow"><span class="toglbl">Markdown rendering</span><button class="tog on" id="togMD" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl" title="The model puts pages, documents and code in a side panel you can preview, copy, download and save">Artifacts</span><button class="tog on" id="togArt" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl" title="Lets the model search the web for current information (paid plans). Replies are not streamed while it is on.">Web search</span><button class="tog" id="togWeb" onclick="this.classList.toggle('on')"></button></div>
+        <div class="togrow"><span class="toglbl" title="Lets the model search US court opinions and check citations on CourtListener (paid plans). Replies are not streamed while it is on.">Case law</span><button class="tog" id="togCourt" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Show token count</span><button class="tog on" id="togTok" onclick="this.classList.toggle('on')"></button></div>
         <div class="togrow"><span class="toglbl">Auto-save chats</span><button class="tog on" id="togSave" onclick="this.classList.toggle('on')"></button></div>
       </div>
@@ -2572,6 +2573,8 @@ async function callAPI(tab,text,img,key){
   var _agent=nxSelectedAgent();
   if(_agent)body.deployment=_agent.slug;
   var _webEl=document.getElementById('togWeb');
+  var _courtEl=document.getElementById('togCourt');
+  if(_courtEl&&_courtEl.classList.contains('on')){body.courtlistener=true;body.stream=false;stream=false;}
   if(_webEl&&_webEl.classList.contains('on')){body.web_search=true;body.stream=false;stream=false;}   // the agent's own prompt, settings and model are used by the server
   if(mode==='json')body.system=(sys?sys+'\n\n':'')+'Respond ONLY with valid JSON, no markdown.';
   if(mode==='thinking'){body.thinking={type:'enabled',budget_tokens:8000};body.temperature=1;delete body.top_p;}
