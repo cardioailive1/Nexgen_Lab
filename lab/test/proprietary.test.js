@@ -1,3 +1,6 @@
+const assert = require('assert'), fs = require('fs'), path = require('path');
+const rd = f => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8');
+const home = rd('lab/static/corverxis-home.html'), product = rd('product/index.html');
 // Only Axiom is labelled Corverxis proprietary; Flash, Pro and Ultra never are.
 {
   const files = ['lab/static/corverxis-home.html', 'product/index.html', 'lab/static/console.html', 'lab/kb/nexgenbot-kb.md', 'lab/kb/corverxis-services.md', 'lab/kb/console-help.md'].map(rd);
