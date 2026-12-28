@@ -35,6 +35,7 @@ a{color:inherit;text-decoration:none}
 .hero-eyebrow{font-family:var(--mono);font-size:11px;color:var(--cyan);letter-spacing:3px;margin-bottom:18px}
 .hero-title{font-size:clamp(32px,5vw,56px);font-weight:700;line-height:1.1;letter-spacing:-1.5px;margin-bottom:16px}
 .hero-title span{color:var(--cyan)}
+.hero-stats{display:flex;justify-content:center;flex-wrap:wrap;gap:34px;margin:0 auto 34px}.hero-stats .stat-num{font-family:var(--mono);font-size:30px;font-weight:700;color:var(--cyan)}.hero-stats .stat-label{font-size:12px;color:var(--text2);margin-top:2px}.hero-stats>div{text-align:center}
 .hero-sub{font-size:17px;color:var(--text2);max-width:560px;margin:0 auto 36px;line-height:1.6;font-weight:300}
 .billing-toggle{display:inline-flex;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:4px;gap:4px;margin-bottom:56px}
 .bt-opt{padding:7px 22px;border-radius:6px;font-size:13px;font-weight:500;color:var(--text2);transition:all .15s;position:relative}
@@ -187,6 +188,7 @@ a{color:inherit;text-decoration:none}
   <div class="hero-eyebrow">CORVERXIS TECHNOLOGIES · NEXGEN LLM</div>
   <h1 class="hero-title">Plans that grow<br>with <span>your ambition</span></h1>
   <p class="hero-sub">Start free. Upgrade when you need more usage. Buy extra credits when you need them — with better value the more you invest.</p>
+<div class="hero-stats"><div><div class="stat-num">3</div><div class="stat-label">Fine-tuned Model Tiers</div></div><div><div class="stat-num">3</div><div class="stat-label">Axiom Model Series</div></div><div><div class="stat-num">21</div><div class="stat-label">Frontier Lab Modules</div></div><div><div class="stat-num">17</div><div class="stat-label">PROOF Safety Cases</div></div></div>
   <div class="billing-toggle">
     <button class="bt-opt active" id="billMonthly" onclick="setBilling('monthly')">Monthly</button>
     <button class="bt-opt" id="billAnnual" onclick="setBilling('annual')">
