@@ -4571,7 +4571,9 @@ async function nxBillingPost(path, body){
   var token=await getSupabaseAccessToken(); if(!token) throw new Error('Your sign-in expired. Please sign in again.');
   var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/billing/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify(body||{})});
   var d=await r.json().catch(function(){return {};});
-  if(!r.ok){var e=new Error(d.error||('Request failed ('+r.status+')'));e.code=d.code;throw e;}
+  if(!r.ok){var e=new Error(d.error||('Request failed ('+r.status+')'));e.code=d.code;
+    console.error('[billing] '+path+' failed ('+r.status+'): '+e.message+(d.stripe_code?' [Stripe code: '+d.stripe_code+']':''));   // the reason, not only the status
+    throw e;}
   return d;
 }
 // ── Paid plans are paid before the Console opens. Someone who chose Pro, Max or Ultra (at sign-up, on the front page or the pricing
