@@ -9559,6 +9559,7 @@ const Stripe = require('stripe');
 const stripeClient = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
+const stripePlans = require('./stripe-plans').register(app, { prisma, stripe: stripeClient, authenticateCustomer, requireOrgMembership, roleAtLeast, logActivity, buildAppUrl });
 const STRIPE_PRICE_TO_PLAN = {
   [process.env.STRIPE_PRICE_FLASH]: 'flash',
   [process.env.STRIPE_PRICE_PRO]: 'pro',
@@ -9622,6 +9623,12 @@ app.post('/api/stripe/webhook', async (req, res) => {
   // don't want a slow Supabase call to cause spurious retries of an event
   // we already understood.
   res.status(200).json({ received: true });
+
+  // Plan subscriptions (Checkout from the Console) are handled by stripe-plans.js.
+  try {
+    const r = await stripePlans.handleEvent(event);
+    if (r.handled) { if (r.ok === false) console.error('Stripe webhook: plan event not applied —', r.reason); else console.log('Stripe webhook: plan event', event.type, JSON.stringify(r)); return; }
+  } catch (err) { console.error('Stripe webhook: plan handler error:', err.message); return; }
 
   if (event.type === 'checkout.session.completed') {
     try {

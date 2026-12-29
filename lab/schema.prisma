@@ -918,6 +918,10 @@ model Organization {
   industry     String?  @map("industry")
   country      String?  @map("country")
   billingEmail String?  @map("billing_email")
+  stripeCustomerId     String?  @unique @map("stripe_customer_id")        // set when the owner first pays for a plan
+  stripeSubscriptionId String?  @map("stripe_subscription_id")            // the live Pro/Max/Ultra subscription, null on Free
+  planRenewsAt         DateTime? @map("plan_renews_at")
+  planCancelAtPeriodEnd Boolean @default(false) @map("plan_cancel_at_period_end")
   addressLine1 String?  @map("address_line1")
   addressLine2 String?  @map("address_line2")
   city         String?
