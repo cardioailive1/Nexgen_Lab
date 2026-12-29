@@ -23,11 +23,11 @@ const buttonText = (p) => (p.id === 'free' ? 'Start free' : `Choose ${p.name}`);
 
 function planCards(plans) {
   return plans.map((p) => `
-      <article class="plan${p.id === 'max' ? ' pick' : ''}" style="--c:${/^#[0-9a-f]{3,8}$/i.test(p.color || '') ? p.color : '#05D2FD'}">
-        <h3>${esc(p.name)}</h3>
-        <p class="price">${esc(p.price)}<span>${esc(p.per || '')}</span></p>
-        <p class="sub">${p.sub ? esc(p.sub) : '&nbsp;'}</p>
-        <p class="tag">${esc(p.tag || '')}</p>
+      <article class="card plan reveal" style="--c:${/^#[0-9a-f]{3,8}$/i.test(p.color || '') ? p.color : '#05D2FD'}">
+        <span class="pn">${esc(p.name)}</span>
+        <p class="pp">${esc(p.price)}<small>${esc(p.per || '')}</small></p>
+        <p class="ps">${p.sub ? esc(p.sub) : '&nbsp;'}</p>
+        <p class="pt">${esc(p.tag || '')}</p>
         <ul>${(p.items || []).map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
         <a class="btn ${p.id === 'free' ? 'btn-g' : 'btn-p'}" href="${signupHref(p.id)}">${esc(buttonText(p))}</a>
       </article>`).join('');

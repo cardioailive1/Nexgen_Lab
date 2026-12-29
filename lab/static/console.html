@@ -6665,7 +6665,8 @@ function docDLhtml(id){
     var q=new URLSearchParams(window.location.search), pl=q.get('plan');
     window._nxAuthTab = q.get('signin') ? 'in' : 'up';
     if(['pro','max','ultra'].indexOf(pl)>=0){ try{ localStorage.setItem('nx_after_auth_plan', pl); }catch(e){} }
-    if(q.get('signup')||q.get('signin')||pl){ q.delete('signup'); q.delete('signin'); q.delete('plan'); var s=q.toString(); history.replaceState(null,'',window.location.pathname+(s?'?'+s:'')+window.location.hash); }
+    else if(q.get('open')==='usage'){ try{ localStorage.setItem('nx_after_auth_plan', 'credits'); }catch(e){} }
+    if(q.get('signup')||q.get('signin')||pl||q.get('open')){ q.delete('signup'); q.delete('signin'); q.delete('plan'); q.delete('open'); var s=q.toString(); history.replaceState(null,'',window.location.pathname+(s?'?'+s:'')+window.location.hash); }
   })();
   getSB().auth.getSession().then(function(r){
     if(r.data&&r.data.session){ onConsoleSignedIn(r.data.session.user); }
@@ -6704,7 +6705,7 @@ function docDLhtml(id){
     (function(){ var pl=null; try{ pl=localStorage.getItem('nx_after_auth_plan'); localStorage.removeItem('nx_after_auth_plan'); }catch(e){}
       if(!pl) return; var names={pro:'Pro',max:'Max',ultra:'Ultra'};
       setTimeout(function(){ var b=document.querySelector(".main-tab[onclick*=\"mainTab('usage'\"]"); if(b) mainTab('usage', b);
-        try{ toast('Choose Upgrade to '+(names[pl]||pl)+' to finish your plan.','ok'); }catch(e){} }, 900); })();
+        try{ toast(pl==='credits' ? 'Add credits here, under Usage.' : 'Choose Upgrade to '+(names[pl]||pl)+' to finish your plan.','ok'); }catch(e){} }, 900); })();
     var plan = (user.user_metadata&&user.user_metadata.plan)||'free';
     window._consolePlan = plan;
     var name = (user.user_metadata&&user.user_metadata.full_name)

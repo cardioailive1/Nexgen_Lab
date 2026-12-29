@@ -13,181 +13,464 @@
 <script type="application/ld+json"><!--NX_OFFERS_LD--></script>
 <script>
 (function(){var t=null;try{t=localStorage.getItem('nx_theme')}catch(e){}
-if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark'}
+if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark'}
 document.documentElement.setAttribute('data-theme',t)})();
 </script>
 <style>
-:root{--font:-apple-system,BlinkMacSystemFont,'Segoe UI Variable','Segoe UI',Inter,system-ui,Roboto,'Helvetica Neue',Arial,sans-serif;--cyan:#05D2FD;--teal:#068FAF;--steel:#598DA3;--navy:#021830;--r:16px;--max:1180px}
-[data-theme=dark]{--bg:#021830;--bg2:#031f3b;--card:#062644;--line:rgba(5,210,253,.14);--line2:rgba(5,210,253,.28);--text:#EAF6FC;--muted:#93B6C8;--dim:#6E95AA;--accent:#05D2FD;--soft:rgba(5,210,253,.10);--glow:rgba(5,210,253,.22);--ok:#35E0A1;--warn:#FFC163;--nav:rgba(2,24,48,.78)}
-[data-theme=light]{--bg:#F3F8FC;--bg2:#E9F2F8;--card:#FFFFFF;--line:rgba(2,24,48,.10);--line2:rgba(2,24,48,.22);--text:#021830;--muted:#42647A;--dim:#5F7F93;--accent:#027598;--soft:rgba(5,210,253,.16);--glow:rgba(5,210,253,.30);--ok:#0B8A5F;--warn:#9A5B00;--nav:rgba(243,248,252,.85)}
+:root{
+  --font:-apple-system,BlinkMacSystemFont,'Segoe UI Variable','Segoe UI',Inter,system-ui,Roboto,'Helvetica Neue',Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;
+  --cyan:#05D2FD; --teal:#068FAF; --steel:#598DA3; --navy:#021830;
+  --r:16px; --max:1180px;
+}
+[data-theme=dark]{
+  --bg:#021830; --bg2:#031f3b; --card:#062644; --card2:#08305a;
+  --line:rgba(5,210,253,.14); --line2:rgba(5,210,253,.28);
+  --text:#EAF6FC; --muted:#93B6C8; --dim:#6E95AA;
+  --accent:#05D2FD; --accent-ink:#021830; --accent-soft:rgba(5,210,253,.10);
+  --glow:rgba(5,210,253,.22); --shadow:0 20px 60px rgba(0,0,0,.45);
+  --ok:#35E0A1; --warn:#FFC163; --code:#011427; --nav:rgba(2,24,48,.72);
+}
+[data-theme=light]{
+  --bg:#F3F8FC; --bg2:#E9F2F8; --card:#FFFFFF; --card2:#F5FAFD;
+  --line:rgba(2,24,48,.10); --line2:rgba(2,24,48,.22);
+  --text:#021830; --muted:#42647A; --dim:#5F7F93;
+  --accent:#027598; --accent-ink:#021830; --accent-soft:rgba(5,210,253,.16);
+  --glow:rgba(5,210,253,.30); --shadow:0 18px 50px rgba(2,24,48,.12);
+  --ok:#0B8A5F; --warn:#9A5B00; --code:#0A2540; --nav:rgba(243,248,252,.78);
+}
 *{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth;scroll-padding-top:80px}
-body{font-family:var(--font);background:var(--bg);color:var(--text);line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{font-family:var(--font);background:var(--bg);color:var(--text);line-height:1.6;-webkit-font-smoothing:antialiased;transition:background .25s,color .25s;overflow-x:hidden}
 a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 :focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:6px}
 .wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 20px;border-radius:12px;font-weight:650;font-size:14.5px;white-space:nowrap;transition:transform .15s,box-shadow .2s,border-color .2s}
-.btn-p{background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:#021830;box-shadow:0 8px 28px var(--glow)}
-.btn-p:hover{transform:translateY(-2px)}
-.btn-g{border:1px solid var(--line2);background:var(--soft);color:var(--text)}
-.btn-g:hover{border-color:var(--cyan);transform:translateY(-2px)}
-.nav{position:sticky;top:0;z-index:20;background:var(--nav);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
-.nav .wrap{display:flex;align-items:center;gap:18px;height:66px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.12em;font-size:14px}
-.brand svg{width:34px;height:34px}
-.brand small{display:block;font-size:9px;letter-spacing:.24em;color:var(--dim);font-weight:600}
-.links{display:flex;gap:4px;margin-left:auto}
-.links a{padding:8px 12px;border-radius:9px;font-size:13.5px;color:var(--muted)}
-.links a:hover{color:var(--text);background:var(--soft)}
-.nav .btn{padding:9px 16px;font-size:13.5px}
-.tgl{width:38px;height:38px;border-radius:10px;border:1px solid var(--line2);background:var(--soft);display:grid;place-items:center;cursor:pointer}
-.tgl svg{width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:2;stroke-linecap:round}
-[data-theme=dark] .i-moon,[data-theme=light] .i-sun{display:none}
-section{padding:84px 0}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.eyebrow:before{content:"";width:22px;height:2px;background:linear-gradient(90deg,var(--cyan),transparent)}
+h2.title{font-size:clamp(28px,4vw,44px);line-height:1.12;letter-spacing:-.02em;font-weight:750;margin:14px 0 14px;max-width:820px}
+h2.title em{font-style:normal;background:linear-gradient(100deg,var(--cyan),var(--teal) 70%);-webkit-background-clip:text;background-clip:text;color:transparent}
+[data-theme=light] h2.title em{background:linear-gradient(100deg,#027598,#0597bd);-webkit-background-clip:text;background-clip:text}
+.lead{font-size:17px;color:var(--muted);max-width:720px}
+section{padding:96px 0;position:relative}
 .alt{background:var(--bg2);border-block:1px solid var(--line)}
-h1{font-size:clamp(38px,5.8vw,68px);line-height:1.05;letter-spacing:-.03em;font-weight:800;margin:20px 0}
-h1 em,h2 em{font-style:normal;color:var(--accent)}
-h2{font-size:clamp(28px,3.8vw,42px);line-height:1.12;letter-spacing:-.02em;font-weight:760;margin-bottom:12px;max-width:820px}
-.lead{font-size:18px;color:var(--muted);max-width:660px}
-.pill{display:inline-flex;align-items:center;gap:9px;padding:7px 14px;border-radius:99px;border:1px solid var(--line2);background:var(--soft);font-size:13px;color:var(--muted)}
-.pill i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
-.hero{padding-top:96px;padding-bottom:84px;display:grid;grid-template-columns:1.2fr .8fr;gap:48px;align-items:center}
-.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
-.hint{font-size:13px;color:var(--dim);margin-top:14px}
-.orb{max-width:380px;margin-left:auto;width:100%;filter:drop-shadow(0 0 40px var(--glow))}
-.orb .spin{transform-origin:200px 200px;animation:sp 60s linear infinite}
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .7s ease,transform .7s ease}
+.reveal.in{opacity:1;transform:none}
+.nojs .reveal{opacity:1;transform:none}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border-radius:12px;font-weight:650;font-size:14.5px;transition:transform .15s,box-shadow .2s,background .2s,border-color .2s;white-space:nowrap}
+.btn-p{background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:var(--accent-ink);box-shadow:0 8px 28px var(--glow)}
+.btn-p:hover{transform:translateY(-2px);box-shadow:0 12px 36px var(--glow)}
+.btn-g{border:1px solid var(--line2);color:var(--text);background:var(--accent-soft)}
+.btn-g:hover{border-color:var(--cyan);transform:translateY(-2px)}
+
+/* nav */
+.nav{position:fixed;inset:0 0 auto 0;z-index:50;backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);background:var(--nav);border-bottom:1px solid var(--line);transition:background .25s}
+.nav .wrap{display:flex;align-items:center;gap:22px;height:68px}
+.brand{display:flex;align-items:center;gap:11px}
+.brand svg{width:36px;height:36px;flex:none}
+.brand b{display:block;font-size:15px;letter-spacing:.14em;font-weight:800;line-height:1.1}
+.brand small{display:block;font-size:9.5px;letter-spacing:.24em;color:var(--dim);font-weight:600}
+.links{display:flex;gap:4px;margin-left:auto}
+.links a{padding:8px 12px;border-radius:9px;font-size:13.5px;font-weight:550;color:var(--muted);transition:color .15s,background .15s}
+.links a:hover,.links a.on{color:var(--text);background:var(--accent-soft)}
+.tools{display:flex;align-items:center;gap:10px}
+.tgl{width:40px;height:40px;border-radius:11px;border:1px solid var(--line2);display:grid;place-items:center;background:var(--accent-soft);transition:transform .15s,border-color .2s}
+.tgl:hover{border-color:var(--cyan);transform:translateY(-1px)}
+.tgl svg{width:19px;height:19px;stroke:var(--accent);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+[data-theme=dark] .i-sun{display:block}[data-theme=dark] .i-moon{display:none}
+[data-theme=light] .i-sun{display:none}[data-theme=light] .i-moon{display:block}
+.burger{display:none}
+.nav .btn{padding:9px 16px;font-size:13.5px}
+.mmenu{display:none}
+
+/* hero */
+.hero{padding:150px 0 90px;overflow:hidden;min-height:92vh;display:flex;align-items:center}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.9;pointer-events:none}
+.hero:after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 60% 55% at 72% 40%,transparent,var(--bg) 78%),linear-gradient(180deg,transparent 70%,var(--bg));pointer-events:none}
+.hero .wrap{position:relative;z-index:2;display:grid;grid-template-columns:1.15fr .85fr;gap:48px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:9px;padding:7px 14px;border-radius:99px;border:1px solid var(--line2);background:var(--accent-soft);font-size:12.5px;color:var(--muted);font-weight:550}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px rgba(53,224,161,.18)}
+h1{font-size:clamp(40px,6.2vw,76px);line-height:1.04;letter-spacing:-.035em;font-weight:800;margin:22px 0 22px}
+h1 em{font-style:normal;background:linear-gradient(100deg,#05D2FD 10%,#7ae8ff 55%,#068FAF);-webkit-background-clip:text;background-clip:text;color:transparent}
+[data-theme=light] h1 em{background:linear-gradient(100deg,#027598,#05a9d1);-webkit-background-clip:text;background-clip:text}
+.hero p.sub{font-size:19px;color:var(--muted);max-width:600px}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin:32px 0 38px}
+.stats{display:flex;flex-wrap:wrap;gap:34px}
+.stat b{display:block;font-size:30px;font-weight:780;letter-spacing:-.02em;color:var(--text)}
+.stat span{font-size:12.5px;color:var(--dim);letter-spacing:.02em}
+.orb{aspect-ratio:1;max-width:440px;margin-left:auto;width:100%;position:relative}
+.orb svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 40px var(--glow))}
+.float{animation:fl 7s ease-in-out infinite}
+@keyframes fl{50%{transform:translateY(-12px)}}
+.spin{transform-origin:200px 200px;animation:sp 60s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
-.grid{display:grid;gap:18px;margin-top:40px}
-.g3{grid-template-columns:repeat(3,1fr)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
-.card h3{font-size:17px;margin-bottom:6px}
+.chipfloat{position:absolute;padding:9px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line2);box-shadow:var(--shadow);font-size:12.5px;font-weight:600;display:flex;gap:8px;align-items:center}
+.chipfloat i{width:8px;height:8px;border-radius:50%}
+
+/* marquee strip */
+.strip{padding:22px 0;border-block:1px solid var(--line);background:var(--bg2);overflow:hidden}
+.strip .row{display:flex;gap:46px;width:max-content;animation:mq 38s linear infinite;color:var(--dim);font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.strip span:before{content:"◆";color:var(--cyan);margin-right:14px;font-size:9px;vertical-align:2px}
+@keyframes mq{to{transform:translateX(-50%)}}
+
+/* cards / grids */
+.app-top{display:flex;align-items:center;gap:10px;margin-bottom:10px}.app-top h3{margin:0;font-size:18px}
+.app-tag{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:8px}
+.app-src{margin-left:auto;font-size:10.5px;padding:3px 9px;border-radius:99px;border:1px solid var(--line2);color:var(--mute,var(--muted));white-space:nowrap}
+.app-live{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--ok)}.app-live i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(53,224,161,.18)}
+.app-card{display:flex;flex-direction:column}.app-card p{flex:1}
+.app-open{display:inline-block;margin-top:14px;font-size:13px;font-weight:700;color:var(--accent);text-decoration:none}.app-open:hover{text-decoration:underline}
+.grid{display:grid;gap:18px;margin-top:44px}
+.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:repeat(2,1fr)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:26px;position:relative;transition:transform .25s,border-color .25s,box-shadow .25s;overflow:hidden}
+.card:hover{transform:translateY(-4px);border-color:var(--line2);box-shadow:var(--shadow)}
+.card:before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:linear-gradient(90deg,var(--cyan),transparent 70%);opacity:0;transition:opacity .25s}
+.card:hover:before{opacity:1}
+.ico{width:44px;height:44px;border-radius:12px;background:var(--accent-soft);border:1px solid var(--line2);display:grid;place-items:center;margin-bottom:16px}
+.ico svg{width:22px;height:22px;stroke:var(--accent);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.card h3{font-size:18px;letter-spacing:-.01em;margin-bottom:8px}
 .card p,.card li{color:var(--muted);font-size:14.5px}
-.badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 10px;border-radius:99px;margin-bottom:12px}
-.b-ok{background:rgba(53,224,161,.14);color:var(--ok)}
+.card ul{padding-left:18px;margin-top:8px}.card li{margin:4px 0}
+.badge{display:inline-block;font-size:10.5px;font-weight:750;letter-spacing:.09em;padding:4px 10px;border-radius:99px;text-transform:uppercase}
+.b-built{background:rgba(53,224,161,.14);color:var(--ok)}
 .b-soon{background:rgba(255,193,99,.15);color:var(--warn)}
-.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:40px;align-items:stretch}
-.plan{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:var(--r);padding:24px;display:flex;flex-direction:column}
-.plan.pick{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 18px 50px var(--glow)}
-.plan h3{font-size:15px;letter-spacing:.06em;color:var(--c)}
-[data-theme=light] .plan h3{filter:brightness(.7)}
-.plan .price{font-size:40px;font-weight:800;letter-spacing:-.02em;margin-top:6px}
-.plan .price span{font-size:15px;font-weight:500;color:var(--muted)}
-.plan .sub{font-size:13px;color:var(--ok);min-height:20px}
-.plan .tag{font-size:14px;color:var(--text);margin:10px 0 12px;font-weight:600}
-.plan ul{list-style:none;display:flex;flex-direction:column;gap:8px;margin-bottom:20px;flex:1}
-.plan li{font-size:13.5px;color:var(--muted);padding-left:20px;position:relative}
-.plan li:before{content:"";position:absolute;left:2px;top:.55em;width:8px;height:5px;border-left:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(-45deg)}
-.plan .btn{width:100%}
-.note{font-size:13.5px;color:var(--dim);margin-top:18px;max-width:760px}
-.steps{counter-reset:s;display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px}
-.step{counter-increment:s;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
-.step:before{content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--soft);border:1px solid var(--line2);color:var(--accent);font-weight:800;margin-bottom:14px}
-.step h3{font-size:17px;margin-bottom:6px}.step p{color:var(--muted);font-size:14.5px}
-.faq{max-width:820px;margin-top:32px;display:grid;gap:10px}
-.faq details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px}
-.faq summary{cursor:pointer;font-weight:650;font-size:15.5px}
-.faq p{color:var(--muted);font-size:14.5px;margin-top:10px}
-.final{text-align:center}
-.final .cta{justify-content:center}
-footer{padding:36px 0;border-top:1px solid var(--line);font-size:13.5px;color:var(--dim)}
-footer .wrap{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between}
-footer nav{display:flex;gap:18px;flex-wrap:wrap}
+.b-proof{background:var(--accent-soft);color:var(--accent)}
+.b-design{background:rgba(147,182,200,.16);color:var(--muted)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:16px 0;font-size:13.5px}
+.kv dt{color:var(--dim)}.kv dd{color:var(--text);font-weight:550}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.tier{font-size:12px;color:var(--dim);font-family:var(--mono)}
+
+/* tabs */
+.tabs{display:inline-flex;padding:5px;border-radius:14px;background:var(--card);border:1px solid var(--line);margin-top:34px;gap:4px;flex-wrap:wrap}
+.tab{padding:10px 18px;border-radius:10px;font-size:14px;font-weight:620;color:var(--muted);transition:.2s}
+.tab[aria-selected=true]{background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:var(--accent-ink);box-shadow:0 6px 20px var(--glow)}
+.scratch{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:24px;padding:14px 18px;border:1px solid var(--line2);border-radius:14px;background:var(--accent-soft)}
+.scratch p{font-size:14px;color:var(--muted);flex:1;min-width:240px}
+.panel{display:none}.panel.on{display:block;animation:fi .4s ease}
+@keyframes fi{from{opacity:0;transform:translateY(8px)}}
+
+/* engineering */
+.eng{display:grid;grid-template-columns:1.05fr 1fr;gap:28px;margin-top:44px;align-items:start}
+.feature{border-radius:20px;padding:34px;background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line2);position:relative;overflow:hidden}
+.feature:after{content:"";position:absolute;right:-90px;top:-90px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,var(--glow),transparent 68%)}
+.big{font-size:clamp(56px,9vw,104px);font-weight:820;letter-spacing:-.045em;line-height:1;background:linear-gradient(100deg,#05D2FD,#7ae8ff);-webkit-background-clip:text;background-clip:text;color:transparent;position:relative;z-index:1}
+[data-theme=light] .big{background:linear-gradient(100deg,#027598,#05a9d1);-webkit-background-clip:text;background-clip:text}
+.feature p{position:relative;z-index:1}
+.meter{display:grid;grid-template-columns:repeat(32,1fr);gap:3px;margin:22px 0 8px;position:relative;z-index:1}
+.meter i{height:26px;border-radius:3px;background:var(--line2)}
+.meter i.a{background:var(--cyan);box-shadow:0 0 10px var(--glow)}
+.stepper{display:grid;gap:10px}
+.step{width:100%;text-align:left;padding:16px 18px;border-radius:14px;background:var(--card);border:1px solid var(--line);transition:.2s;display:block}
+.step:hover{border-color:var(--line2)}
+.step[aria-expanded=true]{border-color:var(--cyan);background:var(--card2)}
+.step b{display:flex;justify-content:space-between;align-items:center;font-size:15px}
+.step b:after{content:"+";font-size:20px;color:var(--accent);transition:transform .2s}
+.step[aria-expanded=true] b:after{transform:rotate(45deg)}
+.step .d{display:none;margin-top:8px;font-size:14px;color:var(--muted)}
+.step[aria-expanded=true] .d{display:block}
+.step small{color:var(--dim);font-weight:600;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.note{margin-top:20px;font-size:13.5px;color:var(--dim);max-width:760px}
+
+/* developer */
+.dev{display:grid;grid-template-columns:.9fr 1.1fr;gap:26px;margin-top:44px}
+.form{display:grid;gap:16px;align-content:start}
+label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);display:block;margin-bottom:7px}
+select,textarea,input[type=text]{width:100%;padding:12px 14px;border-radius:12px;background:var(--bg);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:14.5px;transition:border-color .2s}
+select:focus,textarea:focus,input:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 3px var(--accent-soft)}
+textarea{resize:vertical;min-height:92px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{padding:8px 14px;border-radius:9px;border:1px solid var(--line2);font-size:13px;font-weight:600;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--cyan)}
+.codebox{background:var(--code);border:1px solid var(--line2);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow)}
+.codebar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid rgba(5,210,253,.16)}
+.codebar .dots{display:flex;gap:6px;margin-right:6px}.codebar .dots i{width:10px;height:10px;border-radius:50%;background:#26496a}
+.codebar .tabs{margin:0 0 0 auto;background:transparent;border:0;padding:0}
+.codebar .tab{padding:6px 12px;font-size:12.5px;color:#8FB3C6}
+.codebar .tab[aria-selected=true]{box-shadow:none;color:#021830}
+.copy{margin-left:8px;padding:6px 12px;border-radius:8px;border:1px solid rgba(5,210,253,.3);color:#05D2FD;font-size:12.5px;font-weight:650}
+.copy:hover{background:rgba(5,210,253,.12)}
+pre{padding:20px;overflow:auto;font:13px/1.7 var(--mono);color:#cfe9f5;min-height:300px;max-height:420px;tab-size:2}
+pre .k{color:#05D2FD}pre .s{color:#8be9c8}pre .c{color:#6E95AA}
+.hint{font-size:12.5px;color:var(--dim);margin-top:2px}
+
+/* timeline */
+.tl{margin-top:44px;display:grid;gap:0;position:relative;max-width:860px}
+.tl:before{content:"";position:absolute;left:15px;top:8px;bottom:8px;width:2px;background:linear-gradient(var(--cyan),var(--line))}
+.ti{display:grid;grid-template-columns:32px 1fr;gap:20px;padding:0 0 30px}
+.dot{width:32px;height:32px;border-radius:50%;background:var(--bg);border:2px solid var(--line2);display:grid;place-items:center;z-index:1}
+.dot.d1{border-color:var(--ok)}.dot.d2{border-color:var(--cyan)}
+.dot i{width:10px;height:10px;border-radius:50%;background:var(--line2)}
+.dot.d1 i{background:var(--ok)}.dot.d2 i{background:var(--cyan);animation:pl 2s infinite}
+@keyframes pl{50%{box-shadow:0 0 0 7px var(--glow)}}
+.ti h4{font-size:17px;margin-bottom:4px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ti p{font-size:14.5px;color:var(--muted);max-width:680px}
+
+/* safety */
+.lab-grp{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:34px 0 0;font-weight:750}
+.lab-g{margin-top:14px}
+.proof{margin-top:18px;border-color:var(--line2);background:linear-gradient(160deg,var(--card2),var(--card))}
+.proof h3{font-size:19px}
+.pgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:18px}
+.pgrid div{padding:14px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.pgrid b{display:block;font-size:13.5px;margin-bottom:4px;color:var(--accent)}
+.pgrid span{font-size:13px;color:var(--muted);line-height:1.5}
+@media(max-width:980px){.pgrid{grid-template-columns:1fr 1fr}}
+@media(max-width:640px){.pgrid{grid-template-columns:1fr}}
+.limits{margin-top:20px;border:1px solid rgba(255,193,99,.4);background:rgba(255,193,99,.07);border-radius:var(--r);padding:22px 26px}
+.limits h3{color:var(--warn);font-size:16px;margin-bottom:8px}
+.limits li{color:var(--text);font-size:14.5px;margin:6px 0 6px 18px}
+
+/* faq */
+.faq{max-width:820px;margin-top:40px;display:grid;gap:10px}
+.q{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden}
+.q button{width:100%;text-align:left;padding:18px 22px;font-weight:650;font-size:15.5px;display:flex;justify-content:space-between;gap:16px}
+.q button:after{content:"+";font-size:22px;line-height:1;color:var(--accent);transition:transform .2s}
+.q[data-open=true] button:after{transform:rotate(45deg)}
+.q div{max-height:0;overflow:hidden;transition:max-height .35s ease;padding:0 22px;color:var(--muted);font-size:14.5px}
+.q[data-open=true] div{padding-bottom:20px}
+
+/* cta + footer */
+.final{text-align:center;padding:110px 0;background:radial-gradient(ellipse 70% 90% at 50% 0%,var(--glow),transparent 70%),var(--bg2);border-top:1px solid var(--line)}
+.final h2{font-size:clamp(32px,5vw,56px);letter-spacing:-.03em;line-height:1.1;font-weight:800}
+.final p{margin:16px auto 30px;color:var(--muted);max-width:560px;font-size:17px}
+.final .cta{justify-content:center;margin:0}
+footer{padding:44px 0;border-top:1px solid var(--line);font-size:13.5px;color:var(--dim)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;align-items:center}
+footer nav{display:flex;gap:20px;flex-wrap:wrap}
 footer a:hover{color:var(--accent)}
-@media(max-width:1000px){.plans{grid-template-columns:1fr 1fr}.links{display:none}}
-@media(max-width:820px){.hero{grid-template-columns:1fr;padding-top:64px}.orb{max-width:240px;margin:0 auto}.g3,.steps{grid-template-columns:1fr}}
-@media(max-width:560px){.plans{grid-template-columns:1fr}.nav .tgl{display:none}.nav .wrap{gap:8px}.nav .btn{padding:8px 11px;font-size:13px}.brand{gap:7px;font-size:13px}.brand svg{width:30px;height:30px}.links+.tgl{margin-left:auto}section{padding:64px 0}}
-@media(max-width:560px){.nav .btn-g{margin-left:auto}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+
+@media(max-width:980px){
+  .links{display:none}.burger{display:grid}
+  .nav .btn{display:none}
+  .mmenu{position:fixed;inset:68px 0 auto 0;z-index:49;background:var(--bg);border-bottom:1px solid var(--line2);padding:12px 24px 22px;box-shadow:var(--shadow)}
+  .mmenu.open{display:grid}
+  .mmenu a{padding:13px 4px;border-bottom:1px solid var(--line);font-weight:600}
+  .hero .wrap,.eng,.dev{grid-template-columns:1fr}
+  .orb{max-width:300px;margin:10px auto 0}
+  .g3{grid-template-columns:1fr 1fr}
+  section{padding:70px 0}
+}
+@media(max-width:640px){.g3,.g2{grid-template-columns:1fr}.hero{padding-top:120px}.stats{gap:22px}.meter{grid-template-columns:repeat(16,1fr)}.chipfloat{display:none}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}html{scroll-behavior:auto}.reveal{opacity:1;transform:none}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+
+/* Console front page additions */
+.tgl.lbl{width:auto;padding:0 12px;gap:8px;display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--text)}
+.tgl.lbl span{white-space:nowrap}
+.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:44px;align-items:stretch}
+.plan{display:flex;flex-direction:column;border-top:3px solid var(--c)}
+.plan.pick{border-color:var(--c);box-shadow:0 0 0 1px var(--c),var(--shadow)}
+.plan .pn{font-size:12px;font-weight:750;letter-spacing:.14em;text-transform:uppercase;color:var(--c)}
+[data-theme=light] .plan .pn{filter:brightness(.72)}
+.plan .pp{font-size:42px;font-weight:800;letter-spacing:-.03em;margin:8px 0 0}
+.plan .pp small{font-size:15px;font-weight:500;color:var(--muted)}
+.plan .ps{font-size:13px;color:var(--ok);min-height:21px}
+.plan .pt{font-size:14.5px;font-weight:650;color:var(--text);margin:12px 0 4px}
+.plan ul{flex:1;margin:8px 0 22px}
+.plan .btn{align-self:flex-start}
+.pick-tag{position:absolute;top:14px;right:14px;font-size:10.5px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;color:var(--accent)}
+.more{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:22px;padding:18px 22px;border:1px solid var(--line2);border-radius:14px;background:var(--accent-soft)}
+.more p{color:var(--muted);font-size:14.5px;max-width:720px}
+code{font-family:var(--mono);font-size:.92em}
+@media(max-width:1100px){.plans{grid-template-columns:1fr 1fr}}
+@media(max-width:640px){.plans{grid-template-columns:1fr}.tgl.lbl span{display:none}.tgl.lbl{width:40px;padding:0;justify-content:center}}
 </style>
 </head>
 <body>
-<header class="nav"><div class="wrap">
-  <a class="brand" href="/" aria-label="NexGen Console home">
-    <svg viewBox="0 0 320 320" aria-hidden="true"><polygon points="160,20 285,90 285,230 160,300 35,230 35,90" fill="rgba(5,210,253,.08)" stroke="#05D2FD" stroke-width="12" stroke-linejoin="round"/><polygon points="160,78 232,119 232,201 160,242 88,201 88,119" fill="rgba(5,210,253,.10)" stroke="#068FAF" stroke-width="7" stroke-linejoin="round"/><polygon points="160,130 196,150 196,190 160,210 124,190 124,150" fill="none" stroke="#598DA3" stroke-width="5" stroke-linejoin="round"/><circle cx="160" cy="170" r="30" fill="#05D2FD"/><circle cx="160" cy="170" r="12" fill="#021830"/></svg>
-    <span>NEXGEN<small>CONSOLE</small></span>
-  </a>
-  <nav class="links" aria-label="Sections"><a href="#features">Features</a><a href="#models">Models</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
-  <button class="tgl" id="themeBtn" type="button" aria-label="Switch between dark and light mode"><svg class="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
-  <a class="btn btn-g" href="/console?signin=1">Sign in</a>
-  <a class="btn btn-p" href="/console?signup=1">Create account</a>
-</div></header>
-
-<main>
-<div class="wrap hero">
-  <div>
-    <span class="pill"><i></i>NexGen Flash and Pro available now</span>
-    <h1>Models, agents and API, <em>in one Console.</em></h1>
-    <p class="lead">Chat with NexGen Flash and Pro, build agents that answer from your own documents, fine-tune a model and call it through the API. Every request passes a safety layer that cannot be turned off.</p>
-    <div class="cta"><a class="btn btn-p" href="/console?signup=1">Start free</a><a class="btn btn-g" href="#pricing">See plans and prices</a></div>
-    <p class="hint">The Free plan starts with a 14-day trial of NexGen Flash. No card needed to sign up.</p>
+<script>document.body.classList.add('nojs');</script>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="NexGen Console home"><svg viewBox="0 0 320 320" aria-hidden="true"><polygon points="160,20 285,90 285,230 160,300 35,230 35,90" fill="rgba(5,210,253,.08)" stroke="#05D2FD" stroke-width="12" stroke-linejoin="round"/><polygon points="160,78 232,119 232,201 160,242 88,201 88,119" fill="rgba(5,210,253,.10)" stroke="#068FAF" stroke-width="7" stroke-linejoin="round"/><polygon points="160,130 196,150 196,190 160,210 124,190 124,150" fill="none" stroke="#598DA3" stroke-width="5" stroke-linejoin="round"/><circle cx="160" cy="170" r="30" fill="#05D2FD"/><circle cx="160" cy="170" r="12" fill="#021830"/></svg><span><b>CORVERXIS</b><small>NEXGEN CONSOLE</small></span></a>
+    <nav class="links" aria-label="Sections"><a href="#features">Platform</a><a href="#models">Models</a><a href="#pricing">Pricing</a><a href="#start">Get started</a><a href="#faq">FAQ</a></nav>
+    <div class="tools">
+      <button class="tgl lbl" id="themeBtn" type="button" aria-label="Switch between dark and light mode">
+        <svg class="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span id="themeLbl">Light mode</span>
+      </button>
+      <a class="btn btn-g" href="/console?signin=1">Sign in</a>
+      <a class="btn btn-p" href="/console?signup=1">Create account</a>
+      <button class="tgl burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
   </div>
-  <svg class="orb" viewBox="0 0 400 400" aria-hidden="true"><defs><radialGradient id="g1"><stop offset="0" stop-color="#05D2FD" stop-opacity=".35"/><stop offset="1" stop-color="#05D2FD" stop-opacity="0"/></radialGradient></defs><circle cx="200" cy="200" r="190" fill="url(#g1)"/><g class="spin" fill="none" stroke-linejoin="round"><polygon points="200,28 349,114 349,286 200,372 51,286 51,114" stroke="#05D2FD" stroke-width="3.5" fill="rgba(5,210,253,.05)"/><polygon points="200,92 294,146 294,254 200,308 106,254 106,146" stroke="#068FAF" stroke-width="2.5" fill="rgba(5,210,253,.06)"/><g stroke="#598DA3" stroke-width="1.3" opacity=".8"><path d="M200 28V92M349 114L294 146M349 286L294 254M200 372V308M51 286L106 254M51 114L106 146"/></g><g fill="#05D2FD"><circle cx="200" cy="28" r="7"/><circle cx="349" cy="114" r="7"/><circle cx="349" cy="286" r="7"/><circle cx="200" cy="372" r="7"/><circle cx="51" cy="286" r="7"/><circle cx="51" cy="114" r="7"/></g></g><polygon points="200,150 248,177 248,223 200,250 152,223 152,177" fill="none" stroke="#598DA3" stroke-width="2.5"/><circle cx="200" cy="200" r="34" fill="#05D2FD"/><circle cx="200" cy="200" r="14" fill="#021830"/></svg>
-</div>
+</header>
+<div class="mmenu" id="mmenu"><a href="#features">Platform</a><a href="#models">Models</a><a href="#pricing">Pricing</a><a href="#start">Get started</a><a href="#faq">FAQ</a><a href="/console?signin=1">Sign in</a><a href="/console?signup=1">Create account</a></div>
 
-<section id="features" class="alt"><div class="wrap">
-  <h2>Everything around the model, <em>in one place.</em></h2>
-  <p class="lead">What you can do in the Console today.</p>
-  <div class="grid g3">
-    <article class="card"><h3>Chat and sessions</h3><p>Chat with Flash or Pro, keep sessions, and pass images to the vision model. Replies show their sources when they come from your material.</p></article>
-    <article class="card"><h3>Agents and deployments</h3><p>Give an agent a system prompt, tools, knowledge and a model, then deploy it behind a stable name.</p></article>
-    <article class="card"><h3>Knowledge bases</h3><p>Upload documents and let an agent answer from them, with upload limits and file-type checks.</p></article>
-    <article class="card"><h3>Tools and GitHub</h3><p>Custom HTTP tools, web search and a GitHub connection. Writes open a pull request or issue and wait for a person's approval.</p></article>
-    <article class="card"><h3>Fine-tuning and endpoints</h3><p>Fine-tune Flash or Pro with LoRA, deploy a dedicated endpoint, and serve it only after it passes a safety check.</p></article>
-    <article class="card"><h3>Evaluations and batch</h3><p>Prompt tests with AI grading, side-by-side model comparison, and batch jobs for large runs.</p></article>
+<main id="top">
+<section class="hero">
+  <canvas id="net" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <div>
+      <span class="pill"><i></i>NexGen Flash and Pro available now</span>
+      <h1>Models, agents and API,<br><em>in one Console.</em></h1>
+      <p class="sub">Chat with NexGen Flash and Pro, build agents that answer from your own documents, fine-tune a model and call it through the API. Every request passes a safety layer that cannot be turned off.</p>
+      <div class="cta">
+        <a class="btn btn-p" href="/console?signup=1">Start free &rarr;</a>
+        <a class="btn btn-g" href="#pricing">See plans and prices</a>
+        <a class="btn btn-g" href="/console?signin=1">Sign in</a>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>$0</b><span>To start, no card</span></div>
+        <div class="stat"><b>14 days</b><span>Free trial of Flash</span></div>
+        <div class="stat"><b>2</b><span>Models available now</span></div>
+        <div class="stat"><b>131K</b><span>Max hosted context</span></div>
+      </div>
+    </div>
+    <div class="orb" aria-hidden="true">
+      <div class="float">
+      <svg viewBox="0 0 400 400">
+        <defs><radialGradient id="g1" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#05D2FD" stop-opacity=".35"/><stop offset="1" stop-color="#05D2FD" stop-opacity="0"/></radialGradient></defs>
+        <circle cx="200" cy="200" r="190" fill="url(#g1)"/>
+        <g class="spin" fill="none" stroke-linejoin="round">
+          <polygon points="200,28 349,114 349,286 200,372 51,286 51,114" stroke="#05D2FD" stroke-width="3.5" fill="rgba(5,210,253,.05)"/>
+          <polygon points="200,92 294,146 294,254 200,308 106,254 106,146" stroke="#068FAF" stroke-width="2.5" fill="rgba(5,210,253,.06)"/>
+          <g stroke="#598DA3" stroke-width="1.3" opacity=".8"><path d="M200 28V92M349 114L294 146M349 286L294 254M200 372V308M51 286L106 254M51 114L106 146"/></g>
+          <g fill="#05D2FD"><circle cx="200" cy="28" r="7"/><circle cx="349" cy="114" r="7"/><circle cx="349" cy="286" r="7"/><circle cx="200" cy="372" r="7"/><circle cx="51" cy="286" r="7"/><circle cx="51" cy="114" r="7"/></g>
+        </g>
+        <polygon points="200,150 248,177 248,223 200,250 152,223 152,177" fill="none" stroke="#598DA3" stroke-width="2.5"/>
+        <circle cx="200" cy="200" r="34" fill="#05D2FD"/><circle cx="200" cy="200" r="14" fill="#021830"/>
+      </svg></div>
+      <div class="chipfloat" style="left:-6px;top:18%"><i style="background:var(--ok)"></i>Flash and Pro</div>
+      <div class="chipfloat" style="right:-4px;top:46%"><i style="background:var(--cyan)"></i>Screening on every request</div>
+      <div class="chipfloat" style="left:8%;bottom:8%"><i style="background:var(--warn)"></i>Ultra hosting soon</div>
+    </div>
   </div>
-</div></section>
+</section>
 
-<section id="models"><div class="wrap">
-  <h2>The models <em>you can use.</em></h2>
-  <p class="lead">Status is stated plainly: available means you can call it in the Console today.</p>
-  <div class="grid g3">
-    <article class="card"><span class="badge b-ok">Available</span><h3>NexGen Flash</h3><p>Fast and low cost for high-volume work. A fine-tuned 9B model that takes in text. Model id <code>nexgen-flash-v1</code>.</p></article>
-    <article class="card"><span class="badge b-ok">Available</span><h3>NexGen Pro</h3><p>The balanced production tier, with vision. A fine-tuned 27B model that takes in text and images. Model id <code>nexgen-pro-v1</code>.</p></article>
-    <article class="card"><span class="badge b-soon">Hosting soon</span><h3>NexGen Ultra</h3><p>Our multimodal tier for text, images and voice. Its fine-tuning is built; the hosted endpoint is not switched on yet.</p></article>
+<div class="strip" aria-hidden="true"><div class="row"><span>Screening on every request</span><span>Prompt-injection wrapping</span><span>Agent approvals</span><span>PII masking</span><span>Per-organization isolation</span><span>Safety gate before serving</span><span>Fine-tuning with LoRA</span><span>Knowledge bases</span><span>Batch jobs</span><span>Evaluations</span><span>Screening on every request</span><span>Prompt-injection wrapping</span><span>Agent approvals</span><span>PII masking</span><span>Per-organization isolation</span><span>Safety gate before serving</span><span>Fine-tuning with LoRA</span><span>Knowledge bases</span><span>Batch jobs</span><span>Evaluations</span></div></div>
+
+<section id="features" class="alt">
+  <div class="wrap">
+    <span class="eyebrow reveal">Platform</span>
+    <h2 class="title reveal">Everything around the model, <em>in one Console.</em></h2>
+    <p class="lead reveal">What you can do in the Console today.</p>
+    <div class="grid g3">
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H8l-4 4z"/></svg></div><h3>Chat and sessions</h3><p>Chat with Flash or Pro, keep sessions, and pass images to the vision model. Replies show their sources when they come from your material.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></div><h3>Agents and deployments</h3><p>Give an agent a system prompt, tools, knowledge and a model, then deploy it behind a stable name.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 4h16v6H4zM4 14h16v6H4z"/></svg></div><h3>Knowledge bases</h3><p>Upload documents and let an agent answer from them, with upload limits and file-type checks.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg></div><h3>Tools and GitHub</h3><p>Custom HTTP tools, web search and a GitHub connection. Writes open a pull request or issue and wait for a person's approval.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M3 20h18M6 16V9M11 16V4M16 16v-5M21 16V7"/></svg></div><h3>Fine-tuning and endpoints</h3><p>Fine-tune Flash or Pro with LoRA, deploy a dedicated endpoint, and serve it only after it passes a safety check.</p></article>
+      <article class="card reveal"><div class="ico"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></div><h3>Evaluations and batch</h3><p>Prompt tests with AI grading, side-by-side model comparison, and batch jobs for large runs.</p></article>
+    </div>
   </div>
-  <p class="note">More about the models, the Axiom series and our safety work on the <a href="https://corverxis.com/product" style="color:var(--accent);text-decoration:underline">NexGen product page</a>.</p>
-</div></section>
+</section>
 
-<section id="pricing" class="alt"><div class="wrap">
-  <h2>Plans and <em>prices.</em></h2>
-  <p class="lead">Start on Free and upgrade when you need more. Prices are in US dollars.</p>
-  <div class="plans"><!--NX_PLAN_CARDS--></div>
-  <p class="note">Paid plans are billed monthly through Stripe; Pro can also be billed annually. You can change or cancel your plan from the Console at any time. API use beyond what your plan includes is paid with credits, which you can buy in the Console.</p>
-</div></section>
-
-<section><div class="wrap">
-  <h2>Start in <em>three steps.</em></h2>
-  <div class="steps">
-    <div class="step"><h3>Create your account</h3><p>Sign up with your email. Free needs no card.</p></div>
-    <div class="step"><h3>Pick a plan</h3><p>Stay on Free, or choose Pro, Max or Ultra and pay securely with Stripe.</p></div>
-    <div class="step"><h3>Work in the Console</h3><p>You land in the Console, ready to chat, build agents, and create an API key.</p></div>
+<section id="models">
+  <div class="wrap">
+    <span class="eyebrow reveal">Models</span>
+    <h2 class="title reveal">The models <em>you can call today.</em></h2>
+    <p class="lead reveal">Status is stated plainly: available means you can call it in the Console now.</p>
+    <div class="grid g3">
+      <article class="card reveal"><div class="top"><span class="badge b-built">Available</span><span class="tier">nexgen-flash-v1</span></div><h3>NexGen Flash</h3><p>Fast and low cost for high-volume work.</p><dl class="kv"><dt>Type</dt><dd>Fine-tuned, 9B</dd><dt>Takes in</dt><dd>Text</dd></dl></article>
+      <article class="card reveal"><div class="top"><span class="badge b-built">Available</span><span class="tier">nexgen-pro-v1</span></div><h3>NexGen Pro</h3><p>The balanced production tier, with vision.</p><dl class="kv"><dt>Type</dt><dd>Fine-tuned, 27B</dd><dt>Takes in</dt><dd>Text and images</dd></dl></article>
+      <article class="card reveal"><div class="top"><span class="badge b-soon">Hosting soon</span><span class="tier">nexgen-ultra-v1</span></div><h3>NexGen Ultra</h3><p>Our multimodal tier. Its fine-tuning is built; the hosted endpoint is not switched on yet.</p><dl class="kv"><dt>Type</dt><dd>Sparse mixture-of-experts</dd><dt>Takes in</dt><dd>Text, images, voice</dd></dl></article>
+    </div>
+    <p class="note">More about the models, the Axiom series and our safety work on the <a href="https://corverxis.com/product" style="color:var(--accent);text-decoration:underline">NexGen product page</a>.</p>
   </div>
-</div></section>
+</section>
 
-<section id="faq" class="alt"><div class="wrap">
-  <h2>Questions</h2>
-  <div class="faq">
-    <details><summary>Do I need a card to start?</summary><p>No. The Free plan needs no card and starts with a 14-day trial of NexGen Flash. You pay only if you choose Pro, Max or Ultra.</p></details>
-    <details><summary>Which plan should I pick?</summary><p>Pro for everyday work with Flash and Pro. Max gives 5 times the usage of Pro and includes $100 of API credit each month; Ultra gives 10 times and includes $200.</p></details>
-    <details><summary>Can I turn screening off?</summary><p>No. Each organization chooses Standard or Strict, and new organizations start on Strict.</p></details>
-    <details><summary>Is my data used to train your models?</summary><p>Not without the data owner's written consent. Organizations can also mask personal data and choose how long conversations are kept.</p></details>
-    <details><summary>How do I cancel?</summary><p>From the Console, open Usage and choose Manage billing. Changes take effect through Stripe.</p></details>
+<section id="pricing" class="alt">
+  <div class="wrap">
+    <span class="eyebrow reveal">Pricing</span>
+    <h2 class="title reveal">Start free, <em>upgrade when you need more.</em></h2>
+    <p class="lead reveal">Prices are in US dollars. Paid plans are billed monthly through Stripe; Pro can also be billed annually.</p>
+    <div class="plans"><!--NX_PLAN_CARDS--></div>
+    <div class="more reveal"><p>API calls are paid with credits from your organization's balance. The full pricing page lists the rate for each model, credit packs, and the Team and Enterprise plans.</p><a class="btn btn-g" href="/pricing">See full pricing &rarr;</a></div>
   </div>
-</div></section>
+</section>
 
-<section class="final"><div class="wrap">
-  <h2 style="margin:0 auto 12px">Build on models you can <em>verify.</em></h2>
-  <p class="lead" style="margin:0 auto">Create an account and make your first call in minutes.</p>
-  <div class="cta"><a class="btn btn-p" href="/console?signup=1">Create account</a><a class="btn btn-g" href="/console?signin=1">Sign in</a></div>
-</div></section>
+<section id="start">
+  <div class="wrap">
+    <span class="eyebrow reveal">Get started</span>
+    <h2 class="title reveal">From sign-up to your first call, <em>in three steps.</em></h2>
+    <div class="tl">
+      <div class="ti reveal"><div class="dot d2"><i></i></div><div><h4>Create your account</h4><p>Sign up with your email. The Free plan needs no card.</p></div></div>
+      <div class="ti reveal"><div class="dot d2"><i></i></div><div><h4>Pick your plan</h4><p>Stay on Free, or choose Pro, Max or Ultra. The Console opens your plans so you can pay securely with Stripe.</p></div></div>
+      <div class="ti reveal"><div class="dot d1"><i></i></div><div><h4>Work in the Console</h4><p>Chat with Flash and Pro, build an agent on your documents, and create an API key for your own code.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="faq" class="alt">
+  <div class="wrap">
+    <span class="eyebrow reveal">FAQ</span>
+    <h2 class="title reveal">Straight answers.</h2>
+    <div class="faq" id="faq-list">
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Do I need a card to start?</button><div><p>No. The Free plan needs no card and starts with a 14-day trial of NexGen Flash. You pay only if you choose Pro, Max or Ultra.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Which plan should I pick?</button><div><p>Pro for everyday work with Flash and Pro. Max gives 5 times the usage of Pro and includes $100 of API credit each month; Ultra gives 10 times and includes $200.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">How are API calls paid for?</button><div><p>With credits from your organization's balance, which you buy in the Console. Max and Ultra include monthly API credit. The full pricing page lists the rate for each model.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Can I turn screening off?</button><div><p>No. Each organization chooses Standard or Strict, and new organizations start on Strict.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Is my data used to train your models?</button><div><p>Not without the data owner's written consent. Organizations can also mask personal data and choose how long conversations are kept.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">How do I change or cancel my plan?</button><div><p>In the Console, open Usage and choose Manage billing. Changes go through Stripe.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap reveal">
+    <h2>Build on models you can <em style="font-style:normal;color:var(--accent)">verify.</em></h2>
+    <p>Create an account, pick a plan, and make your first call in minutes.</p>
+    <div class="cta"><a class="btn btn-p" href="/console?signup=1">Create account &rarr;</a><a class="btn btn-g" href="/console?signin=1">Sign in</a></div>
+  </div>
+</section>
 </main>
 
 <footer><div class="wrap">
-  <div>&copy; 2026 Corverxis Technologies</div>
-  <nav aria-label="Footer"><a href="#pricing">Pricing</a><a href="/console?signin=1">Sign in</a><a href="https://corverxis.com/product">NexGen models</a><a href="https://corverxis.com">Corverxis.com</a></nav>
+  <div>&copy; 2026 Corverxis Technologies &middot; AI engineering and consulting</div>
+  <nav aria-label="Footer"><a href="#pricing">Pricing</a><a href="/pricing">Full pricing</a><a href="/console?signin=1">Sign in</a><a href="https://corverxis.com/product">NexGen models</a><a href="https://corverxis.com" rel="noopener">Corverxis.com</a></nav>
 </div></footer>
+
 <script>
-document.getElementById('themeBtn').addEventListener('click',function(){var r=document.documentElement,t=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',t);try{localStorage.setItem('nx_theme',t)}catch(e){}});
+(function(){
+  var root=document.documentElement, $=function(s,c){return (c||document).querySelector(s)}, $$=function(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s))};
+  document.body.classList.remove('nojs');
+  /* theme switch, labelled with the mode it switches to */
+  function label(){ var l=$('#themeLbl'); if(l) l.textContent = root.getAttribute('data-theme')==='dark' ? 'Light mode' : 'Dark mode'; }
+  label();
+  $('#themeBtn').addEventListener('click',function(){
+    var t=root.getAttribute('data-theme')==='dark'?'light':'dark'; root.setAttribute('data-theme',t);
+    try{localStorage.setItem('nx_theme',t)}catch(e){}
+    var m=document.querySelector('meta[name=theme-color]'); if(m) m.setAttribute('content',t==='dark'?'#021830':'#F3F8FC');
+    label(); drawNet();
+  });
+  /* mobile menu */
+  var bg=$('#burger'), mm=$('#mmenu');
+  bg.addEventListener('click',function(){var o=mm.classList.toggle('open');bg.setAttribute('aria-expanded',o)});
+  $$('a',mm).forEach(function(a){a.addEventListener('click',function(){mm.classList.remove('open');bg.setAttribute('aria-expanded','false')})});
+  /* reveal on scroll */
+  if('IntersectionObserver' in window){
+    var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.12});
+    $$('.reveal').forEach(function(el){io.observe(el)});
+  } else $$('.reveal').forEach(function(el){el.classList.add('in')});
+  /* active nav link */
+  var secs=$$('main section[id]'), links=$$('.links a');
+  if('IntersectionObserver' in window){
+    var so=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){links.forEach(function(l){l.classList.toggle('on',l.getAttribute('href')==='#'+e.target.id)})}})},{rootMargin:'-45% 0px -50% 0px'});
+    secs.forEach(function(s){so.observe(s)});
+  }
+  /* faq */
+  $$('.q').forEach(function(q){var btn=$('button',q),d=$('div',q);
+    btn.addEventListener('click',function(){var o=q.getAttribute('data-open')==='true';q.setAttribute('data-open',!o);btn.setAttribute('aria-expanded',!o);d.style.maxHeight=o?'0':d.scrollHeight+'px';})});
+  /* hero network in the logo's colours; follows the theme */
+  var cv=$('#net'), cx=cv.getContext('2d'), pts=[], W=0,H=0, raf=null, reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function size(){var r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);
+    var n=Math.round(Math.min(70,Math.max(28,W*H/20000)));pts=[];for(var i=0;i<n;i++)pts.push({x:Math.random()*W,y:Math.random()*H,vx:(Math.random()-.5)*.28,vy:(Math.random()-.5)*.28})}
+  function drawNet(){
+    if(!W)return; cx.clearRect(0,0,W,H);
+    var light=root.getAttribute('data-theme')==='light', c=light?'2,117,152':'5,210,253';
+    for(var i=0;i<pts.length;i++){var p=pts[i];
+      for(var j=i+1;j<pts.length;j++){var q2=pts[j],dx=p.x-q2.x,dy=p.y-q2.y,d=Math.sqrt(dx*dx+dy*dy);
+        if(d<150){cx.strokeStyle='rgba('+c+','+((1-d/150)*(light?.28:.34))+')';cx.lineWidth=1;cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(q2.x,q2.y);cx.stroke()}}
+      cx.fillStyle='rgba('+c+','+(light?.55:.8)+')';cx.beginPath();cx.arc(p.x,p.y,2,0,6.283);cx.fill()}
+  }
+  function tick(){for(var i=0;i<pts.length;i++){var p=pts[i];p.x+=p.vx;p.y+=p.vy;if(p.x<0||p.x>W)p.vx*=-1;if(p.y<0||p.y>H)p.vy*=-1}drawNet();raf=requestAnimationFrame(tick)}
+  function start(){size();if(reduce){drawNet();return}if(raf)cancelAnimationFrame(raf);tick()}
+  addEventListener('resize',function(){clearTimeout(window._rz);window._rz=setTimeout(start,150)});
+  document.addEventListener('visibilitychange',function(){if(document.hidden){cancelAnimationFrame(raf);raf=null}else if(!reduce&&!raf)tick()});
+  start();
+})();
 </script>
 </body>
 </html>

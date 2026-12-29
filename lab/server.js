@@ -9746,7 +9746,6 @@ app.use((req, res, next) => {
     catch (e) { console.error('[console-home]', e.message); return res.redirect(302, '/console'); }
     return res.type('html').set('Cache-Control', 'public, max-age=300').send(_consoleHomeHtml);
   }
-  if (req.path === '/pricing') return res.redirect(302, '/#pricing');
   next();
 });
 app.use(express.static(path.join(__dirname, 'static'), { index: false }));

@@ -9,11 +9,13 @@ const consoleHtml = fs.readFileSync(path.join(staticDir, 'console.html'), 'utf8'
 const plans = h.plansFrom(consoleHtml);
 assert.deepStrictEqual(plans.map((p) => p.id), ['free', 'pro', 'max', 'ultra'], 'reads the plans from console.html');
 const html = h.render({ staticDir });
-for (const p of plans) assert.ok(html.includes(`${p.price}<span>${p.per || ''}</span>`), `shows the ${p.name} price`);
+for (const p of plans) assert.ok(html.includes(`${p.price}<small>${p.per || ''}</small>`), `shows the ${p.name} price`);
 assert.ok(!/<!--NX_/.test(html), 'no template markers left');
 assert.ok(html.includes('href="/console?signup=1">Start free'), 'Free opens sign-up');
 for (const id of ['pro', 'max', 'ultra']) assert.ok(html.includes(`href="/console?signup=1&plan=${id}"`), `${id} opens sign-up with the plan`);
 assert.ok(html.includes('href="/console?signin=1"'), 'returning customers can sign in');
+assert.ok(html.includes('id="themeLbl"'), 'a labelled dark and light switch');
+assert.ok(html.includes('href="/pricing"'), 'links the full pricing page');
 const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
 assert.deepStrictEqual(ld.offers.map((o) => o.price), ['0.00', '20.00', '100.00', '200.00'], 'search engines see the same prices');
 assert.ok(!/qwen/i.test(html), 'no base model names');
@@ -27,3 +29,6 @@ assert.ok(h.planCards([{ id: 'x', name: '<b>', price: '$1', color: 'red;}' }]).i
 assert.ok(consoleHtml.includes("window._nxAuthTab = q.get('signin') ? 'in' : 'up';"));
 assert.ok(consoleHtml.includes("localStorage.setItem('nx_after_auth_plan', pl)"));
 console.log('console-home: all checks passed');
+
+// The full pricing page sends every plan to sign-up and credits to the Console
+for (const f of ['../static/pricing.html', '../../product/pricing.html']) { const t = fs.readFileSync(path.join(__dirname, f), 'utf8'); assert.ok(t.includes("'/console?signup=1' + (['pro', 'max', 'ultra']"), f); assert.ok(!t.includes("plan changes go through sales"), f); assert.ok(t.includes("'/console?signin=1&open=usage'"), f); }
