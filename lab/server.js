@@ -9581,7 +9581,12 @@ async function handleStripeCheckoutCompleted(session) {
   const email = session.customer_details?.email || session.customer_email;
   if (!email) return { ok:false, reason:'No email on checkout session — cannot identify customer' };
 
-  const priceId = session.line_items?.data?.[0]?.price?.id || session?.metadata?.price_id;
+  // Stripe leaves line items out of webhook events, so look them up when the session does not carry the price.
+  let priceId = session.line_items?.data?.[0]?.price?.id || session?.metadata?.price_id;
+  if (!priceId && session.id && stripeClient) {
+    try { priceId = (await stripeClient.checkout.sessions.listLineItems(session.id, { limit: 1 })).data?.[0]?.price?.id; }
+    catch (err) { return { ok:false, reason:`Could not read the line items of checkout ${session.id}: ${err.message}` }; }
+  }
   const plan = STRIPE_PRICE_TO_PLAN[priceId];
   if (!plan) return { ok:false, reason:`Unrecognized price ID: ${priceId} — check STRIPE_PRICE_* env vars match your actual Stripe price IDs` };
 
