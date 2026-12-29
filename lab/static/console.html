@@ -436,7 +436,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14
 .cmdkbd{font-family:var(--mono);font-size:9px;color:var(--muted)}
 .cmdsec{padding:5px 17px 2px;font-family:var(--mono);font-size:8px;color:var(--muted);letter-spacing:2px;text-transform:uppercase}
 /* TOAST */
-.toast{position:fixed;bottom:16px;right:16px;background:var(--surface);border:1px solid var(--b2);border-radius:7px;padding:9px 14px;font-size:12.5px;color:var(--text);box-shadow:0 5px 20px rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;gap:7px;transform:translateY(56px);opacity:0;transition:all .22s cubic-bezier(.22,1,.36,1);max-width:260px}
+.toast{position:fixed;bottom:16px;right:16px;background:var(--surface);border:1px solid var(--b2);border-radius:7px;padding:9px 14px;font-size:12.5px;color:var(--text);box-shadow:0 5px 20px rgba(0,0,0,.5);z-index:100001;display:flex;align-items:center;gap:7px;transform:translateY(56px);opacity:0;transition:all .22s cubic-bezier(.22,1,.36,1);max-width:260px}
 .toast.show{transform:translateY(0);opacity:1}
 .toast.ok{border-color:rgba(0,232,122,.3)}
 .toast.err{border-color:rgba(255,77,77,.3)}
@@ -4584,17 +4584,23 @@ function nxGate(){
   var el=document.getElementById('nxGate'), org=getActiveOrg(), want=nxWantedPlan();
   var open=!window._consoleUser || !want || (org && NX_PAID_OPEN.indexOf(nxPlanId(org.plan))>=0) || (window._nxPaying && Date.now()<window._nxPaying);
   if(open){ if(el) el.remove(); return; }
+  if(el && el.dataset.want===want) return;   // already showing this plan: keep the button's state and any message
   if(!el){ el=document.createElement('div'); el.id='nxGate'; document.body.appendChild(el); }
+  el.dataset.want=want;
   var esc=function(t){return String(t||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
   el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-labelledby','nxGateT');
   el.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(2,24,48,.96);display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto;font-family:var(--font,system-ui,sans-serif)';
   el.innerHTML='<div style="max-width:540px;width:100%;background:#062644;border:1px solid rgba(5,210,253,.28);border-radius:18px;padding:32px;color:#EAF6FC;box-shadow:0 20px 60px rgba(0,0,0,.45)">'
     +'<h2 id="nxGateT" style="font-size:26px;line-height:1.2;margin:0 0 10px">Finish paying for '+NX_PAID_NAMES[want]+'</h2>'
     +'<p style="color:#93B6C8;font-size:15px;line-height:1.6;margin:0 0 20px">You chose '+NX_PAID_NAMES[want]+' at '+NX_PAID_PRICES[want]+'. Pay securely on Stripe and the Console opens on '+NX_PAID_NAMES[want]+' right after. We never see your card number.</p>'
-    +'<button onclick="nxFinishChosenPlan(\''+want+'\')" style="width:100%;padding:14px;border:0;border-radius:12px;background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:#021830;font-weight:700;font-size:15px;cursor:pointer">Pay for '+NX_PAID_NAMES[want]+' on Stripe</button>'
+    +'<button id="nxGatePay" onclick="nxFinishChosenPlan(\''+want+'\')" style="width:100%;padding:14px;border:0;border-radius:12px;background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:#021830;font-weight:700;font-size:15px;cursor:pointer">Pay for '+NX_PAID_NAMES[want]+' on Stripe</button>'
+    +'<p id="nxGateMsg" role="alert" style="display:none;margin:12px 0 0;padding:10px 12px;border-radius:10px;background:rgba(255,107,107,.12);border:1px solid rgba(255,107,107,.4);color:#FFB4B4;font-size:13.5px;line-height:1.5"></p>'
     +'<button onclick="nxUseFree()" style="width:100%;margin-top:10px;padding:12px;border:1px solid rgba(5,210,253,.28);border-radius:12px;background:transparent;color:#EAF6FC;font-weight:600;cursor:pointer">Use the Free plan instead (no card)</button>'
     +'<p style="margin:18px 0 0;font-size:13px;color:#6E95AA">Signed in as '+esc(window._consoleUser.email)+' &middot; <a href="#" onclick="consoleSignOut();return false" style="color:#05D2FD">Sign out</a></p></div>';
 }
+// Progress and errors appear on the screen itself, so a click is never silent.
+function nxGateBusy(on, label){ var b=document.getElementById('nxGatePay'); if(!b) return; if(on){ if(!b.disabled) b.dataset.label=b.textContent; b.textContent=label||'Working…'; b.disabled=true; b.style.opacity='.7'; nxGateSay(''); } else { if(b.dataset.label) b.textContent=b.dataset.label; b.disabled=false; b.style.opacity='1'; } }
+function nxGateSay(msg){ var m=document.getElementById('nxGateMsg'); if(!m) return; m.textContent=msg||''; m.style.display=msg?'block':'none'; }
 async function nxUseFree(){
   try{ localStorage.removeItem('nx_after_auth_plan'); }catch(e){}
   try{ var r=await getSB().auth.updateUser({data:{wanted_plan:null}}); if(r&&r.data&&r.data.user) window._consoleUser=r.data.user; else if(window._consoleUser&&window._consoleUser.user_metadata) window._consoleUser.user_metadata.wanted_plan=null; }catch(e){}
@@ -4602,9 +4608,10 @@ async function nxUseFree(){
 }
 function nxOpenUsage(){ var b=document.querySelector(".main-tab[onclick*=\"mainTab('usage'\"]"); if(b) mainTab('usage', b); }
 async function nxFinishChosenPlan(pl){
-  if(window._nxCheckoutAt && Date.now()-window._nxCheckoutAt<15000) return;   // sign-up and the page's own hand-off can both ask; start checkout once
+  if(window._nxCheckoutAt && Date.now()-window._nxCheckoutAt<15000){ nxGateBusy(true,'Opening Stripe…'); return; }   // sign-up and the page's own hand-off can both ask; start checkout once
   if(pl==='credits'){ nxOpenUsage(); toast('Add credits here, under Usage.','ok'); return; }
   var names={pro:'Pro',max:'Max',ultra:'Ultra'}; if(!names[pl]) return;
+  nxGateBusy(true, 'Opening Stripe…');
   try{
     await loadOrgs();
     if(!_orgs.length){
@@ -4618,12 +4625,12 @@ async function nxFinishChosenPlan(pl){
     var org=getActiveOrg();
     if(org && nxPlanId(org.plan)===pl){ nxOpenUsage(); toast('You are already on '+names[pl]+'.','ok'); return; }
     try{ if(!(window._consoleUser&&window._consoleUser.user_metadata&&window._consoleUser.user_metadata.wanted_plan===pl)) getSB().auth.updateUser({data:{wanted_plan:pl}}); }catch(e){}
-    window._nxCheckoutAt=Date.now(); toast('Opening secure checkout for '+names[pl]+'…','ok');
+    window._nxCheckoutAt=Date.now(); toast('Opening secure checkout for '+names[pl]+'…','ok'); nxGateBusy(true, 'Opening Stripe…');
     var d=await nxBillingPost('checkout',{plan:pl,interval:'month'});
     window.location.href=d.checkout_url;
   }catch(e){
     if(e.code==='use_portal') return nxManageBilling();
-    window._nxCheckoutAt=0; nxGate(); toast('Could not open checkout for '+names[pl]+': '+e.message,'err');
+    window._nxCheckoutAt=0; nxGate(); nxGateBusy(false); nxGateSay('Could not open Stripe checkout for '+names[pl]+': '+e.message); toast('Could not open checkout for '+names[pl]+': '+e.message,'err');
   }
 }
 async function nxUpgradeClick(id,interval){
