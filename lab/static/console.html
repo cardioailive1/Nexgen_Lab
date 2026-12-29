@@ -4573,6 +4573,30 @@ async function nxBillingPost(path, body){
   if(!r.ok){var e=new Error(d.error||('Request failed ('+r.status+')'));e.code=d.code;throw e;}
   return d;
 }
+function nxOpenUsage(){ var b=document.querySelector(".main-tab[onclick*=\"mainTab('usage'\"]"); if(b) mainTab('usage', b); }
+async function nxFinishChosenPlan(pl){
+  if(pl==='credits'){ nxOpenUsage(); toast('Add credits here, under Usage.','ok'); return; }
+  var names={pro:'Pro',max:'Max',ultra:'Ultra'}; if(!names[pl]) return;
+  try{
+    await loadOrgs();
+    if(!_orgs.length){
+      var u=window._consoleUser||{}, nm=((u.user_metadata&&u.user_metadata.full_name)||String(u.email||'My').split('@')[0]).trim();
+      var token=await getSupabaseAccessToken(); if(!token) throw new Error('Your sign-in expired. Please sign in again.');
+      var r=await fetch(getBackendUrl()+'/api/organizations',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({name:(nm+"'s organization").slice(0,80)})});
+      var o=await r.json().catch(function(){return {};});
+      if(!r.ok) throw new Error(o.error||'Could not create your organization.');
+      await loadOrgs(); setActiveOrg(o.id);
+    }
+    var org=getActiveOrg();
+    if(org && nxPlanId(org.plan)===pl){ nxOpenUsage(); toast('You are already on '+names[pl]+'.','ok'); return; }
+    toast('Opening secure checkout for '+names[pl]+'…','ok');
+    var d=await nxBillingPost('checkout',{plan:pl,interval:'month'});
+    window.location.href=d.checkout_url;
+  }catch(e){
+    if(e.code==='use_portal') return nxManageBilling();
+    nxOpenUsage(); toast('Could not open checkout for '+names[pl]+': '+e.message,'err');
+  }
+}
 async function nxUpgradeClick(id,interval){
   try{
     toast('Opening secure checkout…','ok');
@@ -6701,11 +6725,10 @@ function docDLhtml(id){
 
   function onConsoleSignedIn(user){
     window._consoleUser = user;
-    // A plan chosen on the front page: open Usage, where the plans and their Upgrade buttons are, once the Console is ready.
+    // A plan chosen on the front page or the pricing page. Paid plans go straight to Stripe checkout: a new account gets its own
+    // organization first, because plans and payments belong to an organization. Credits open Usage, where they are bought.
     (function(){ var pl=null; try{ pl=localStorage.getItem('nx_after_auth_plan'); localStorage.removeItem('nx_after_auth_plan'); }catch(e){}
-      if(!pl) return; var names={pro:'Pro',max:'Max',ultra:'Ultra'};
-      setTimeout(function(){ var b=document.querySelector(".main-tab[onclick*=\"mainTab('usage'\"]"); if(b) mainTab('usage', b);
-        try{ toast(pl==='credits' ? 'Add credits here, under Usage.' : 'Choose Upgrade to '+(names[pl]||pl)+' to finish your plan.','ok'); }catch(e){} }, 900); })();
+      if(pl) setTimeout(function(){ nxFinishChosenPlan(pl); }, 600); })();
     var plan = (user.user_metadata&&user.user_metadata.plan)||'free';
     window._consolePlan = plan;
     var name = (user.user_metadata&&user.user_metadata.full_name)

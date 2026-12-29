@@ -28,6 +28,8 @@ assert.ok(h.planCards([{ id: 'x', name: '<b>', price: '$1', color: 'red;}' }]).i
 // The Console opens the right form and remembers a chosen plan
 assert.ok(consoleHtml.includes("window._nxAuthTab = q.get('signin') ? 'in' : 'up';"));
 assert.ok(consoleHtml.includes("localStorage.setItem('nx_after_auth_plan', pl)"));
+assert.ok(consoleHtml.includes("nxBillingPost('checkout',{plan:pl,interval:'month'})"), 'a paid plan goes straight to Stripe checkout');
+assert.ok(consoleHtml.includes("fetch(getBackendUrl()+'/api/organizations',{method:'POST'"), 'a new account gets its organization first');
 console.log('console-home: all checks passed');
 
 // The full pricing page sends every plan to sign-up and credits to the Console
