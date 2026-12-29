@@ -46,7 +46,7 @@ assert.ok(/Free needs no card/.test(html) && /paid on Stripe/.test(html), 'the f
 console.log('paid-plan gate: checks passed');
 
 // A click on the payment screen is never silent: progress and errors show on the screen, and messages sit above it
-assert.ok(consoleHtml.includes('id=\\"nxGateMsg\\" role=\\"alert\\"'), 'an error line on the payment screen');
+assert.ok(consoleHtml.includes('<p id="nxGateMsg" role="alert"'), 'an error line on the payment screen');
 assert.ok(consoleHtml.includes("nxGateSay('Could not open Stripe checkout for '"), 'checkout errors are shown on it');
 assert.ok(/\.toast\{[^}]*z-index:100001/.test(consoleHtml), 'messages appear above the payment screen');
 console.log('payment screen messages: checks passed');
