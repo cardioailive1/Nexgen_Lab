@@ -3755,6 +3755,7 @@ async function loadOrgs() {
     _orgs = await resp.json();
     // Default to the first org when nothing is selected, or when the remembered org is not one of this user's orgs.
     if (_orgs.length > 0 && (!_activeOrgId || !_orgs.some(function(o){ return o.id === _activeOrgId; }))) setActiveOrg(_orgs[0].id);
+    setTimeout(nxGate, 0);
     syncModelChoices();
     if(typeof nxRefreshUsage==='function')setTimeout(nxRefreshUsage,200);
     loadAgentsAndDeployments().catch(function(){});
@@ -4559,7 +4560,7 @@ async function purchaseCredits() {
 // ── Plans (same structure as /pricing). Upgrades and billing go through Stripe Checkout and the Stripe customer portal (stripe-plans.js).
 // Usage figures below mirror lab/limits.js (points: Flash 1, Pro 3, Ultra 8 per 1,000 tokens). Update both together.
 var NX_PLANS = [
-  { id:'free', name:'Free', price:'$0', per:'', color:'#7A9CC4', tag:'Try NexGen Flash', items:['NexGen Flash','14-day free trial, then upgrade to keep going','Console usage: about 40K Flash tokens per 5 hours, 200K per week','10 requests per minute, replies up to 1,024 tokens','Community support'] },
+  { id:'free', name:'Free trial', price:'$0', per:' for 14 days', sub:'Card required; Pro at $20/mo after', color:'#7A9CC4', tag:'Try NexGen Pro free for 14 days', items:['NexGen Flash + Pro, with everything in Pro','A card is required through Stripe; nothing is charged today','On day 15 it becomes Pro at $20/mo unless you cancel','Cancel any time from Manage billing','One free trial per account'] },
   { id:'pro',  name:'Pro',  price:'$20', per:'/mo', sub:'$18/mo billed annually', color:'#8B5CF6', tag:'Everyday work with Flash and Pro', items:['NexGen Flash + Pro','Console usage 1×: about 400K Flash or 133K Pro tokens per 5 hours, 4M / 1.3M per week','30 requests per minute, replies up to 4,096 tokens','API access, pay with credits','Agents, memory and documents','Email support'] },
   { id:'max',  name:'Max',  price:'$100', per:'/mo', color:'#00CFFF', tag:'5× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 5× Pro: about 2M Flash or 670K Pro tokens per 5 hours, 20M / 6.7M per week','$100 API credit included each month','Higher rate limits','Priority support'] },
   { id:'ultra',name:'Ultra',price:'$200', per:'/mo', color:'#FBBF24', tag:'10× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 10× Pro, weekly limit only: about 40M Flash or 13M Pro tokens per week','$200 API credit included each month','Highest rate limits','Priority queue and support'] }
@@ -4573,8 +4574,34 @@ async function nxBillingPost(path, body){
   if(!r.ok){var e=new Error(d.error||('Request failed ('+r.status+')'));e.code=d.code;throw e;}
   return d;
 }
+// ── Payment gate: the Console needs a paid or trialing plan. Without one, a screen in front of the Console starts the
+// card-required 14-day trial (Pro) or a paid plan through Stripe. The server refuses chat and API calls for these orgs too.
+var NX_OPEN_PLANS=['pro','max','ultra','team','enterprise'];
+function nxGate(){
+  var el=document.getElementById('nxGate');
+  if(!window._consoleUser){ if(el) el.remove(); return; }
+  var org=getActiveOrg(), ok=org && NX_OPEN_PLANS.indexOf(nxPlanId(org.plan))>=0;
+  if(window._nxPaying && Date.now()<window._nxPaying){ ok=true; }   // just back from Stripe: the webhook sets the plan within seconds
+  if(ok){ if(el) el.remove(); return; }
+  if(!el){ el=document.createElement('div'); el.id='nxGate'; document.body.appendChild(el); }
+  var owner=!org || ['owner'].indexOf(org.my_role)>=0, esc=function(t){return String(t||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
+  var others=_orgs.filter(function(o){return o.id!==(org&&org.id) && NX_OPEN_PLANS.indexOf(nxPlanId(o.plan))>=0;});
+  el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-labelledby','nxGateT');
+  el.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(2,24,48,.96);display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto;font-family:var(--font,system-ui,sans-serif)';
+  el.innerHTML='<div style="max-width:560px;width:100%;background:#062644;border:1px solid rgba(5,210,253,.28);border-radius:18px;padding:32px;color:#EAF6FC;box-shadow:0 20px 60px rgba(0,0,0,.45)">'
+    +(owner
+      ? '<h2 id="nxGateT" style="font-size:26px;line-height:1.2;margin:0 0 10px">Start your 14-day free trial</h2>'
+        +'<p style="color:#93B6C8;font-size:15px;line-height:1.6;margin:0 0 20px">Use NexGen Pro free for 14 days. A card is required, entered securely on Stripe; nothing is charged today. On day 15 your plan becomes Pro at $20/mo unless you cancel from Manage billing.</p>'
+        +'<button onclick="nxFinishChosenPlan(\'pro\')" style="width:100%;padding:14px;border:0;border-radius:12px;background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:#021830;font-weight:700;font-size:15px;cursor:pointer">Start free trial</button>'
+        +'<p style="color:#6E95AA;font-size:13px;margin:16px 0 8px">Or go straight to a larger plan:</p>'
+        +'<div style="display:flex;gap:10px;flex-wrap:wrap"><button onclick="nxFinishChosenPlan(\'max\')" style="flex:1;min-width:150px;padding:11px;border:1px solid rgba(5,210,253,.28);border-radius:10px;background:rgba(5,210,253,.10);color:#EAF6FC;font-weight:600;cursor:pointer">Max, $100/mo</button><button onclick="nxFinishChosenPlan(\'ultra\')" style="flex:1;min-width:150px;padding:11px;border:1px solid rgba(5,210,253,.28);border-radius:10px;background:rgba(5,210,253,.10);color:#EAF6FC;font-weight:600;cursor:pointer">Ultra, $200/mo</button></div>'
+      : '<h2 id="nxGateT" style="font-size:24px;margin:0 0 10px">'+esc(org.name)+' needs a plan</h2><p style="color:#93B6C8;font-size:15px;line-height:1.6;margin:0 0 16px">Only the owner of this organization can start the free trial or a plan. Ask them to sign in and start it.</p>')
+    +(others.length?'<p style="color:#6E95AA;font-size:13px;margin:18px 0 8px">Or switch to an organization that has a plan:</p>'+others.map(function(o){return '<button onclick="setActiveOrg(\''+esc(o.id)+'\');nxGate()" style="display:block;width:100%;text-align:left;margin-bottom:6px;padding:10px 12px;border:1px solid rgba(5,210,253,.2);border-radius:10px;background:transparent;color:#EAF6FC;cursor:pointer">'+esc(o.name)+'</button>';}).join(''):'')
+    +'<p style="margin:20px 0 0;font-size:13px;color:#6E95AA">Signed in as '+esc(window._consoleUser.email)+' &middot; <a href="#" onclick="consoleSignOut();return false" style="color:#05D2FD">Sign out</a> &middot; <a href="/#pricing" style="color:#05D2FD">See plans</a></p></div>';
+}
 function nxOpenUsage(){ var b=document.querySelector(".main-tab[onclick*=\"mainTab('usage'\"]"); if(b) mainTab('usage', b); }
 async function nxFinishChosenPlan(pl){
+  if(window._nxCheckoutAt && Date.now()-window._nxCheckoutAt<15000) return;   // sign-up and the page's own hand-off can both ask; start checkout once
   if(pl==='credits'){ nxOpenUsage(); toast('Add credits here, under Usage.','ok'); return; }
   var names={pro:'Pro',max:'Max',ultra:'Ultra'}; if(!names[pl]) return;
   try{
@@ -4589,12 +4616,12 @@ async function nxFinishChosenPlan(pl){
     }
     var org=getActiveOrg();
     if(org && nxPlanId(org.plan)===pl){ nxOpenUsage(); toast('You are already on '+names[pl]+'.','ok'); return; }
-    toast('Opening secure checkout for '+names[pl]+'…','ok');
+    window._nxCheckoutAt=Date.now(); toast('Opening secure checkout for '+names[pl]+'…','ok');
     var d=await nxBillingPost('checkout',{plan:pl,interval:'month'});
     window.location.href=d.checkout_url;
   }catch(e){
     if(e.code==='use_portal') return nxManageBilling();
-    nxOpenUsage(); toast('Could not open checkout for '+names[pl]+': '+e.message,'err');
+    window._nxCheckoutAt=0; nxOpenUsage(); toast('Could not open checkout for '+names[pl]+': '+e.message,'err');
   }
 }
 async function nxUpgradeClick(id,interval){
@@ -6614,7 +6641,7 @@ function docDLhtml(id){
       <input id="cPassUp" type="password" placeholder="Min. 6 characters" style="width:100%;background:#0B1725;border:1px solid rgba(0,207,255,.15);border-radius:7px;padding:10px 13px;font-family:var(--mono,monospace);font-size:12px;color:#F0F4F8;outline:none;margin-bottom:12px;box-sizing:border-box"/>
       <div style="font-family:var(--mono,monospace);font-size:8px;color:#4A6C84;letter-spacing:2px;text-transform:uppercase;margin-bottom:8px">Plan</div>
       <div id="cPlanRow" style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:14px">
-        <div class="cplan-opt" onclick="selectConsolePlan('free',this)" style="background:rgba(0,207,255,.08);border:1px solid rgba(0,207,255,.4);border-radius:7px;padding:8px 4px;text-align:center;cursor:pointer;transition:all .15s"><div style="font-family:var(--mono,monospace);font-size:7px;color:#4A6C84;text-transform:uppercase">FREE</div><div style="font-size:11px;font-weight:700;color:#00CFFF;margin-top:2px">$0</div></div>
+        <div class="cplan-opt" onclick="selectConsolePlan('free',this)" style="background:rgba(0,207,255,.08);border:1px solid rgba(0,207,255,.4);border-radius:7px;padding:8px 4px;text-align:center;cursor:pointer;transition:all .15s"><div style="font-family:var(--mono,monospace);font-size:7px;color:#4A6C84;text-transform:uppercase">TRIAL</div><div style="font-size:11px;font-weight:700;color:#00CFFF;margin-top:2px">$0</div></div>
         <div class="cplan-opt" onclick="selectConsolePlan('pro',this)" style="background:transparent;border:1px solid rgba(0,207,255,.15);border-radius:7px;padding:8px 4px;text-align:center;cursor:pointer;transition:all .15s"><div style="font-family:var(--mono,monospace);font-size:7px;color:#4A6C84;text-transform:uppercase">PRO</div><div style="font-size:11px;font-weight:700;color:#8BAFC8;margin-top:2px">$20</div></div>
         <div class="cplan-opt" onclick="selectConsolePlan('max',this)" style="background:transparent;border:1px solid rgba(0,207,255,.15);border-radius:7px;padding:8px 4px;text-align:center;cursor:pointer;transition:all .15s"><div style="font-family:var(--mono,monospace);font-size:7px;color:#4A6C84;text-transform:uppercase">MAX</div><div style="font-size:11px;font-weight:700;color:#8BAFC8;margin-top:2px">$100</div></div>
         <div class="cplan-opt" onclick="selectConsolePlan('ultra',this)" style="background:transparent;border:1px solid rgba(0,207,255,.15);border-radius:7px;padding:8px 4px;text-align:center;cursor:pointer;transition:all .15s"><div style="font-family:var(--mono,monospace);font-size:7px;color:#4A6C84;text-transform:uppercase">ULTRA</div><div style="font-size:11px;font-weight:700;color:#8BAFC8;margin-top:2px">$200</div></div>
@@ -6623,8 +6650,8 @@ function docDLhtml(id){
       <button id="cBtnUp" onclick="consoleSignUp()" style="width:100%;padding:11px;background:var(--accent,#00CFFF);color:#04080E;border:none;border-radius:8px;font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;cursor:pointer;margin-bottom:10px">Create Account &#x2192;</button>
       <div style="display:flex;align-items:center;gap:10px;margin:2px 0 12px"><div style="flex:1;height:1px;background:rgba(0,207,255,.12)"></div><span style="font-family:var(--mono,monospace);font-size:8.5px;color:#4A6C84;letter-spacing:1px">OR</span><div style="flex:1;height:1px;background:rgba(0,207,255,.12)"></div></div>
       <button id="cBtnGoogleUp" type="button" onclick="consoleGoogle()" style="width:100%;padding:10px;background:#fff;color:#1F1F1F;border:none;border-radius:8px;font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;cursor:pointer;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:9px"><svg width="16" height="16" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 010-9.4l-7.9-6.1a24 24 0 000 21.6l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
-      <div style="text-align:center;font-family:var(--mono,monospace);font-size:9px;color:#4A6C84;margin-bottom:6px">Google accounts start on the Free plan.</div>
-      <div style="text-align:center;font-family:var(--mono,monospace);font-size:9px;color:#4A6C84">Free: no card &nbsp;&middot;&nbsp; Enterprise: <a href="mailto:support@corverxis.com" style="color:var(--accent,#00CFFF);text-decoration:none">contact sales</a></div>
+      <div style="text-align:center;font-family:var(--mono,monospace);font-size:9px;color:#4A6C84;margin-bottom:6px">Every new account starts with a 14-day free trial of Pro.</div>
+      <div style="text-align:center;font-family:var(--mono,monospace);font-size:9px;color:#4A6C84">Card required through Stripe, nothing charged today &nbsp;&middot;&nbsp; Enterprise: <a href="mailto:support@corverxis.com" style="color:var(--accent,#00CFFF);text-decoration:none">contact sales</a></div>
       <div style="margin-top:8px;text-align:center;font-family:var(--mono,monospace);font-size:8.5px;color:#4A6C84">Already have an account? <span onclick="consoleAuthTab('in')" style="color:var(--accent,#00CFFF);cursor:pointer">Sign in</span></div>
     </div>
   </div>
@@ -6687,6 +6714,7 @@ function docDLhtml(id){
   // is remembered so the plans open as soon as the customer is in the Console.
   (function(){
     var q=new URLSearchParams(window.location.search), pl=q.get('plan');
+    if(pl==='trial' || (q.get('signup') && !pl)) pl='pro';   // every new account starts with the card-required trial, which is Pro
     window._nxAuthTab = q.get('signin') ? 'in' : 'up';
     if(['pro','max','ultra'].indexOf(pl)>=0){ try{ localStorage.setItem('nx_after_auth_plan', pl); }catch(e){} }
     else if(q.get('open')==='usage'){ try{ localStorage.setItem('nx_after_auth_plan', 'credits'); }catch(e){} }
@@ -6704,7 +6732,7 @@ function docDLhtml(id){
   // Back from Stripe Checkout for a plan: the webhook sets the plan within seconds, so reload once to pick it up.
   (function(){
     var p=new URLSearchParams(window.location.search), b=p.get('billing');
-    if(b==='success'){history.replaceState(null,'',window.location.pathname);setTimeout(function(){try{toast('Payment received. Updating your plan…','ok');}catch(e){}},800);setTimeout(function(){window.location.reload();},4500);}
+    if(b==='success'){window._nxPaying=Date.now()+30000;history.replaceState(null,'',window.location.pathname);setTimeout(function(){try{toast('Payment received. Updating your plan…','ok');}catch(e){}},800);setTimeout(function(){window.location.reload();},4500);}
     else if(b==='cancelled'){history.replaceState(null,'',window.location.pathname);setTimeout(function(){try{toast('Checkout cancelled. You have not been charged.','ok');}catch(e){}},800);}
   })();
   // Stripe success
@@ -6897,11 +6925,11 @@ function docDLhtml(id){
       return;
     }
     closeConsoleAuth();
-    // Redirect to Stripe for paid plans
-    if(plan!=='free'&&plan!=='enterprise'&&STRIPE[plan]){
-      localStorage.setItem('nc_pending_plan',plan);
-      setTimeout(function(){window.open(STRIPE[plan],'_blank');},600);
-    } else if(plan==='enterprise'){
+    // Every new account goes to Stripe: the 14-day trial (Pro) for Free, or the paid plan picked on the form.
+    if(plan!=='enterprise'){
+      var chosen=null; try{ chosen=localStorage.getItem('nx_after_auth_plan'); localStorage.removeItem('nx_after_auth_plan'); }catch(e){}   // a plan picked on the front page wins
+      setTimeout(function(){ nxFinishChosenPlan(chosen || (plan==='free'?'pro':plan)); }, 900);
+    } else {
       window.open('mailto:support@corverxis.com?subject=NexGen%20Console%20Enterprise%20Enquiry','_blank');
     }
   };
@@ -6917,6 +6945,7 @@ function docDLhtml(id){
 
   window.consoleSignOut = async function(){
     await getSB().auth.signOut();
+    var g=document.getElementById('nxGate'); if(g) g.remove();
     window._consoleUser=null; window._consolePlan='free';
     var pill=document.getElementById('consoleUserPill');
     if(pill) pill.style.display='none';

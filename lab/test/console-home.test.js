@@ -11,13 +11,16 @@ assert.deepStrictEqual(plans.map((p) => p.id), ['free', 'pro', 'max', 'ultra'], 
 const html = h.render({ staticDir });
 for (const p of plans) assert.ok(html.includes(`${p.price}<small>${p.per || ''}</small>`), `shows the ${p.name} price`);
 assert.ok(!/<!--NX_/.test(html), 'no template markers left');
-assert.ok(html.includes('href="/console?signup=1">Start free'), 'Free opens sign-up');
+assert.ok(html.includes('href="/console?signup=1&plan=trial">Start free trial'), 'the trial card opens sign-up for the trial');
+assert.ok(!/no card|Free plan needs/i.test(html), 'the page no longer promises access without a card');
+assert.ok(/card is required/i.test(html), 'it says a card is required');
 for (const id of ['pro', 'max', 'ultra']) assert.ok(html.includes(`href="/console?signup=1&plan=${id}"`), `${id} opens sign-up with the plan`);
 assert.ok(html.includes('href="/console?signin=1"'), 'returning customers can sign in');
 assert.ok(html.includes('id="themeLbl"'), 'a labelled dark and light switch');
 assert.ok(html.includes('href="/pricing"'), 'links the full pricing page');
 const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
 assert.deepStrictEqual(ld.offers.map((o) => o.price), ['0.00', '20.00', '100.00', '200.00'], 'search engines see the same prices');
+assert.equal(plans[0].name, 'Free trial');
 assert.ok(!/qwen/i.test(html), 'no base model names');
 
 // Malformed or missing lists never break the page
@@ -33,4 +36,10 @@ assert.ok(consoleHtml.includes("fetch(getBackendUrl()+'/api/organizations',{meth
 console.log('console-home: all checks passed');
 
 // The full pricing page sends every plan to sign-up and credits to the Console
-for (const f of ['../static/pricing.html', '../../product/pricing.html']) { const t = fs.readFileSync(path.join(__dirname, f), 'utf8'); assert.ok(t.includes("'/console?signup=1' + (['pro', 'max', 'ultra']"), f); assert.ok(!t.includes("plan changes go through sales"), f); assert.ok(t.includes("'/console?signin=1&open=usage'"), f); }
+for (const f of ['../static/pricing.html', '../../product/pricing.html']) { const t = fs.readFileSync(path.join(__dirname, f), 'utf8'); assert.ok(t.includes("'/console?signup=1&plan=' + (['pro', 'max', 'ultra'].indexOf(plan) >= 0 ? plan : 'trial')"), f); assert.ok(!t.includes('needs no credit card'), f); assert.ok(t.includes('Card required through Stripe'), f); assert.ok(!t.includes("plan changes go through sales"), f); assert.ok(t.includes("'/console?signin=1&open=usage'"), f); }
+
+// The payment gate in the Console
+assert.ok(consoleHtml.includes("if(pl==='trial' || (q.get('signup') && !pl)) pl='pro';"), 'every new account starts the card-required trial');
+assert.ok(consoleHtml.includes('function nxGate()') && consoleHtml.includes('setTimeout(nxGate, 0);'), 'the gate runs once organizations load');
+assert.ok(consoleHtml.includes("var NX_OPEN_PLANS=['pro','max','ultra','team','enterprise'];"), 'paid, trialing (Pro), Team and Enterprise organizations pass');
+console.log('console gate: checks passed');
