@@ -1733,7 +1733,7 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
           <div class="ng-page-header">
             <div>
               <div class="ng-page-title">&#129514; JupyterLab <span class="ng-badge ng-badge-beta" style="font-size:10px;vertical-align:middle">GPU</span></div>
-              <div class="ng-page-sub">A full JupyterLab on the GPU you start in Model Training: notebooks, files, a real terminal and PyTorch. GPU time is charged to your credits.</div>
+              <div class="ng-page-sub">A full JupyterLab on the GPU you start in Model Training: notebooks, files, a real terminal and PyTorch. The GPU runs in your own RunPod account and RunPod bills you directly.</div>
             </div>
           </div>
           <div id="jlRoot"></div>
@@ -1772,7 +1772,7 @@ html[data-theme="light"] .main-tab-bar .main-tab.active{background:rgba(0,200,25
           <div class="ng-page-header">
             <div>
               <div class="ng-page-title">&#128640; Endpoints <span class="ng-badge ng-badge-beta" style="font-size:10px;vertical-align:middle">GPU</span></div>
-              <div class="ng-page-sub">Deploy a model on its own GPU and call it with the NexGen API. Billed by the hour from your credits while it runs; pause it to stop billing.</div>
+              <div class="ng-page-sub">Deploy a model on its own GPU and call it with the NexGen API. It runs in your own RunPod account and RunPod bills you by the hour while it runs; pause it to stop billing.</div>
             </div>
           </div>
           <div id="epRoot"></div>
@@ -4556,7 +4556,7 @@ async function purchaseCredits() {
   } catch(e) { toast('Network error starting checkout', 'err'); }
 }
 
-// ── Plans (same structure as /pricing). Self-serve checkout is added with Stripe; until then upgrades go through sales.
+// ── Plans (same structure as /pricing). Upgrades and billing go through Stripe Checkout and the Stripe customer portal (stripe-plans.js).
 // Usage figures below mirror lab/limits.js (points: Flash 1, Pro 3, Ultra 8 per 1,000 tokens). Update both together.
 var NX_PLANS = [
   { id:'free', name:'Free', price:'$0', per:'', color:'#7A9CC4', tag:'Try NexGen Flash', items:['NexGen Flash','14-day free trial, then upgrade to keep going','Console usage: about 40K Flash tokens per 5 hours, 200K per week','10 requests per minute, replies up to 1,024 tokens','Community support'] },
@@ -4565,15 +4565,33 @@ var NX_PLANS = [
   { id:'ultra',name:'Ultra',price:'$200', per:'/mo', color:'#FBBF24', tag:'10× the usage of Pro', items:['NexGen Flash + Pro today; Ultra when it launches','Console usage 10× Pro, weekly limit only: about 40M Flash or 13M Pro tokens per week','$200 API credit included each month','Highest rate limits','Priority queue and support'] }
 ];
 function nxPlanId(p){return p==='flash'?'free':p;}
-function nxUpgradeClick(id){
-  toast('Self-serve checkout is coming soon. To switch to '+id.charAt(0).toUpperCase()+id.slice(1)+' now, email sales@corverxis.com.','ok');
+async function nxBillingPost(path, body){
+  var org=getActiveOrg(); if(!org) throw new Error('Select an organization first.');
+  var token=await getSupabaseAccessToken(); if(!token) throw new Error('Your sign-in expired. Please sign in again.');
+  var r=await fetch(getBackendUrl()+'/api/organizations/'+org.id+'/billing/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify(body||{})});
+  var d=await r.json().catch(function(){return {};});
+  if(!r.ok){var e=new Error(d.error||('Request failed ('+r.status+')'));e.code=d.code;throw e;}
+  return d;
+}
+async function nxUpgradeClick(id,interval){
+  try{
+    toast('Opening secure checkout…','ok');
+    var d=await nxBillingPost('checkout',{plan:id,interval:interval||'month'});
+    window.location.href=d.checkout_url;
+  }catch(e){
+    if(e.code==='use_portal'){return nxManageBilling();}
+    toast(e.message,'err');
+  }
+}
+async function nxManageBilling(){
+  try{var d=await nxBillingPost('portal',{});window.location.href=d.portal_url;}catch(e){toast(e.message,'err');}
 }
 function nxPlansHtml(current){
   var cur=nxPlanId(current),order=['free','pro','max','ultra'],ci=order.indexOf(cur);
   var cards=NX_PLANS.map(function(p){
     var isCur=p.id===cur,idx=order.indexOf(p.id);
     var btn=isCur?'<div class="key-act-btn" style="text-align:center;opacity:.7;cursor:default">Current plan</div>'
-      :(idx>ci?'<button class="key-act-btn primary" style="width:100%" onclick="nxUpgradeClick(\''+p.id+'\')">Upgrade to '+p.name+'</button>':'<div style="font-size:10px;color:var(--muted);text-align:center">Included in your plan</div>');
+      :(idx>ci?'<button class="key-act-btn primary" style="width:100%" onclick="nxUpgradeClick(\''+p.id+'\')">Upgrade to '+p.name+'</button>'+(p.id==='pro'?'<a href="#" style="font-size:10px;color:#22D3A5;text-align:center" onclick="nxUpgradeClick(\'pro\',\'year\');return false">or $18/mo billed annually</a>':''):'<div style="font-size:10px;color:var(--muted);text-align:center">Included in your plan</div>');
     return '<div style="padding:16px;background:#0A1628;border:1px solid '+(isCur?p.color:'#1B3050')+';border-radius:10px;display:flex;flex-direction:column;gap:8px">'
       +'<div style="font-family:var(--mono);font-size:11px;letter-spacing:1.5px;color:'+p.color+';font-weight:700">'+p.name.toUpperCase()+'</div>'
       +'<div style="font-size:26px;font-weight:700;color:#D0E8FF">'+p.price+'<span style="font-size:12px;font-weight:400;color:#7A9CC4">'+p.per+'</span></div>'
@@ -4583,6 +4601,7 @@ function nxPlansHtml(current){
   }).join('');
   return '<div class="key-card" style="margin-bottom:16px"><div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Plans</div>'
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">'+cards+'</div>'
+    +(['pro','max','ultra'].indexOf(cur)>=0?'<div style="margin-top:12px"><button class="key-act-btn" onclick="nxManageBilling()">Manage billing</button> <span style="font-size:11px;color:#7A9CC4">Change card, switch plan, download invoices or cancel. Owner only.</span></div>':'')
     +'<div style="margin-top:12px;font-size:11px;color:#7A9CC4">Teams of 5&ndash;150 get Team plans (Standard from $20/seat, Premium from $100/seat) and larger organizations can use Enterprise. Email <a href="mailto:sales@corverxis.com" style="color:#00CFFF">sales@corverxis.com</a>. <a href="/pricing" target="_blank" rel="noopener" style="color:#00CFFF">Compare all plans &rarr;</a></div></div>';
 }
 
@@ -5556,7 +5575,7 @@ function renderTrainGpuCard() {
 async function trainGpuProvision() {
   var jobId = _trainGpuJobSel, g = _trainGpuTypes.filter(function(x){ return x.id === _trainSelectedGpuType; })[0];
   if (!jobId || !g) { toast('Choose a job and a GPU first', 'err'); return; }
-  if (!confirm('Start a real '+g.name+' GPU now at about $'+trainGpuPrice(g).toFixed(2)+'/hr?\nBilling starts immediately and continues until you stop it.')) return;
+  if (!confirm('Start a real '+g.name+' GPU now at about $'+trainGpuPrice(g).toFixed(2)+'/hr?\nRunPod bills your own account from the moment it starts until you stop it.')) return;
   var org = getActiveOrg(); var token = await getSupabaseAccessToken();
   _trainGpuBusy = true; renderTrainGpuCard();
   try {
@@ -5621,7 +5640,7 @@ async function confirmTrainProvision(jobId) {
   if (!_trainSelectedGpuType) { toast('Select a GPU type first', 'err'); return; }
   var est = _trainGpuTypes.find(function(g){ return g.id === _trainSelectedGpuType; });
   var priceStr = est ? '~$'+(est.price_per_hr_secure||est.price_per_hr_community||0).toFixed(2)+'/hr' : 'an unknown rate';
-  if (!confirm('This will immediately provision a real GPU pod on RunPod at '+priceStr+' and start billing. Continue?')) return;
+  if (!confirm('This will immediately provision a real GPU pod on RunPod at '+priceStr+' in your own RunPod account and RunPod starts billing you. Continue?')) return;
   var org = getActiveOrg();
   var token = await getSupabaseAccessToken();
   try {
@@ -6649,6 +6668,12 @@ function docDLhtml(id){
     else { window._consoleUser=null; window._consolePlan='free'; }
   });
 
+  // Back from Stripe Checkout for a plan: the webhook sets the plan within seconds, so reload once to pick it up.
+  (function(){
+    var p=new URLSearchParams(window.location.search), b=p.get('billing');
+    if(b==='success'){history.replaceState(null,'',window.location.pathname);setTimeout(function(){try{toast('Payment received. Updating your plan…','ok');}catch(e){}},800);setTimeout(function(){window.location.reload();},4500);}
+    else if(b==='cancelled'){history.replaceState(null,'',window.location.pathname);setTimeout(function(){try{toast('Checkout cancelled. You have not been charged.','ok');}catch(e){}},800);}
+  })();
   // Stripe success
   (function(){
     var p=new URLSearchParams(window.location.search);
