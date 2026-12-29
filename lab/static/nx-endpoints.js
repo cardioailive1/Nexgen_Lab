@@ -10,6 +10,7 @@
   async function load() {
     try { EP.list = await nxApi('GET', '/model-endpoints'); EP.msg = ''; } catch (e) { EP.list = []; EP.msg = e.message; }
     try { EP.hf = await nxApi('GET', '/integrations/huggingface'); } catch (e) {}
+    if (window.nxRunpodLoad) await window.nxRunpodLoad();
     try { EP.weights = await nxApi('GET', '/model-weights'); } catch (e) { EP.weights = []; }
     try { EP.models = await nxApi('GET', '/models'); } catch (e) { EP.models = []; }
     try { var jobs = await nxApi('GET', '/training-jobs'); EP.jobs = jobs.filter(function (j) { return j.checkpoint_uri; }); } catch (e) { EP.jobs = []; }
@@ -17,6 +18,8 @@
   }
   async function loadGpus() {
     EP.gpuErr = null;
+    if (window.nxRunpodLoad) await window.nxRunpodLoad();
+    if (window.RPX && !window.RPX.st.connected) { EP.gpus = []; render(); return; }
     try { EP.gpus = await nxApi('GET', '/training-jobs/gpu-types'); } catch (e) { EP.gpus = []; EP.gpuErr = e.message; }
     render();
   }
@@ -75,7 +78,7 @@
     var el = root(); if (!el) return;
     var h = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><button class="nb-x nb-pri2" onclick="epToggle()">' + (EP.open ? 'Close' : '+ New endpoint') + '</button><button class="nb-x" onclick="epLoad()">Refresh</button></div>';
     if (EP.msg) h += '<div style="color:#F87171;font-size:12px;margin-bottom:10px">' + ex(EP.msg) + '</div>';
-    h += hfCard() + weightsCard();
+    h += (window.nxRunpodCard ? window.nxRunpodCard('epAfterRp') : '') + hfCard() + weightsCard();
     if (EP.open) h += form();
     if (!EP.list.length && !EP.msg) h += '<div style="border:1px dashed #1B3050;border-radius:8px;padding:24px;color:#9CC4E4;font-size:13px">No endpoints yet. An endpoint runs a model on a GPU that only your organization can use, and you call it with the same API as NexGen Flash and Pro, using the model name <code>ep:your-name</code>.</div>';
     h += EP.list.map(function (e) {
@@ -112,10 +115,10 @@
       '<div style="display:flex;gap:10px;margin-bottom:10px"><div style="flex:2"><label style="color:#7A9CC4;font-size:11px">GPU</label><select id="epGpu" style="' + inp + '" onchange="EPX.form.gpu=this.value;epRender()">' + gpuOpts + '</select></div>' +
       '<div style="flex:1"><label style="color:#7A9CC4;font-size:11px">Max context</label><select style="' + inp + '" onchange="EPX.form.len=this.value">' + ['2048', '4096', '8192', '16384', '32768', '65536', '131072'].map(function (n) { return '<option' + (n === f.len ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div>' +
       '<div style="flex:1"><label style="color:#7A9CC4;font-size:11px" title="Only if you set the context above what the model was trained for. Quality can drop on short text.">Stretch from (YaRN)</label><select style="' + inp + '" onchange="EPX.form.native=this.value">' + [['', 'Not needed'], ['8192', '8192'], ['16384', '16384'], ['32768', '32768'], ['65536', '65536']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === (f.native || '') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div></div>' +
-      '<div style="display:flex;gap:10px;align-items:center"><button class="nb-x nb-pri2" ' + (EP.busy ? 'disabled' : '') + ' onclick="epDeploy()">Deploy</button><span style="color:#F59E0B;font-size:11px">' + (sel ? 'Charged ' + money(gpuPrice(sel)) + '/hr to your credits from the moment it starts until you pause it.' : 'Billed by the hour while running.') + '</span></div></div>';
+      '<div style="display:flex;gap:10px;align-items:center"><button class="nb-x nb-pri2" ' + (EP.busy ? 'disabled' : '') + ' onclick="epDeploy()">Deploy</button><span style="color:#F59E0B;font-size:11px">' + (sel ? 'RunPod bills your account ' + money(gpuPrice(sel)) + '/hr from the moment it starts until you pause it.' : 'Billed by RunPod while running.') + '</span></div></div>';
   }
 
-  window.EPX = EP; window.epRender = render; window.epLoad = load;
+  window.EPX = EP; window.epRender = render; window.epLoad = load; window.epAfterRp = function () { loadGpus().then(load); };
   window.epToggle = function () { EP.open = !EP.open; render(); if (EP.open && !EP.gpus.length) loadGpus(); };
   window.epSrc = function (s) { EP.src = s; if (s === 'weights' && !EP.form.weights) { var r = EP.weights.filter(function (w) { return w.status === 'ready'; })[0]; if (r) EP.form.weights = r.id; } if (s === 'job' && !EP.form.job && EP.jobs[0]) EP.form.job = EP.jobs[0].id; if (s === 'version' && !EP.form.version && dv()[0]) EP.form.version = dv()[0].id; render(); };
   window.epCopy = function (id) { var e = EP.list.filter(function (x) { return x.id === id; })[0]; if (e && navigator.clipboard) navigator.clipboard.writeText(curl(e)).then(function () { toast('Copied', 'ok'); }); };
@@ -129,7 +132,7 @@
     else if (EP.src === 'weights') { body.weights_id = f.weights || (EP.weights.filter(function (w) { return w.status === 'ready'; })[0] || {}).id; if (!body.weights_id) { toast('Choose an uploaded model', 'err'); return; } }
     else if (EP.src === 'job') body.training_job_id = f.job || (EP.jobs[0] && EP.jobs[0].id); else { if (!f.ref.trim()) { toast('Enter a Hugging Face model id', 'err'); return; } body.model_ref = f.ref.trim(); }
     var g = EP.gpus.filter(function (x) { return x.id === f.gpu; })[0];
-    if (!confirm('Deploy now? This starts a real ' + (g ? g.name : 'GPU') + ' at about ' + (g ? money(gpuPrice(g)) : 'the listed') + '/hr, charged to your credits until you pause or delete the endpoint.')) return;
+    if (!confirm('Deploy now? This starts a real ' + (g ? g.name : 'GPU') + ' at about ' + (g ? money(gpuPrice(g)) : 'the listed') + '/hr, billed by RunPod to your own account until you pause or delete the endpoint.')) return;
     EP.busy = true; render();
     try { await nxApi('POST', '/model-endpoints', body); toast('Endpoint deploying', 'ok'); EP.open = false; EP.form = { name: '', ref: '', job: '', weights: '', version: '', gpu: '', len: '8192', native: '' }; }
     catch (e) { toast(e.message, 'err'); }
@@ -143,7 +146,7 @@
   window.epSafety = function (id) { act(id, '/safety-check', 'POST', 'Safety check finished', 'Run the safety check now? It sends 14 test prompts to your endpoint and takes a minute or two. The GPU keeps billing while it runs.'); };
   window.epPause = function (id, keep) {
     var e = EP.list.filter(function (x) { return x.id === id; })[0] || {};
-    act(id, '/pause', 'POST', 'Endpoint paused', keep ? 'Pause this endpoint? The GPU stops and its hourly charge stops. The model stays on the disk so it resumes quickly. The disk costs about ' + money((e.storage_cost_per_hr || 0) * 24 * 30) + '/month while paused.' : 'Pause and delete the disk? No charge while paused. Resuming downloads the model again.', { keep_disk: !!keep });
+    act(id, '/pause', 'POST', 'Endpoint paused', keep ? 'Pause this endpoint? The GPU stops and its hourly charge stops. The model stays on the disk so it resumes quickly. ' + (e.byo_runpod ? 'RunPod bills the disk to your account while paused.' : 'The disk costs about ' + money((e.storage_cost_per_hr || 0) * 24 * 30) + '/month while paused.') : 'Pause and delete the disk? No charge while paused. Resuming downloads the model again.', { keep_disk: !!keep });
   };
   window.epResume = function (id) { act(id, '/resume', 'POST', 'Endpoint starting', 'Resume this endpoint? The GPU starts and billing restarts.'); };
   window.epDelete = function (id) { act(id, '', 'DELETE', 'Endpoint deleted', 'Delete this endpoint permanently? The GPU stops and the model name stops working.'); };

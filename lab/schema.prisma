@@ -938,6 +938,9 @@ model Organization {
   agentTools     AgentTool[]
   hfTokenEnc     String?  @map("hf_token_enc")      // AES-256-GCM encrypted Hugging Face token; never returned by the API
   hfTokenLast4   String?  @map("hf_token_last4")
+  runpodKeyEnc   String?  @map("runpod_key_enc") @db.Text   // the organization's own RunPod API key, AES-256-GCM encrypted; GPUs for the Workbench run in this account and RunPod bills the customer directly
+  runpodKeyLast4 String?  @map("runpod_key_last4")
+  runpodAccount  String?  @map("runpod_account")           // the RunPod account email RunPod reported when the key was checked
   agents      Agent[]
   deployments Deployment[]
   sessions    CustomerSession[]
@@ -1034,7 +1037,8 @@ model CustomerTrainingJob {
   costPerHr        Float?   @map("cost_per_hr")
   gpuProvisionedAt DateTime? @map("gpu_provisioned_at")
   gpuTerminatedAt  DateTime? @map("gpu_terminated_at")
-  gpuBilledUntil   DateTime? @map("gpu_billed_until")   // GPU time is charged to the organization's credit up to this moment
+  gpuBilledUntil   DateTime? @map("gpu_billed_until")   // GPU time is charged to the organization's credit up to this moment (older pods on NexGen's RunPod account only)
+  byoRunpod        Boolean  @default(false) @map("byo_runpod")   // true: the pod runs in the organization's own RunPod account and RunPod bills them, so NexGen charges no credit
   jupyterToken     String?  @map("jupyter_token")       // secret for this job's JupyterLab; only returned by the /jupyter endpoint
 
   resultMetrics    Json?    @map("result_metrics")
@@ -1386,6 +1390,7 @@ model ModelEndpoint {
   weightsId      String?  @map("weights_id")           // uploaded model weights this endpoint serves (null = a Hugging Face repo)
   diskKept       Boolean  @default(false) @map("disk_kept")   // paused with the pod's disk kept for a quick resume
   storageBilledUntil DateTime? @map("storage_billed_until")
+  byoRunpod      Boolean  @default(false) @map("byo_runpod")   // true: the pod runs in the organization's own RunPod account and RunPod bills them, so NexGen charges no credit
   safetyStatus   String   @default("not_required") @map("safety_status")   // fine-tuned models: unchecked | running | passed | failed; public models: not_required
   safetyReport   Json?    @map("safety_report")
   safetyCheckedAt DateTime? @map("safety_checked_at")

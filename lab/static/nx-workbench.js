@@ -340,12 +340,37 @@
     if (!r.ok) throw new Error((d && d.error) || ('Request failed (' + r.status + ')'));
     return d;
   }
+  // ── Your RunPod account. GPUs for training and endpoints run in the customer's own RunPod account and RunPod bills them.
+  var RPX = { st: { connected: false, last4: null, account: null }, loaded: false, busy: false, msg: '' };
+  window.RPX = RPX;
+  window.nxRunpodLoad = async function () { try { RPX.st = await gApi('GET', '/integrations/runpod'); RPX.msg = ''; } catch (e) { RPX.msg = e.message; } RPX.loaded = true; };
+  window.nxRunpodCard = function (rerender) {
+    var c = RPX.st.connected;
+    return '<div style="border:1px solid #1B3050;border-radius:8px;background:#06101F;padding:12px;margin:8px 0 12px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="color:#D0E8FF;font-size:13px">Your RunPod account</b>' +
+      '<span style="font-size:11px;color:' + (c ? '#22D3A5' : '#F59E0B') + '">' + (c ? 'Connected (key ending ' + ex(RPX.st.last4) + (RPX.st.account ? ', ' + ex(RPX.st.account) : '') + ')' : 'Not connected: required to start a GPU') + '</span><span style="margin-left:auto"></span>' +
+      (c ? '<button class="nb-x nb-danger" onclick="nxRunpodRemove(' + (rerender || 'null') + ')">Disconnect</button>' : '') + '</div>' +
+      '<div style="color:#7A9CC4;font-size:11px;line-height:1.6;margin:6px 0 8px">GPUs for training and endpoints run in your own RunPod account and RunPod bills you directly at its own prices. They do not use NexGen credits. Add funds in RunPod, then paste an API key from RunPod under Settings &gt; API Keys. A restricted key with Pods access is enough. The key is stored encrypted and is only used to start and stop your pods. A GPU keeps billing on RunPod until you stop it.</div>' +
+      (RPX.msg ? '<div style="color:#F87171;font-size:12px;margin-bottom:6px">' + ex(RPX.msg) + '</div>' : '') +
+      '<div style="display:flex;gap:8px"><input id="rpKey" type="password" autocomplete="off" placeholder="' + (c ? 'Paste a new key to replace it' : 'RunPod API key') + '" style="flex:1;background:#0A1628;color:#D0E8FF;border:1px solid #1B3050;border-radius:6px;padding:7px 10px;font-size:12px"/><button class="nb-x nb-pri2" ' + (RPX.busy ? 'disabled' : '') + ' onclick="nxRunpodSave(' + (rerender || 'null') + ')">Save key</button></div></div>';
+  };
+  window.nxRunpodSave = async function (after) {
+    var el = document.getElementById('rpKey'), k = el && el.value.trim(); if (!k) { toast('Paste your RunPod API key', 'err'); return; }
+    RPX.busy = true; RPX.msg = '';
+    try { RPX.st = await gApi('PUT', '/integrations/runpod', { api_key: k }); toast('RunPod account connected', 'ok'); } catch (e) { RPX.msg = e.message; }
+    RPX.busy = false; if (typeof after === 'function') after(); else { gpuRender(); if (window.epLoad) window.epLoad(); }
+  };
+  window.nxRunpodRemove = async function (after) {
+    if (!confirm('Disconnect your RunPod account? You will not be able to start GPUs until you connect one again.')) return;
+    try { RPX.st = await gApi('DELETE', '/integrations/runpod'); RPX.msg = ''; } catch (e) { RPX.msg = e.message; }
+    if (typeof after === 'function') after(); else { gpuRender(); if (window.epLoad) window.epLoad(); }
+  };
   function gMoney(g) { var v = g.price_per_hr || g.price_per_hr_secure || g.price_per_hr_community || 0; return '$' + Number(v).toFixed(2) + '/hr'; }
   async function gpuLoad() {
     GPU.msg = ''; GPU.typesErr = null;
     try { GPU.jobs = await gApi('GET', '/training-jobs'); } catch (e) { GPU.jobs = []; GPU.msg = e.message; }
     try { GPU.datasets = await gApi('GET', '/datasets'); } catch (e) { GPU.datasets = []; }
-    try { GPU.types = await gApi('GET', '/training-jobs/gpu-types'); } catch (e) { GPU.types = []; GPU.typesErr = e.message; }
+    await window.nxRunpodLoad();
+    if (RPX.st.connected) { try { GPU.types = await gApi('GET', '/training-jobs/gpu-types'); } catch (e) { GPU.types = []; GPU.typesErr = e.message; } } else { GPU.types = []; }
     if (!GPU.ds && GPU.datasets[0]) GPU.ds = GPU.datasets[0].id;
     gpuRender();
   }
@@ -354,9 +379,10 @@
     if (!GPU.open) { el.style.display = 'none'; return; }
     el.style.display = '';
     var h = '<div style="border:1px solid #8B5CF6;border-radius:8px;background:#0A1628;padding:14px;margin-bottom:14px">' +
-      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="color:#D0E8FF;font-size:13px">GPU for training</b><span style="font-family:var(--mono,monospace);font-size:10px;color:#F59E0B">Starting a GPU spends real money until you stop it.</span><button class="nb-x" style="margin-left:auto" onclick="gpuToggle()">Close</button></div>';
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="color:#D0E8FF;font-size:13px">GPU for training</b><span style="font-family:var(--mono,monospace);font-size:10px;color:#F59E0B">Starting a GPU bills your own RunPod account until you stop it.</span><button class="nb-x" style="margin-left:auto" onclick="gpuToggle()">Close</button></div>';
+    h += window.nxRunpodCard();
     if (GPU.msg) h += '<div style="color:#F87171;font-size:12px;margin:6px 0">' + ex(GPU.msg) + '</div>';
-    if (GPU.typesErr) h += '<div style="color:#F87171;font-size:12px;margin:6px 0">Could not load GPU types: ' + ex(GPU.typesErr) + (/RUNPOD/i.test(GPU.typesErr) ? ' (the server administrator must set RUNPOD_API_KEY).' : '') + '</div>';
+    if (GPU.typesErr && RPX.st.connected) h += '<div style="color:#F87171;font-size:12px;margin:6px 0">Could not load GPU types: ' + ex(GPU.typesErr) + '' + '</div>';
     if (!GPU.datasets.length && !GPU.jobs.length) h += '<div style="color:#9CC4E4;font-size:12px;margin:8px 0">No datasets or training jobs yet. Upload a dataset in Model Training first, then come back here to create a job and start a GPU.</div>';
     // create job
     if (GPU.datasets.length) {
@@ -395,14 +421,14 @@
   };
   window.gpuStart = async function (jobId) {
     var g = GPU.types.filter(function (t) { return t.id === GPU.pick[jobId]; })[0]; if (!g) return;
-    if (!confirm('Start a real ' + g.name + ' GPU now at about ' + gMoney(g) + '?\nBilling starts immediately and continues until you click Stop GPU.')) return;
+    if (!confirm('Start a real ' + g.name + ' GPU now at about ' + gMoney(g) + '?\nRunPod bills your own RunPod account from the moment it starts until you click Stop GPU.')) return;
     GPU.busy = true; GPU.msg = ''; gpuRender();
     try { var d = await gApi('POST', '/training-jobs/' + encodeURIComponent(jobId) + '/provision-gpu', { gpu_type_id: g.id }); GPU.boot = d.bootstrap_command || null; GPU.pickJob = null; if (GPU.boot && navigator.clipboard) navigator.clipboard.writeText(GPU.boot).catch(function () {}); toast('GPU started', 'ok'); }
     catch (e) { GPU.msg = e.message; }
     GPU.busy = false; await gpuLoad();
   };
   window.gpuStop = async function (jobId) {
-    if (!confirm('Stop this GPU now? Billing stops immediately.')) return;
+    if (!confirm('Stop this GPU now? Billing on RunPod stops.')) return;
     GPU.busy = true; GPU.msg = ''; gpuRender();
     try { await gApi('POST', '/training-jobs/' + encodeURIComponent(jobId) + '/terminate-gpu', {}); toast('GPU stopped', 'ok'); }
     catch (e) { GPU.msg = e.message; }
@@ -438,7 +464,7 @@
     }
     var job = JL.jobs.filter(function (j) { return j.id === JL.sel; })[0] || JL.jobs[0], inf = JL.info;
     var bar = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select class="nb-sel" onchange="jlPick(this.value)">' + JL.jobs.map(function (j) { return '<option value="' + ex(j.id) + '"' + (j.id === JL.sel ? ' selected' : '') + '>' + ex(j.name) + '</option>'; }).join('') + '</select>' +
-      '<span style="color:#7A9CC4;font-size:11px">' + ex(job.gpu_type_id || '') + (inf && inf.cost_per_hr ? ' &middot; charged $' + Number(inf.cost_per_hr).toFixed(2) + '/hr to your credits' : '') + '</span><span style="margin-left:auto"></span>' +
+      '<span style="color:#7A9CC4;font-size:11px">' + ex(job.gpu_type_id || '') + (inf && inf.cost_per_hr ? ' &middot; $' + Number(inf.cost_per_hr).toFixed(2) + '/hr, billed by RunPod' : '') + '</span><span style="margin-left:auto"></span>' +
       (inf && inf.ready ? '<button class="nb-x' + (JL.tool === 'lab' ? ' nb-pri2' : '') + '" onclick="jlTool(\'lab\')">JupyterLab</button><button class="nb-x' + (JL.tool === 'code' ? ' nb-pri2' : '') + '" onclick="jlTool(\'code\')">VS Code</button>' : '') +
       (inf && inf.url ? '<button class="nb-x" onclick="window.open(JL.tool===\'code\'&&JL.info.vscode_url?JL.info.vscode_url:JL.info.url,\'_blank\',\'noopener\')">Open in new tab</button>' : '') +
       '<button class="nb-x" onclick="jlLoad()">Refresh</button><button class="nb-x nb-danger" onclick="jlStop()">Stop GPU</button></div>';
@@ -468,7 +494,7 @@
   };
   window.jlPick = function (id) { JL.sel = id; JL.info = null; JL.loadedFor = null; JL.frameUrl = null; jlRender(); jlPoll(); };
   window.jlStop = async function () {
-    if (!JL.sel || !confirm('Stop this GPU now? JupyterLab closes and billing stops. Files on the GPU machine are deleted unless you saved them elsewhere.')) return;
+    if (!JL.sel || !confirm('Stop this GPU now? JupyterLab closes and billing on RunPod stops. Files on the GPU machine are deleted unless you saved them elsewhere.')) return;
     try { await gApi('POST', '/training-jobs/' + encodeURIComponent(JL.sel) + '/terminate-gpu', {}); toast('GPU stopped', 'ok'); } catch (e) { toast(e.message, 'err'); }
     JL.sel = ''; JL.info = null; JL.loadedFor = null; JL.frameUrl = null; jlLoad();
   };
