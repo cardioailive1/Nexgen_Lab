@@ -6659,9 +6659,18 @@ function docDLhtml(id){
   window._consolePlan = 'free';
 
   // ── Session restore ────────────────────────────────────────────
+  // From the Console's front page: ?signup=1 opens the create-account form, ?signin=1 the sign-in form, and ?plan=pro|max|ultra
+  // is remembered so the plans open as soon as the customer is in the Console.
+  (function(){
+    var q=new URLSearchParams(window.location.search), pl=q.get('plan');
+    window._nxAuthTab = q.get('signin') ? 'in' : 'up';
+    if(['pro','max','ultra'].indexOf(pl)>=0){ try{ localStorage.setItem('nx_after_auth_plan', pl); }catch(e){} }
+    else if(q.get('open')==='usage'){ try{ localStorage.setItem('nx_after_auth_plan', 'credits'); }catch(e){} }
+    if(q.get('signup')||q.get('signin')||pl||q.get('open')){ q.delete('signup'); q.delete('signin'); q.delete('plan'); q.delete('open'); var s=q.toString(); history.replaceState(null,'',window.location.pathname+(s?'?'+s:'')+window.location.hash); }
+  })();
   getSB().auth.getSession().then(function(r){
     if(r.data&&r.data.session){ onConsoleSignedIn(r.data.session.user); }
-    else{ showConsoleAuth('up'); }
+    else{ showConsoleAuth(window._nxAuthTab||'up'); }
   });
   getSB().auth.onAuthStateChange(function(e,s){
     if(s&&s.user) onConsoleSignedIn(s.user);
@@ -6692,6 +6701,11 @@ function docDLhtml(id){
 
   function onConsoleSignedIn(user){
     window._consoleUser = user;
+    // A plan chosen on the front page: open Usage, where the plans and their Upgrade buttons are, once the Console is ready.
+    (function(){ var pl=null; try{ pl=localStorage.getItem('nx_after_auth_plan'); localStorage.removeItem('nx_after_auth_plan'); }catch(e){}
+      if(!pl) return; var names={pro:'Pro',max:'Max',ultra:'Ultra'};
+      setTimeout(function(){ var b=document.querySelector(".main-tab[onclick*=\"mainTab('usage'\"]"); if(b) mainTab('usage', b);
+        try{ toast(pl==='credits' ? 'Add credits here, under Usage.' : 'Choose Upgrade to '+(names[pl]||pl)+' to finish your plan.','ok'); }catch(e){} }, 900); })();
     var plan = (user.user_metadata&&user.user_metadata.plan)||'free';
     window._consolePlan = plan;
     var name = (user.user_metadata&&user.user_metadata.full_name)

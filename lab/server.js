@@ -9736,9 +9736,16 @@ if (aiSearch.indexNowKeyOk(INDEXNOW_KEY)) {
   }, 60000).unref();
 }
 
+// The Console's front page: what it does and every plan and price, with buttons that open sign-up (console-home.js).
+const consoleHome = require('./console-home');
+let _consoleHomeHtml = null;
 app.use((req, res, next) => {
   if (!isConsoleHost(req) || req.method !== 'GET') return next();
-  if (req.path === '/' || req.path === '/index.html') return res.redirect(302, '/console');
+  if (req.path === '/' || req.path === '/index.html') {
+    try { _consoleHomeHtml = _consoleHomeHtml || consoleHome.render({ staticDir: path.join(__dirname, 'static') }); }
+    catch (e) { console.error('[console-home]', e.message); return res.redirect(302, '/console'); }
+    return res.type('html').set('Cache-Control', 'public, max-age=300').send(_consoleHomeHtml);
+  }
   next();
 });
 app.use(express.static(path.join(__dirname, 'static'), { index: false }));

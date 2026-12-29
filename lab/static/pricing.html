@@ -602,42 +602,13 @@ function toggleReload() {
 }
 
 // ── Purchase handler (Stripe integration point) ────────────────────────────────
-async function handlePurchase() {
-  const btn = document.getElementById('payBtn');
-  btn.disabled = true;
-  btn.textContent = '⟳ Redirecting to checkout...';
-  try {
-    // This calls the lab backend which creates a Stripe Checkout Session
-    const resp = await fetch('/api/billing/checkout', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        type:          'credits',
-        amount:        selectedCredit,
-        auto_reload:   reloadOn,
-        reload_amount: reloadOn ? parseInt(document.getElementById('reloadAmount').value) : null,
-        reload_threshold: reloadOn ? parseInt(document.getElementById('reloadThreshold').value) : null,
-      }),
-    });
-    const { url, error } = await resp.json();
-    if (url) {
-      window.location.href = url;  // → Stripe hosted checkout
-    } else {
-      throw new Error(error || 'Checkout failed');
-    }
-  } catch(e) {
-    alert('Purchase error: ' + e.message + '\n\nMake sure you are logged in and the backend is running.');
-    btn.disabled = false;
-    btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg> Pay now';
-  }
+// Credits belong to an organization, so they are bought in the Console's Usage tab once signed in.
+function handlePurchase() {
+  window.location.href = '/console?signin=1&open=usage';
 }
 
 function selectPlan(plan) {
-  if (plan === 'free') { window.location.href = '/console'; return; }
-  // Online checkout is added with Stripe. Until then plan changes go through sales.
-  const name = plan.charAt(0).toUpperCase() + plan.slice(1);
-  window.location.href = 'mailto:sales@corverxis.com?subject=' + encodeURIComponent('NexGen ' + name + ' plan') + '&body=' + encodeURIComponent("Hi, I'd like to switch my organization to the " + name + ' plan.');
+  window.location.href = '/console?signup=1' + (['pro', 'max', 'ultra'].indexOf(plan) >= 0 ? '&plan=' + plan : '');
 }
 
 function contactSales(kind) {
