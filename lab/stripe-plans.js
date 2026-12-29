@@ -12,9 +12,9 @@ const PLAN_PRICES = () => ({
 });
 // API credit included with each paid monthly invoice (what the plan cards promise).
 const INCLUDED_CREDIT = { pro: 0, max: 100, ultra: 200 };
-// The Console's trial: the first time an owner subscribes to Pro, Stripe takes the card and starts STRIPE_TRIAL_DAYS free days
-// (default 14; 0 = no trial), then bills Pro monthly unless the customer cancels. One trial per owner, across all their organizations.
-const TRIAL_DAYS = () => { const n = parseInt(process.env.STRIPE_TRIAL_DAYS, 10); return Number.isFinite(n) && n >= 0 ? n : 14; };
+// Optional card-on-file trial for Pro: set STRIPE_TRIAL_DAYS (off by default, since Free needs no card). When on, the first time an
+// owner subscribes to Pro, Stripe takes the card and gives that many free days, then bills Pro monthly. One trial per owner.
+const TRIAL_DAYS = () => { const n = parseInt(process.env.STRIPE_TRIAL_DAYS, 10); return Number.isFinite(n) && n >= 0 ? n : 0; };
 const TRIAL_PLAN = 'pro';
 /** Whether a checkout gets the free trial: Pro, monthly, trials switched on, and this owner has never started one. */
 function trialFor({ plan, interval, ownerHadTrial }) { return plan === TRIAL_PLAN && interval === 'month' && TRIAL_DAYS() > 0 && !ownerHadTrial ? TRIAL_DAYS() : 0; }
