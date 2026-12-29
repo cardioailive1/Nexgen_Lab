@@ -9894,6 +9894,9 @@ async function main() {
     console.log('pgvector ready');
   } catch (_) { console.log('pgvector: skipped (may not be supported on this instance)'); }
 
+  // Columns the code needs, in case the build's prisma db push was skipped (schema-heal.js). Only adds; never drops.
+  try { await require('./schema-heal').ensureColumns(prisma); } catch (e) { console.warn('[schema-heal]', e.message); }
+
   await seedDatabase();
   await seedApiDev();
   await seedAdminUser();
