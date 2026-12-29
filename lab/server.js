@@ -9541,6 +9541,7 @@ const Stripe = require('stripe');
 const stripeClient = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
+const { priceIdOfSession, planForSubscription } = require('./stripe-console');
 const STRIPE_PRICE_TO_PLAN = {
   [process.env.STRIPE_PRICE_FLASH]: 'flash',
   [process.env.STRIPE_PRICE_PRO]: 'pro',
@@ -9562,7 +9563,12 @@ async function handleStripeCheckoutCompleted(session) {
   const email = session.customer_details?.email || session.customer_email;
   if (!email) return { ok:false, reason:'No email on checkout session — cannot identify customer' };
 
-  const priceId = session.line_items?.data?.[0]?.price?.id || session?.metadata?.price_id;
+  // Stripe leaves line items out of webhook events, so look them up when the session does not carry the price.
+  let priceId = priceIdOfSession(session);
+  if (!priceId && session.id && stripeClient) {
+    try { priceId = (await stripeClient.checkout.sessions.listLineItems(session.id, { limit: 1 })).data?.[0]?.price?.id || null; }
+    catch (err) { return { ok:false, reason:`Could not read the line items of checkout ${session.id}: ${err.message}` }; }
+  }
   const plan = STRIPE_PRICE_TO_PLAN[priceId];
   if (!plan) return { ok:false, reason:`Unrecognized price ID: ${priceId} — check STRIPE_PRICE_* env vars match your actual Stripe price IDs` };
 
@@ -9581,8 +9587,20 @@ async function handleStripeCheckoutCompleted(session) {
   });
   if (!ownedOrg) return { ok:false, reason:`Payment succeeded for ${email} but they do not own any organization — cannot determine which org to upgrade` };
 
-  await prisma.organization.update({ where:{ id:ownedOrg.organizationId }, data:{ plan } });
+  await prisma.organization.update({ where:{ id:ownedOrg.organizationId }, data:{ plan,
+    ...(typeof session.customer === 'string' && { stripeCustomerId: session.customer }),
+    ...(typeof session.subscription === 'string' && { stripeSubscriptionId: session.subscription }) } });
   return { ok:true, email, plan, organizationId:ownedOrg.organizationId, organizationName:ownedOrg.organization.name };
+}
+
+// A Console subscription changed or ended: move the organization to the plan it now pays for, or back to free.
+async function handleStripeSubscriptionChange(sub, deleted) {
+  const org = await prisma.organization.findFirst({ where:{ OR:[{ stripeSubscriptionId: sub.id }, ...(typeof sub.customer === 'string' ? [{ stripeCustomerId: sub.customer }] : [])] } });
+  if (!org) return { ok:false, reason:`No Console organization is linked to subscription ${sub.id}` };
+  const plan = planForSubscription(sub, STRIPE_PRICE_TO_PLAN, deleted);
+  if (!plan || plan === org.plan) return { ok:true, unchanged:true, organizationId:org.id, plan:org.plan };
+  await prisma.organization.update({ where:{ id:org.id }, data:{ plan, ...(deleted && { stripeSubscriptionId: null }) } });
+  return { ok:true, organizationId:org.id, from:org.plan, plan };
 }
 
 // Raw body required for signature verification — express.json()'s verify
@@ -9619,6 +9637,14 @@ app.post('/api/stripe/webhook', async (req, res) => {
       }
     } catch (err) {
       console.error('Stripe webhook handler error:', err.message);
+    }
+  } else if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted') {
+    try {
+      const result = await handleStripeSubscriptionChange(event.data.object, event.type === 'customer.subscription.deleted');
+      if (!result.ok) console.error('Stripe webhook: could not apply subscription change —', result.reason);
+      else if (!result.unchanged) console.log(`Stripe webhook: organization ${result.organizationId} moved from ${result.from} to ${result.plan}`);
+    } catch (err) {
+      console.error('Stripe webhook subscription handler error:', err.message);
     }
   }
 });

@@ -909,6 +909,8 @@ model Organization {
   redactPii     Boolean  @default(false) @map("redact_pii")       // mask emails, phones, card/SSN/patient ids in stored conversations
   retentionDays Int?     @map("retention_days")                   // null = keep; 0 = do not store conversations; N = delete after N days
   upgradeEmails Boolean @default(true) @map("upgrade_emails")   // trial reminders and upgrade notices to the billing email / owners
+  stripeCustomerId     String? @map("stripe_customer_id")       // set when the organization first pays for a plan in the Console
+  stripeSubscriptionId String? @map("stripe_subscription_id")   // so later subscription changes and cancellations find the right organization
   creditBalance Float  @default(0) @map("credit_balance")   // in USD — consumed per-token on every chat completion call at real per-tier rates
   createdByUserId String @map("created_by_user_id")   // Supabase user ID of the creator
   createdAt   DateTime @default(now()) @map("created_at")
