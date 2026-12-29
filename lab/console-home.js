@@ -18,8 +18,8 @@ function plansFrom(consoleHtml) {
 }
 
 /** Where each plan's button goes: the Console's sign-up form, carrying the paid plan so the Console can finish the upgrade. */
-const signupHref = (id) => `/console?signup=1${['pro', 'max', 'ultra'].includes(id) ? `&plan=${id}` : ''}`;
-const buttonText = (p) => (p.id === 'free' ? 'Start free' : `Choose ${p.name}`);
+const signupHref = (id) => `/console?signup=1&plan=${['pro', 'max', 'ultra'].includes(id) ? id : 'trial'}`;
+const buttonText = (p) => (p.id === 'free' ? 'Start free trial' : `Choose ${p.name}`);
 
 function planCards(plans) {
   return plans.map((p) => `

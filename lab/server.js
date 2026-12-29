@@ -7052,11 +7052,14 @@ app.delete('/api/organizations/:orgId', authenticateCustomer, requireOrgMembersh
 // ── Free trial: the Free plan lasts FREE_TRIAL_DAYS (default 14; 0 turns the limit off), then the person is asked to upgrade.
 // The clock starts at the owner's FIRST organization, so creating another org does not restart it. Organizations that already
 // existed when this shipped get the full period counted from FREE_TRIAL_EPOCH (default 2026-12-14), so no one is cut off the day it goes live.
+// The Console needs a paid or trialing plan: Free organizations are sent to Stripe to start the card-required trial.
+// CONSOLE_CARD_REQUIRED=false brings back the old no-card Free trial below.
+const CONSOLE_CARD_REQUIRED = process.env.CONSOLE_CARD_REQUIRED !== 'false';
 const FREE_TRIAL_DAYS = (() => { const n = parseInt(process.env.FREE_TRIAL_DAYS, 10); return Number.isFinite(n) && n >= 0 ? n : 14; })();
 const FREE_TRIAL_EPOCH = (() => { const d = new Date(process.env.FREE_TRIAL_EPOCH || '2026-12-14T00:00:00Z'); return isNaN(d) ? new Date('2026-12-14T00:00:00Z') : d; })();
 const _trialCache = new Map();   // orgId -> { at, info }
 async function freeTrialInfo(org, now = Date.now()) {
-  if (!org || org.plan !== 'free' || FREE_TRIAL_DAYS <= 0) return null;
+  if (!org || org.plan !== 'free' || FREE_TRIAL_DAYS <= 0 || CONSOLE_CARD_REQUIRED) return null;   // no no-card trial when a card is required
   const hit = _trialCache.get(org.id);
   if (hit && now - hit.at < 60e3) return hit.info;
   let startedAt = org.createdAt;
@@ -9312,6 +9315,9 @@ app.post('/v1/console/chat/completions', async (req, res) => {
     // API calls spend credits; signed-in Console chat runs on the plan's 5-hour and weekly usage windows instead.
     if (!keyRow.virtual && orgForBalance.creditBalance <= 0) {
       return res.status(402).json({ error:'This organization has no remaining credit balance. Add credits to continue making calls.', code:'no_credit', plan: orgForBalance.plan });
+    }
+    if (CONSOLE_CARD_REQUIRED && orgForBalance.plan === 'free') {
+      return res.status(402).json({ error:'Start your 14-day free trial to use NexGen. A card is required through Stripe; nothing is charged until the trial ends.', code:'plan_required', plan: orgForBalance.plan });
     }
     const trial = await freeTrialInfo(orgForBalance);
     if (trial && trial.expired) {

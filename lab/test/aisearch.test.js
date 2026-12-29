@@ -18,7 +18,7 @@ assert(/Disallow: \/\n/.test(ai.robotsTxt(O, false)) && !/Allow:/.test(ai.robots
 assert(/Sitemap: https:\/\/corverxis\.com\/sitemap\.xml/.test(robots));
 // llms.txt prices come from the Console
 const plans = ai.plansFromConsole(fs.readFileSync(path.join(__dirname, '..', 'static', 'console.html'), 'utf8'));
-assert.deepStrictEqual(plans.map(p => p.name + ' ' + p.price), ['Free $0', 'Pro $20', 'Max $100', 'Ultra $200']);
+assert.deepStrictEqual(plans.map(p => p.name + ' ' + p.price), ['Free trial $0', 'Pro $20', 'Max $100', 'Ultra $200']);
 const llms = ai.llmsTxt(O, plans);
 assert(/Pro: \$20\/mo \(\$18\/mo billed annually\)/.test(llms) && /Axiom Core: design/.test(llms) && /Not trained yet/.test(llms));
 assert(!/Qwen|SOC 2|HIPAA|150\+/.test(llms), 'no base-model names or unverified claims');

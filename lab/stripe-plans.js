@@ -12,6 +12,12 @@ const PLAN_PRICES = () => ({
 });
 // API credit included with each paid monthly invoice (what the plan cards promise).
 const INCLUDED_CREDIT = { pro: 0, max: 100, ultra: 200 };
+// The Console's trial: the first time an owner subscribes to Pro, Stripe takes the card and starts STRIPE_TRIAL_DAYS free days
+// (default 14; 0 = no trial), then bills Pro monthly unless the customer cancels. One trial per owner, across all their organizations.
+const TRIAL_DAYS = () => { const n = parseInt(process.env.STRIPE_TRIAL_DAYS, 10); return Number.isFinite(n) && n >= 0 ? n : 14; };
+const TRIAL_PLAN = 'pro';
+/** Whether a checkout gets the free trial: Pro, monthly, trials switched on, and this owner has never started one. */
+function trialFor({ plan, interval, ownerHadTrial }) { return plan === TRIAL_PLAN && interval === 'month' && TRIAL_DAYS() > 0 && !ownerHadTrial ? TRIAL_DAYS() : 0; }
 const PAID = ['pro', 'max', 'ultra'];
 const ACTIVE = new Set(['active', 'trialing', 'past_due']);
 
@@ -43,16 +49,20 @@ function register(app, { prisma, stripe, authenticateCustomer, requireOrgMembers
       const o = await prisma.organization.findUnique({ where: { id: req.params.orgId }, select: { plan: true, stripeCustomerId: true, stripeSubscriptionId: true, billingEmail: true } });
       if (['team', 'enterprise'].includes(o.plan)) return res.status(409).json({ error: 'Your organization is on a Team or Enterprise plan. Contact sales@corverxis.com to change it.' });
       if (o.stripeSubscriptionId) return res.status(409).json({ error: 'You already have a subscription. Use Manage billing to change or cancel it.', code: 'use_portal' });
-      const meta = { type: 'plan_subscription', organization_id: req.params.orgId, plan, interval };
+      const org = await prisma.organization.findUnique({ where: { id: req.params.orgId }, select: { createdByUserId: true } });
+      const ownerHadTrial = !!(await prisma.organization.findFirst({ where: { createdByUserId: org.createdByUserId, OR: [{ trialStartedAt: { not: null } }, { stripeSubscriptionId: { not: null } }] }, select: { id: true } }));
+      const trialDays = trialFor({ plan, interval, ownerHadTrial });
+      const meta = { type: 'plan_subscription', organization_id: req.params.orgId, plan, interval, ...(trialDays ? { trial_days: String(trialDays) } : {}) };
       const session = await stripe.checkout.sessions.create({
         mode: 'subscription', line_items: [{ price, quantity: 1 }],
-        client_reference_id: req.params.orgId, metadata: meta, subscription_data: { metadata: meta },
+        client_reference_id: req.params.orgId, metadata: meta, subscription_data: { metadata: meta, ...(trialDays ? { trial_period_days: trialDays } : {}) },
+        payment_method_collection: 'always',   // the card is always taken, also for the free trial
         ...(o.stripeCustomerId ? { customer: o.stripeCustomerId } : { customer_email: o.billingEmail || (req.customerUser && req.customerUser.email) || undefined }),
         allow_promotion_codes: true,
         success_url: `${buildAppUrl('/console')}?billing=success`, cancel_url: `${buildAppUrl('/console')}?billing=cancelled`,
       });
       if (logActivity) await logActivity(req, 'billing.checkout_started', req.params.orgId, { org_id: req.params.orgId, plan, interval });
-      res.status(201).json({ checkout_url: session.url });
+      res.status(201).json({ checkout_url: session.url, trial_days: trialDays });
     } catch (e) { res.status(500).json({ error: 'Could not start checkout: ' + e.message }); }
   });
 
@@ -79,7 +89,8 @@ function register(app, { prisma, stripe, authenticateCustomer, requireOrgMembers
     const live = ACTIVE.has(sub.status) && hit;
     const periodEnd = sub.current_period_end || (sub.items && sub.items.data[0] && sub.items.data[0].current_period_end);
     await prisma.organization.update({ where: { id: org.id }, data: live
-      ? { plan: hit.plan, stripeCustomerId: String(sub.customer), stripeSubscriptionId: sub.id, planRenewsAt: periodEnd ? new Date(periodEnd * 1000) : null, planCancelAtPeriodEnd: !!sub.cancel_at_period_end }
+      ? { plan: hit.plan, stripeCustomerId: String(sub.customer), stripeSubscriptionId: sub.id, planRenewsAt: periodEnd ? new Date(periodEnd * 1000) : null, planCancelAtPeriodEnd: !!sub.cancel_at_period_end,
+          ...(sub.status === 'trialing' && !org.trialStartedAt ? { trialStartedAt: new Date((sub.trial_start || Math.floor(Date.now() / 1000)) * 1000) } : {}) }
       : { plan: 'free', stripeSubscriptionId: null, planRenewsAt: null, planCancelAtPeriodEnd: false } });
     return { ok: true, organizationId: org.id, plan: live ? hit.plan : 'free' };
   }
@@ -121,4 +132,4 @@ function register(app, { prisma, stripe, authenticateCustomer, requireOrgMembers
   return { handleEvent, applySubscription, grantIncludedCredit };
 }
 
-module.exports = { register, planForPrice, priceFor, INCLUDED_CREDIT, PLAN_PRICES };
+module.exports = { register, planForPrice, priceFor, trialFor, TRIAL_DAYS, INCLUDED_CREDIT, PLAN_PRICES };

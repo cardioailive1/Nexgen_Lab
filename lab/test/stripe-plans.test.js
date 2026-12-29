@@ -83,3 +83,20 @@ let role = 'owner'; const rank = { member: 1, admin: 2, owner: 3 };
   e = await api.handleEvent({ type: 'customer.subscription.updated', data: { object: { ...sub, id: 'sub_legacy' } } }); assert.strictEqual(e.ok, false);
   srv.close(); console.log('stripe-plans tests passed');
 })().catch(err => { console.error(err); process.exit(1); });
+
+// The card-required trial: Pro, monthly, once per owner
+{
+  const sp = require('../stripe-plans');
+  delete process.env.STRIPE_TRIAL_DAYS;
+  assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'month', ownerHadTrial: false }), 14);
+  assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'month', ownerHadTrial: true }), 0, 'one trial per owner');
+  assert.strictEqual(sp.trialFor({ plan: 'max', interval: 'month', ownerHadTrial: false }), 0, 'Max and Ultra are paid from day one');
+  assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'year', ownerHadTrial: false }), 0, 'annual Pro has no trial');
+  process.env.STRIPE_TRIAL_DAYS = '0'; assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'month', ownerHadTrial: false }), 0, 'trials can be switched off');
+  process.env.STRIPE_TRIAL_DAYS = '7'; assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'month', ownerHadTrial: false }), 7);
+  delete process.env.STRIPE_TRIAL_DAYS;
+  const src = require('fs').readFileSync(require.resolve('../stripe-plans'), 'utf8');
+  assert.ok(src.includes("payment_method_collection: 'always'"), 'the card is taken also for the trial');
+  assert.ok(src.includes('trial_period_days: trialDays'), 'Stripe runs the trial');
+  console.log('trial rules ok');
+}
