@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NexGen Console: models, agents and API, with plans from $0</title>
+<meta name="description" content="Chat with NexGen Flash and Pro, build agents on your own documents, fine-tune and call the API, with a safety layer around every request. Free to start; Pro, Max and Ultra plans.">
+<meta name="theme-color" content="#021830">
+<link rel="canonical" href="https://nexgenaiconsole.com/">
+<meta property="og:title" content="NexGen Console by Corverxis Technologies">
+<meta property="og:description" content="Models, agents and API in one Console, with a safety layer around every request. Free to start.">
+<meta property="og:url" content="https://nexgenaiconsole.com/">
+<script type="application/ld+json"><!--NX_OFFERS_LD--></script>
+<script>
+(function(){var t=null;try{t=localStorage.getItem('nx_theme')}catch(e){}
+if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark'}
+document.documentElement.setAttribute('data-theme',t)})();
+</script>
+<style>
+:root{--font:-apple-system,BlinkMacSystemFont,'Segoe UI Variable','Segoe UI',Inter,system-ui,Roboto,'Helvetica Neue',Arial,sans-serif;--cyan:#05D2FD;--teal:#068FAF;--steel:#598DA3;--navy:#021830;--r:16px;--max:1180px}
+[data-theme=dark]{--bg:#021830;--bg2:#031f3b;--card:#062644;--line:rgba(5,210,253,.14);--line2:rgba(5,210,253,.28);--text:#EAF6FC;--muted:#93B6C8;--dim:#6E95AA;--accent:#05D2FD;--soft:rgba(5,210,253,.10);--glow:rgba(5,210,253,.22);--ok:#35E0A1;--warn:#FFC163;--nav:rgba(2,24,48,.78)}
+[data-theme=light]{--bg:#F3F8FC;--bg2:#E9F2F8;--card:#FFFFFF;--line:rgba(2,24,48,.10);--line2:rgba(2,24,48,.22);--text:#021830;--muted:#42647A;--dim:#5F7F93;--accent:#027598;--soft:rgba(5,210,253,.16);--glow:rgba(5,210,253,.30);--ok:#0B8A5F;--warn:#9A5B00;--nav:rgba(243,248,252,.85)}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:80px}
+body{font-family:var(--font);background:var(--bg);color:var(--text);line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:6px}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 20px;border-radius:12px;font-weight:650;font-size:14.5px;white-space:nowrap;transition:transform .15s,box-shadow .2s,border-color .2s}
+.btn-p{background:linear-gradient(135deg,#05D2FD,#2fe0ff);color:#021830;box-shadow:0 8px 28px var(--glow)}
+.btn-p:hover{transform:translateY(-2px)}
+.btn-g{border:1px solid var(--line2);background:var(--soft);color:var(--text)}
+.btn-g:hover{border-color:var(--cyan);transform:translateY(-2px)}
+.nav{position:sticky;top:0;z-index:20;background:var(--nav);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;align-items:center;gap:18px;height:66px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.12em;font-size:14px}
+.brand svg{width:34px;height:34px}
+.brand small{display:block;font-size:9px;letter-spacing:.24em;color:var(--dim);font-weight:600}
+.links{display:flex;gap:4px;margin-left:auto}
+.links a{padding:8px 12px;border-radius:9px;font-size:13.5px;color:var(--muted)}
+.links a:hover{color:var(--text);background:var(--soft)}
+.nav .btn{padding:9px 16px;font-size:13.5px}
+.tgl{width:38px;height:38px;border-radius:10px;border:1px solid var(--line2);background:var(--soft);display:grid;place-items:center;cursor:pointer}
+.tgl svg{width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:2;stroke-linecap:round}
+[data-theme=dark] .i-moon,[data-theme=light] .i-sun{display:none}
+section{padding:84px 0}
+.alt{background:var(--bg2);border-block:1px solid var(--line)}
+h1{font-size:clamp(38px,5.8vw,68px);line-height:1.05;letter-spacing:-.03em;font-weight:800;margin:20px 0}
+h1 em,h2 em{font-style:normal;color:var(--accent)}
+h2{font-size:clamp(28px,3.8vw,42px);line-height:1.12;letter-spacing:-.02em;font-weight:760;margin-bottom:12px;max-width:820px}
+.lead{font-size:18px;color:var(--muted);max-width:660px}
+.pill{display:inline-flex;align-items:center;gap:9px;padding:7px 14px;border-radius:99px;border:1px solid var(--line2);background:var(--soft);font-size:13px;color:var(--muted)}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.hero{padding-top:96px;padding-bottom:84px;display:grid;grid-template-columns:1.2fr .8fr;gap:48px;align-items:center}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.hint{font-size:13px;color:var(--dim);margin-top:14px}
+.orb{max-width:380px;margin-left:auto;width:100%;filter:drop-shadow(0 0 40px var(--glow))}
+.orb .spin{transform-origin:200px 200px;animation:sp 60s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.grid{display:grid;gap:18px;margin-top:40px}
+.g3{grid-template-columns:repeat(3,1fr)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
+.card h3{font-size:17px;margin-bottom:6px}
+.card p,.card li{color:var(--muted);font-size:14.5px}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 10px;border-radius:99px;margin-bottom:12px}
+.b-ok{background:rgba(53,224,161,.14);color:var(--ok)}
+.b-soon{background:rgba(255,193,99,.15);color:var(--warn)}
+.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:40px;align-items:stretch}
+.plan{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:var(--r);padding:24px;display:flex;flex-direction:column}
+.plan.pick{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 18px 50px var(--glow)}
+.plan h3{font-size:15px;letter-spacing:.06em;color:var(--c)}
+[data-theme=light] .plan h3{filter:brightness(.7)}
+.plan .price{font-size:40px;font-weight:800;letter-spacing:-.02em;margin-top:6px}
+.plan .price span{font-size:15px;font-weight:500;color:var(--muted)}
+.plan .sub{font-size:13px;color:var(--ok);min-height:20px}
+.plan .tag{font-size:14px;color:var(--text);margin:10px 0 12px;font-weight:600}
+.plan ul{list-style:none;display:flex;flex-direction:column;gap:8px;margin-bottom:20px;flex:1}
+.plan li{font-size:13.5px;color:var(--muted);padding-left:20px;position:relative}
+.plan li:before{content:"";position:absolute;left:2px;top:.55em;width:8px;height:5px;border-left:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(-45deg)}
+.plan .btn{width:100%}
+.note{font-size:13.5px;color:var(--dim);margin-top:18px;max-width:760px}
+.steps{counter-reset:s;display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px}
+.step{counter-increment:s;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
+.step:before{content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--soft);border:1px solid var(--line2);color:var(--accent);font-weight:800;margin-bottom:14px}
+.step h3{font-size:17px;margin-bottom:6px}.step p{color:var(--muted);font-size:14.5px}
+.faq{max-width:820px;margin-top:32px;display:grid;gap:10px}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px}
+.faq summary{cursor:pointer;font-weight:650;font-size:15.5px}
+.faq p{color:var(--muted);font-size:14.5px;margin-top:10px}
+.final{text-align:center}
+.final .cta{justify-content:center}
+footer{padding:36px 0;border-top:1px solid var(--line);font-size:13.5px;color:var(--dim)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between}
+footer nav{display:flex;gap:18px;flex-wrap:wrap}
+footer a:hover{color:var(--accent)}
+@media(max-width:1000px){.plans{grid-template-columns:1fr 1fr}.links{display:none}}
+@media(max-width:820px){.hero{grid-template-columns:1fr;padding-top:64px}.orb{max-width:240px;margin:0 auto}.g3,.steps{grid-template-columns:1fr}}
+@media(max-width:560px){.plans{grid-template-columns:1fr}.nav .tgl{display:none}.nav .wrap{gap:8px}.nav .btn{padding:8px 11px;font-size:13px}.brand{gap:7px;font-size:13px}.brand svg{width:30px;height:30px}.links+.tgl{margin-left:auto}section{padding:64px 0}}
+@media(max-width:560px){.nav .btn-g{margin-left:auto}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/" aria-label="NexGen Console home">
+    <svg viewBox="0 0 320 320" aria-hidden="true"><polygon points="160,20 285,90 285,230 160,300 35,230 35,90" fill="rgba(5,210,253,.08)" stroke="#05D2FD" stroke-width="12" stroke-linejoin="round"/><polygon points="160,78 232,119 232,201 160,242 88,201 88,119" fill="rgba(5,210,253,.10)" stroke="#068FAF" stroke-width="7" stroke-linejoin="round"/><polygon points="160,130 196,150 196,190 160,210 124,190 124,150" fill="none" stroke="#598DA3" stroke-width="5" stroke-linejoin="round"/><circle cx="160" cy="170" r="30" fill="#05D2FD"/><circle cx="160" cy="170" r="12" fill="#021830"/></svg>
+    <span>NEXGEN<small>CONSOLE</small></span>
+  </a>
+  <nav class="links" aria-label="Sections"><a href="#features">Features</a><a href="#models">Models</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
+  <button class="tgl" id="themeBtn" type="button" aria-label="Switch between dark and light mode"><svg class="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+  <a class="btn btn-g" href="/console?signin=1">Sign in</a>
+  <a class="btn btn-p" href="/console?signup=1">Create account</a>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <div>
+    <span class="pill"><i></i>NexGen Flash and Pro available now</span>
+    <h1>Models, agents and API, <em>in one Console.</em></h1>
+    <p class="lead">Chat with NexGen Flash and Pro, build agents that answer from your own documents, fine-tune a model and call it through the API. Every request passes a safety layer that cannot be turned off.</p>
+    <div class="cta"><a class="btn btn-p" href="/console?signup=1">Start free</a><a class="btn btn-g" href="#pricing">See plans and prices</a></div>
+    <p class="hint">The Free plan starts with a 14-day trial of NexGen Flash. No card needed to sign up.</p>
+  </div>
+  <svg class="orb" viewBox="0 0 400 400" aria-hidden="true"><defs><radialGradient id="g1"><stop offset="0" stop-color="#05D2FD" stop-opacity=".35"/><stop offset="1" stop-color="#05D2FD" stop-opacity="0"/></radialGradient></defs><circle cx="200" cy="200" r="190" fill="url(#g1)"/><g class="spin" fill="none" stroke-linejoin="round"><polygon points="200,28 349,114 349,286 200,372 51,286 51,114" stroke="#05D2FD" stroke-width="3.5" fill="rgba(5,210,253,.05)"/><polygon points="200,92 294,146 294,254 200,308 106,254 106,146" stroke="#068FAF" stroke-width="2.5" fill="rgba(5,210,253,.06)"/><g stroke="#598DA3" stroke-width="1.3" opacity=".8"><path d="M200 28V92M349 114L294 146M349 286L294 254M200 372V308M51 286L106 254M51 114L106 146"/></g><g fill="#05D2FD"><circle cx="200" cy="28" r="7"/><circle cx="349" cy="114" r="7"/><circle cx="349" cy="286" r="7"/><circle cx="200" cy="372" r="7"/><circle cx="51" cy="286" r="7"/><circle cx="51" cy="114" r="7"/></g></g><polygon points="200,150 248,177 248,223 200,250 152,223 152,177" fill="none" stroke="#598DA3" stroke-width="2.5"/><circle cx="200" cy="200" r="34" fill="#05D2FD"/><circle cx="200" cy="200" r="14" fill="#021830"/></svg>
+</div>
+
+<section id="features" class="alt"><div class="wrap">
+  <h2>Everything around the model, <em>in one place.</em></h2>
+  <p class="lead">What you can do in the Console today.</p>
+  <div class="grid g3">
+    <article class="card"><h3>Chat and sessions</h3><p>Chat with Flash or Pro, keep sessions, and pass images to the vision model. Replies show their sources when they come from your material.</p></article>
+    <article class="card"><h3>Agents and deployments</h3><p>Give an agent a system prompt, tools, knowledge and a model, then deploy it behind a stable name.</p></article>
+    <article class="card"><h3>Knowledge bases</h3><p>Upload documents and let an agent answer from them, with upload limits and file-type checks.</p></article>
+    <article class="card"><h3>Tools and GitHub</h3><p>Custom HTTP tools, web search and a GitHub connection. Writes open a pull request or issue and wait for a person's approval.</p></article>
+    <article class="card"><h3>Fine-tuning and endpoints</h3><p>Fine-tune Flash or Pro with LoRA, deploy a dedicated endpoint, and serve it only after it passes a safety check.</p></article>
+    <article class="card"><h3>Evaluations and batch</h3><p>Prompt tests with AI grading, side-by-side model comparison, and batch jobs for large runs.</p></article>
+  </div>
+</div></section>
+
+<section id="models"><div class="wrap">
+  <h2>The models <em>you can use.</em></h2>
+  <p class="lead">Status is stated plainly: available means you can call it in the Console today.</p>
+  <div class="grid g3">
+    <article class="card"><span class="badge b-ok">Available</span><h3>NexGen Flash</h3><p>Fast and low cost for high-volume work. A fine-tuned 9B model that takes in text. Model id <code>nexgen-flash-v1</code>.</p></article>
+    <article class="card"><span class="badge b-ok">Available</span><h3>NexGen Pro</h3><p>The balanced production tier, with vision. A fine-tuned 27B model that takes in text and images. Model id <code>nexgen-pro-v1</code>.</p></article>
+    <article class="card"><span class="badge b-soon">Hosting soon</span><h3>NexGen Ultra</h3><p>Our multimodal tier for text, images and voice. Its fine-tuning is built; the hosted endpoint is not switched on yet.</p></article>
+  </div>
+  <p class="note">More about the models, the Axiom series and our safety work on the <a href="https://corverxis.com/product" style="color:var(--accent);text-decoration:underline">NexGen product page</a>.</p>
+</div></section>
+
+<section id="pricing" class="alt"><div class="wrap">
+  <h2>Plans and <em>prices.</em></h2>
+  <p class="lead">Start on Free and upgrade when you need more. Prices are in US dollars.</p>
+  <div class="plans"><!--NX_PLAN_CARDS--></div>
+  <p class="note">Paid plans are billed monthly through Stripe; Pro can also be billed annually. You can change or cancel your plan from the Console at any time. API use beyond what your plan includes is paid with credits, which you can buy in the Console.</p>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Start in <em>three steps.</em></h2>
+  <div class="steps">
+    <div class="step"><h3>Create your account</h3><p>Sign up with your email. Free needs no card.</p></div>
+    <div class="step"><h3>Pick a plan</h3><p>Stay on Free, or choose Pro, Max or Ultra and pay securely with Stripe.</p></div>
+    <div class="step"><h3>Work in the Console</h3><p>You land in the Console, ready to chat, build agents, and create an API key.</p></div>
+  </div>
+</div></section>
+
+<section id="faq" class="alt"><div class="wrap">
+  <h2>Questions</h2>
+  <div class="faq">
+    <details><summary>Do I need a card to start?</summary><p>No. The Free plan needs no card and starts with a 14-day trial of NexGen Flash. You pay only if you choose Pro, Max or Ultra.</p></details>
+    <details><summary>Which plan should I pick?</summary><p>Pro for everyday work with Flash and Pro. Max gives 5 times the usage of Pro and includes $100 of API credit each month; Ultra gives 10 times and includes $200.</p></details>
+    <details><summary>Can I turn screening off?</summary><p>No. Each organization chooses Standard or Strict, and new organizations start on Strict.</p></details>
+    <details><summary>Is my data used to train your models?</summary><p>Not without the data owner's written consent. Organizations can also mask personal data and choose how long conversations are kept.</p></details>
+    <details><summary>How do I cancel?</summary><p>From the Console, open Usage and choose Manage billing. Changes take effect through Stripe.</p></details>
+  </div>
+</div></section>
+
+<section class="final"><div class="wrap">
+  <h2 style="margin:0 auto 12px">Build on models you can <em>verify.</em></h2>
+  <p class="lead" style="margin:0 auto">Create an account and make your first call in minutes.</p>
+  <div class="cta"><a class="btn btn-p" href="/console?signup=1">Create account</a><a class="btn btn-g" href="/console?signin=1">Sign in</a></div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <div>&copy; 2026 Corverxis Technologies</div>
+  <nav aria-label="Footer"><a href="#pricing">Pricing</a><a href="/console?signin=1">Sign in</a><a href="https://corverxis.com/product">NexGen models</a><a href="https://corverxis.com">Corverxis.com</a></nav>
+</div></footer>
+<script>
+document.getElementById('themeBtn').addEventListener('click',function(){var r=document.documentElement,t=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',t);try{localStorage.setItem('nx_theme',t)}catch(e){}});
+</script>
+</body>
+</html>
