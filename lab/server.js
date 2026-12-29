@@ -204,6 +204,15 @@ function authorize(...perms) {
 }
 
 // ── Activity logging — records who did what, for the Team activity feed ──────
+// Absolute links back to this app: download links, Stripe return pages and so on. Links into the customer Console use the
+// Console's own address (the first of CONSOLE_HOSTS) when one is set, so customers come back to nexgenaiconsole.com.
+function buildAppUrl(path = '/') {
+  const p = String(path).startsWith('/') ? String(path) : `/${path}`;
+  const consoleHost = (process.env.CONSOLE_HOSTS || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)[0];
+  if (consoleHost && /^\/console(\/|\?|#|$)/.test(p)) return `https://${consoleHost}${p}`;
+  return `${(process.env.APP_URL || 'https://nexgen-frontier-lab.onrender.com').replace(/\/+$/, '')}${p}`;
+}
+
 async function logActivity(req, action, resource, details) {
   try {
     await prisma.activityLog.create({ data:{

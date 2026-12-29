@@ -16,7 +16,7 @@ services:
     region: oregon
     plan: free
 
-    buildCommand: npm install && npm install -g ts-node typescript && npx prisma generate && npx prisma db push --accept-data-loss && cp -f ../product/index.html static/product.html && cp -f ../product/pricing.html static/pricing.html || true
+    buildCommand: npm install && npm install --no-save ts-node typescript && npx prisma generate && npx prisma db push --accept-data-loss && (cp -f ../product/index.html static/product.html && cp -f ../product/pricing.html static/pricing.html || true)  # ts-node goes in the app's own node_modules: Render's global folder is read-only
     startCommand: node server.js
     healthCheckPath: /api/health
 
