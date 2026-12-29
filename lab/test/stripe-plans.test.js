@@ -88,6 +88,8 @@ let role = 'owner'; const rank = { member: 1, admin: 2, owner: 3 };
 {
   const sp = require('../stripe-plans');
   delete process.env.STRIPE_TRIAL_DAYS;
+  assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'month', ownerHadTrial: false }), 0, 'off by default: Free needs no card and paid plans are paid');
+  process.env.STRIPE_TRIAL_DAYS = '14';
   assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'month', ownerHadTrial: false }), 14);
   assert.strictEqual(sp.trialFor({ plan: 'pro', interval: 'month', ownerHadTrial: true }), 0, 'one trial per owner');
   assert.strictEqual(sp.trialFor({ plan: 'max', interval: 'month', ownerHadTrial: false }), 0, 'Max and Ultra are paid from day one');

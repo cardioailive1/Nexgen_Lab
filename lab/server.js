@@ -7052,9 +7052,9 @@ app.delete('/api/organizations/:orgId', authenticateCustomer, requireOrgMembersh
 // ── Free trial: the Free plan lasts FREE_TRIAL_DAYS (default 14; 0 turns the limit off), then the person is asked to upgrade.
 // The clock starts at the owner's FIRST organization, so creating another org does not restart it. Organizations that already
 // existed when this shipped get the full period counted from FREE_TRIAL_EPOCH (default 2026-12-14), so no one is cut off the day it goes live.
-// The Console needs a paid or trialing plan: Free organizations are sent to Stripe to start the card-required trial.
-// CONSOLE_CARD_REQUIRED=false brings back the old no-card Free trial below.
-const CONSOLE_CARD_REQUIRED = process.env.CONSOLE_CARD_REQUIRED !== 'false';
+// Free needs no card: Free organizations use the Console under the Free plan's limits. Paid plans are paid on Stripe before the
+// Console opens for them (see the gate in console.html). CONSOLE_CARD_REQUIRED=true would require a paid plan for everyone.
+const CONSOLE_CARD_REQUIRED = process.env.CONSOLE_CARD_REQUIRED === 'true';
 const FREE_TRIAL_DAYS = (() => { const n = parseInt(process.env.FREE_TRIAL_DAYS, 10); return Number.isFinite(n) && n >= 0 ? n : 14; })();
 const FREE_TRIAL_EPOCH = (() => { const d = new Date(process.env.FREE_TRIAL_EPOCH || '2026-12-14T00:00:00Z'); return isNaN(d) ? new Date('2026-12-14T00:00:00Z') : d; })();
 const _trialCache = new Map();   // orgId -> { at, info }
