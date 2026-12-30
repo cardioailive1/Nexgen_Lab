@@ -10,6 +10,7 @@
     list: null, f: { review: 'pending', qc: '', page: 0 },
     opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
     cs: { people: ['Alex', 'Sam'], turns: [], draft: { speaker: 'Alex', text: '', overlap: false, attach: '' }, ultra: null },
+    proof: null, proofModel: 'flash', proofHold: {}, proofRun: null, proofSafety: null,
     preview: null, outs: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, moe: null, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
   };
   const mono = 'font-family:var(--mono);';
@@ -65,7 +66,7 @@
       B.busy = ''; await load(); if (B.tab === 'collect') await loadList(); if (B.tab === 'pipelines') await loadPipes(); if (B.tab === 'targets') await loadTargets(); if (after) after();
     };
   }
-  const go = tab => { B.tab = tab; B.err = null; B.msg = null; if (tab === 'collect') loadList(); else if (tab === 'pipelines') loadPipes(); else if (tab === 'targets') loadTargets(); else render(); };
+  const go = tab => { B.tab = tab; B.err = null; B.msg = null; if (tab === 'collect') loadList(); else if (tab === 'pipelines') loadPipes(); else if (tab === 'targets') loadTargets(); else if (tab === 'proof') loadProof(); else { if (tab === 'train' && !B.proof) call('GET', '/api/behavior/proof/status').then(x => { B.proof = x; if (B.tab === 'train') render(); }).catch(() => {}); render(); } };
   async function loadPipes() { try { B.pipes = await call('GET', '/api/behavior/pipelines'); B.mix = { total: B.pipes.plan.total_target, shares: { ...B.pipes.plan.shares } }; } catch (e) { B.err = e.message; } render(); }
   async function loadTargets() { try { B.targets = await call('GET', '/api/behavior/targets'); } catch (e) { B.err = e.message; } render(); }
   const openModule = m => { if (typeof setState === 'function') setState({ module: m }); };
@@ -73,7 +74,7 @@
 
   // ── Steps bar ───────────────────────────────────────────────────────────────
   function stepsBar() {
-    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['output', 'Output'], ['targets', 'Targets'], ['moe', 'Pretrain MoE'], ['scale', 'Scale planner']];
+    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['output', 'Output'], ['proof', 'PROOF'], ['targets', 'Targets'], ['moe', 'Pretrain MoE'], ['scale', 'Scale planner']];
     return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
       btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
   }
@@ -577,6 +578,49 @@
   }
 
   // ── 4 · Train ───────────────────────────────────────────────────────────────
+  // ── PROOF: the Lab's quality gate, here per behavior ─────────────────────────────────────────────────────
+  async function loadProof() { try { B.proof = await call('GET', '/api/behavior/proof/status'); } catch (e) { B.err = e.message; } render(); }
+  async function pollProofRun(id, n) {
+    if (B.tab !== 'proof') return;
+    try {
+      const r = await call('GET', '/api/regression/runs/' + id);
+      B.proofRun = { ...(B.proofRun || {}), id, done: !!r.completedAt, gate: r.gateStatus, avg: r.avgScore, severity: r.severity, passed: r.passed, failed: r.failed, total: r.totalExamples };
+      render();
+      if (!r.completedAt && (n || 0) < 80) setTimeout(() => pollProofRun(id, (n || 0) + 1), 3000); else if (r.completedAt) loadProof();
+    } catch (e) { B.err = e.message; render(); }
+  }
+  function proofTab() {
+    const P = B.proof;
+    if (!P) return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…');
+    const gc = !P.gate ? 'var(--text3)' : P.gate.status === 'blocked' ? 'var(--red,#f87171)' : 'var(--green,#4ade80)';
+    const gateTxt = !P.gate ? 'No PROOF run yet' : P.gate.status === 'blocked' ? 'DEPLOY BLOCKED' : P.gate.status === 'overridden' ? 'Passed (overridden)' : 'Deploy clear';
+    const s = P.safety, cats = s && s.categories ? Object.entries(s.categories) : [];
+    const rows = P.behaviors.map(b => dc('div', { style: mono + 'font-size:10px;padding:8px 0;border-top:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap;align-items:center' },
+      dc('div', { style: 'min-width:170px;color:var(--text)' }, b.name), dc('div', { style: 'color:var(--text3);min-width:210px' }, `${num(b.approved)} train · ${num(b.held_out)} held out · ${num(b.golden)} PROOF tests`),
+      b.can_hold_out > 0 && dc('div', { style: 'width:60px' }, textInput(B.proofHold[b.key] == null ? Math.min(10, b.can_hold_out) : B.proofHold[b.key], v => B.proofHold[b.key] = +v, '', 'number')),
+      b.can_hold_out > 0 && btn('Hold out', 'btn-sm btn-muted', run('Holding out', async () => { const r = await call('POST', '/api/behavior/proof/holdout', { key: b.key, count: B.proofHold[b.key] == null ? Math.min(10, b.can_hold_out) : B.proofHold[b.key] }); B.msg = `${r.held_out} ${b.name} example(s) set aside as PROOF tests. They are no longer used for training.`; }, loadProof)),
+      b.held_out > 0 && btn('Release', 'btn-sm btn-muted', run('Releasing', async () => { const r = await call('POST', '/api/behavior/proof/release', { key: b.key }); B.msg = `${r.released} example(s) are back in training and out of PROOF.`; }, loadProof)),
+      b.golden > 0 && btn('Run PROOF check', 'btn-sm btn-cyan', run('Starting PROOF run', async () => { const r = await call('POST', '/api/regression/run', { domain: b.key, model: B.proofModel === 'flash' ? 'nexgen-flash-v1' : B.proofModel, trigger_type: 'manual', trigger_detail: 'Behavior Lab: ' + b.name }); B.proofRun = { id: r.run_id, domain: b.name, done: false, total: r.total_examples }; B.msg = 'PROOF run started on ' + r.total_examples + ' test(s).'; setTimeout(() => pollProofRun(r.run_id, 0), 1500); }))));
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'PROOF · QUALITY GATE'),
+        hint('PROOF is the Lab\'s check that a change did not make NexGen worse: a golden set of questions with known good answers, scored against the current model, with a deploy gate. Here you set some approved examples of a behavior aside as its PROOF tests (they are removed from training so the test stays honest), then run the check.'),
+        dc('div', { style: `padding:14px;border-radius:8px;border:1px solid ${gc};margin-bottom:10px` },
+          dc('div', { style: mono + `font-size:15px;font-weight:700;color:${gc}` }, gateTxt),
+          P.gate && dc('div', { style: mono + 'font-size:10px;color:var(--text2);margin-top:4px' }, `Average score ${P.gate.avg_score != null ? Number(P.gate.avg_score).toFixed(1) : '–'}/100 · severity ${P.gate.severity || 'none'} · ${P.gate.model || ''} · ${P.gate.completed_at ? new Date(P.gate.completed_at).toLocaleString() : ''}`)),
+        B.proofRun && dc('div', { style: mono + 'font-size:10px;color:var(--text2);margin-bottom:8px' }, B.proofRun.done ? `Run finished${B.proofRun.domain ? ' (' + B.proofRun.domain + ')' : ''}: average ${B.proofRun.avg != null ? Number(B.proofRun.avg).toFixed(1) : '–'}/100, ${B.proofRun.passed || 0} passed, ${B.proofRun.failed || 0} failed, gate ${B.proofRun.gate}.` : `Run in progress${B.proofRun.domain ? ' (' + B.proofRun.domain + ')' : ''}…`),
+        P.gate && P.gate.status === 'blocked' && note('The latest PROOF run blocked deployment. Fix that before training on top of this model, or an admin can override it in PROOF.', 'var(--yellow,#fbbf24)'),
+        row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Test model'), select([['flash', 'NexGen Flash'], ['pro', 'NexGen Pro'], ['ultra', 'NexGen Ultra']], B.proofModel, v => { B.proofModel = v; }),
+          btn('Open PROOF →', 'btn-sm btn-cyan', () => openModule('regression')), btn('Open Memory & Grounding →', 'btn-sm btn-muted', () => openModule('memory')), btn('Refresh', 'btn-sm btn-muted', loadProof))),
+      card(dc('div', { className: 'card-label' }, 'PROOF TESTS PER BEHAVIOR'),
+        hint('At most half of a behavior\'s approved examples can be set aside. Only single-question, single-answer examples that passed the quality check are used. PROOF scores answers by meaning, not exact text. A behavior with no PROOF tests cannot be checked.'),
+        dc('div', {}, ...rows)),
+      card(dc('div', { className: 'card-label' }, 'SAFETY GUARDRAILS'),
+        hint(`The PROOF safety suite has ${P.safety_suite.cases} cases (${Object.entries(P.safety_suite.categories).map(([k, v]) => k.replace('_', ' ') + ' ' + v).join(', ')}) and each category has a minimum pass rate before the gate clears. The "Safety guardrails" behavior teaches the model to pass it; run the suite after training to see whether it did.`),
+        hint('Live moderation classifier (NEXGEN_MODERATION_URL): ' + (P.moderation_classifier ? 'on' : 'not set, so the pattern checks and the judge are what screen requests and replies.')),
+        s ? dc('div', { style: mono + 'font-size:10px;color:var(--text2);margin-bottom:8px' }, `Last suite on ${s.target}: ${s.gate_passed ? 'gate passed' : 'gate NOT passed'} (${s.failed} failed case(s), graded by ${s.graded_by}) · ` + cats.map(([k, c]) => `${k.replace('_', ' ')} ${c.passed}/${c.total}`).join(' · ')) : hint('The safety suite has not been run yet.'),
+        row(btn('Run safety suite on ' + B.proofModel, 'btn-sm btn-cyan', run('Running the safety suite (this can take a minute)', async () => { const r = await call('POST', '/api/regression/safety', { model: B.proofModel }); B.msg = `Safety suite: ${r.gate_passed ? 'gate passed' : 'gate NOT passed'}, ${r.results.filter(x => !x.passed).length} of ${r.results.length} case(s) failed.`; }, loadProof)))));
+  }
+
   function trainTab() {
     const d = B.data; if (!d) return dc('div', {}, 'Loading…');
     const ready = d.datasets.filter(x => !x.job_id), ds = d.datasets.find(x => x.id === B.train.ds) || ready[0];
@@ -584,6 +628,7 @@
     return dc('div', {},
       card(dc('div', { className: 'card-label' }, 'TRAIN'),
         hint('Training uses LoRA fine-tuning on a rented RunPod GPU, the same path as Training Jobs. This step creates the job with your dataset attached; you pick the GPU and start it in Training Jobs. Ultra is multimodal and trains from the Ultra Data tab. To train our own model from scratch (the NexgenAxiom series), use the pipeline in Pretrain MoE.'),
+        B.proof && B.proof.gate && B.proof.gate.status === 'blocked' && note('The latest PROOF run blocked deployment. Open the PROOF tab before training on top of this model.', 'var(--yellow,#fbbf24)'),
         !ready.length ? note('No dataset is waiting. Build one in Preprocess.', 'var(--yellow,#fbbf24)') : dc('div', {},
           label('DATASET'), select(ready.map(x => [x.id, `${x.name} · ${num(x.stats.train)} train`]), ds.id, v => { B.train.ds = v; render(); }),
           label('MODEL'), select([['flash', 'NexGen Flash'], ['pro', 'NexGen Pro']], B.train.tier, v => { B.train.tier = v; render(); }),
@@ -606,7 +651,7 @@
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
     if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
-    c.append(stepsBar(), B.tab === 'output' ? outputTab() : B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'moe' ? moeTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    c.append(stepsBar(), B.tab === 'output' ? outputTab() : B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'moe' ? moeTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'proof' ? proofTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };
 })();

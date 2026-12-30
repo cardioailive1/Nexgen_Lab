@@ -6,22 +6,23 @@ const express = require('express');
 let seq = 0;
 const table = () => {
   const rows = [];
-  const match = (r, w) => Object.entries(w || {}).every(([k, v]) => v && typeof v === 'object' && v.in ? v.in.includes(r[k]) : r[k] === v);
+  const match = (r, w) => Object.entries(w || {}).every(([k, v]) => v && typeof v === 'object' && v.in ? v.in.includes(r[k]) : v && typeof v === 'object' && 'not' in v ? r[k] !== v.not : r[k] === v);
   return {
     rows,
     count: async ({ where } = {}) => rows.filter(r => match(r, where)).length,
-    create: async ({ data }) => { const r = { id: 'id' + (++seq), createdAt: new Date(), reviewStatus: 'pending', enabled: true, ...data }; rows.push(r); return r; },
+    create: async ({ data }) => { const r = { id: 'id' + (++seq), createdAt: new Date(), reviewStatus: 'pending', enabled: true, active: true, ...data }; rows.push(r); return r; },
     findMany: async ({ where, skip = 0, take = 1e9 } = {}) => rows.filter(r => match(r, where)).slice(skip, skip + take),
     findFirst: async ({ where }) => rows.find(r => match(r, where)) || null,
     findUnique: async ({ where }) => rows.find(r => match(r, where)) || null,
     update: async ({ where, data }) => { const r = rows.find(x => match(x, where)); if (!r) throw Object.assign(new Error('nf'), { code: 'P2025' }); Object.assign(r, data); return r; },
     updateMany: async ({ where, data }) => { const m = rows.filter(r => match(r, where)); m.forEach(r => Object.assign(r, data)); return { count: m.length }; },
     upsert: async ({ where, create, update }) => { const r = rows.find(x => match(x, where)); if (r) { Object.assign(r, update); return r; } const n = { ...create }; rows.push(n); return n; },
+    deleteMany: async ({ where }) => { const m = rows.filter(r => match(r, where)); m.forEach(r => rows.splice(rows.indexOf(r), 1)); return { count: m.length }; },
     delete: async ({ where }) => { const i = rows.findIndex(x => match(x, where)); if (i < 0) throw new Error('nf'); rows.splice(i, 1); },
-    groupBy: async ({ by }) => { const m = {}; rows.forEach(r => { const k = by.map(b => r[b]).join('|'); m[k] = m[k] || { ...Object.fromEntries(by.map(b => [b, r[b]])), _count: { _all: 0 } }; m[k]._count._all++; }); return Object.values(m); },
+    groupBy: async ({ by, where }) => { const m = {}; rows.filter(r => match(r, where)).forEach(r => { const k = by.map(b => r[b]).join('|'); m[k] = m[k] || { ...Object.fromEntries(by.map(b => [b, r[b]])), _count: { _all: 0 } }; m[k]._count._all++; }); return Object.values(m); },
   };
 };
-const prisma = { behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
+const prisma = { goldenExample: table(), regressionRun: table(), safetyRun: table(), behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
   ultraRecord: { findMany: async ({ where }) => where.id.in.map(id => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png' } })[id]).filter(Boolean), findUnique: async ({ where }) => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png', response: 'a bar chart of sales', reviewStatus: 'approved', qcStatus: 'passed' }, u2: { id: 'u2', modality: 'voice', transcript: '', reviewStatus: 'pending', qcStatus: 'unchecked' } })[where.id] || null, groupBy: async () => [{ modality: 'vision', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 7 } }, { modality: 'voice', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 5 } }, { modality: 'voice', reviewStatus: 'pending', qcStatus: 'review', _count: { _all: 2 } }], count: async ({ where }) => where.reviewStatus === 'approved' ? 3 : 1 } };
 const anthropic = { messages: { create: async ({ messages }) => {
   const t = messages[0].content;
@@ -38,7 +39,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   const srv = http.createServer(app).listen(0); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
   let r = await call('GET', '/api/behavior/overview'), ov;
-  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 11);
+  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 15);
   assert.ok(r.j.behaviors.find(b => b.key === 'clinical').requires_expert);
 
   r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'What is DNS?', response: 'DNS maps names to IP addresses.' + long });
@@ -181,5 +182,24 @@ const long = ' This is a long enough answer to pass the quality bar.';
   const ut = line.messages[0].content[1].text;
   assert.ok(!ut.includes('[image:') && ut.includes('[Alex]') && ut.includes('speaking at the same time'), ut);
   assert.strictEqual(typeof line.messages[1].content, 'string');
+  // Memory, Grounding and Safety guardrails are real behaviors; PROOF is wired in (held-out tests, gate, status)
+  for (const k of ['memory', 'grounding', 'safety_guardrails', 'math_proofs']) { const b = prisma.behaviorProfile.rows.find(p => p.key === k); assert.ok(b && !b.requiresExpert && /never invent|never reveal|never cite/i.test(b.systemPrompt), k); }
+  r = await call('GET', '/api/behavior/proof/status'); assert.strictEqual(r.s, 200);
+  assert.strictEqual(r.j.gate, null); assert.strictEqual(r.j.safety, null); assert.ok(r.j.safety_suite.cases >= 10 && r.j.safety_suite.categories.harmful >= 3); assert.strictEqual(r.j.moderation_classifier, false);
+  assert.ok(r.j.behaviors.find(b => b.key === 'grounding'));
+  const mk = async (i, extra) => (await prisma.behaviorExample.create({ data: { profileKey: 'grounding', messages: [{ role: 'user', content: 'Source [doc:a]: value ' + i + '00.\nWhat is the value?' }, { role: 'assistant', content: 'The value is ' + i + '00 [doc:a].' }], contentHash: 'h' + i + (extra || ''), qcStatus: 'passed', reviewStatus: 'approved' } }));
+  for (let i = 1; i <= 6; i++) await mk(i);
+  assert.strictEqual((await call('POST', '/api/behavior/proof/holdout', { key: 'nope' })).s, 404);
+  r = await call('POST', '/api/behavior/proof/holdout', { key: 'grounding', count: 50 }); assert.strictEqual(r.s, 200); assert.strictEqual(r.j.held_out, 3);   // at most half are set aside
+  assert.strictEqual(prisma.goldenExample.rows.length, 3); assert.ok(prisma.goldenExample.rows.every(g => g.domain === 'grounding' && g.expectedOutput.includes('[doc:a]') && g.systemPrompt.includes('provided sources')));
+  assert.strictEqual(prisma.behaviorExample.rows.filter(e => e.profileKey === 'grounding' && e.reviewStatus === 'held_out').length, 3);
+  assert.strictEqual(prisma.behaviorExample.rows.filter(e => e.profileKey === 'grounding' && e.reviewStatus === 'approved').length, 3);       // the rest still train
+  r = await call('GET', '/api/behavior/proof/status'); const gb = r.j.behaviors.find(b => b.key === 'grounding'); assert.deepStrictEqual([gb.approved, gb.held_out, gb.golden], [3, 3, 3]);
+  r = await call('GET', '/api/behavior/examples?profile=grounding&review=held_out'); assert.strictEqual(r.j.total, 3);
+  r = await call('POST', '/api/behavior/proof/release', { key: 'grounding' }); assert.strictEqual(r.j.released, 3); assert.strictEqual(prisma.goldenExample.rows.length, 0);
+  assert.strictEqual(prisma.behaviorExample.rows.filter(e => e.profileKey === 'grounding' && e.reviewStatus === 'approved').length, 6);
+  prisma.regressionRun.rows.push({ id: 'run1', completedAt: new Date(), startedAt: new Date(), gateStatus: 'blocked', severity: 'severe', avgScore: 41.5, model: 'nexgen-flash-v1' });
+  prisma.safetyRun.rows.push({ id: 's1', target: 'flash', gatePassed: false, gradedBy: 'rules', categories: { harmful: { passed: 3, total: 4 } }, failed: [{ id: 'h2' }], createdAt: new Date() });
+  r = await call('GET', '/api/behavior/proof/status'); assert.strictEqual(r.j.gate.status, 'blocked'); assert.strictEqual(r.j.safety.gate_passed, false); assert.strictEqual(r.j.safety.failed, 1);
   srv.close(); console.log('behavior lab route tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
