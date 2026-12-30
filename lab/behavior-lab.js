@@ -27,7 +27,7 @@ module.exports = function registerBehaviorLab(app, deps) {
 
   async function ensureSeeds() {
     if (await prisma.behaviorProfile.count() > 0) {   // existing installs: add behaviors introduced later
-      for (const p of bp.SEED_PROFILES.filter(x => ['collab', 'scientific_research', 'rnd'].includes(x.key))) if (!(await prisma.behaviorProfile.findUnique({ where: { key: p.key } }))) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
+      for (const p of bp.SEED_PROFILES.filter(x => ['collab', 'scientific_research', 'rnd', 'cybersecurity', 'aviation'].includes(x.key))) if (!(await prisma.behaviorProfile.findUnique({ where: { key: p.key } }))) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
       return;
     }
     for (const p of bp.SEED_PROFILES) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
