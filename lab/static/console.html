@@ -6721,6 +6721,11 @@ function docDLhtml(id){
   window._consoleUser = null;
   window._consolePlan = 'free';
 
+  // ── Password-reset link: the email brings the person back with a one-time recovery session. Do not sign them straight in; ask for a new password first.
+  (function(){
+    var h=(window.location.hash||'')+'&'+(window.location.search||'');
+    if(/type=recovery/.test(h)) window._nxRecovery=true;
+  })();
   // ── Session restore ────────────────────────────────────────────
   // From the Console's front page: ?signup=1 opens the create-account form, ?signin=1 the sign-in form, and ?plan=pro|max|ultra
   // is remembered so the plans open as soon as the customer is in the Console.
@@ -6734,10 +6739,13 @@ function docDLhtml(id){
     if(q.get('signup')||q.get('signin')||pl||q.get('open')){ q.delete('signup'); q.delete('signin'); q.delete('plan'); q.delete('open'); var s=q.toString(); history.replaceState(null,'',window.location.pathname+(s?'?'+s:'')+window.location.hash); }
   })();
   getSB().auth.getSession().then(function(r){
+    if(window._nxRecovery){ if(r.data&&r.data.session) nxShowRecovery(); return; }
     if(r.data&&r.data.session){ onConsoleSignedIn(r.data.session.user); }
     else{ showConsoleAuth(window._nxAuthTab||'up'); }
   });
   getSB().auth.onAuthStateChange(function(e,s){
+    if(e==='PASSWORD_RECOVERY'){ window._nxRecovery=true; nxShowRecovery(); return; }
+    if(window._nxRecovery) return;                     // wait until the new password is saved
     if(s&&s.user) onConsoleSignedIn(s.user);
     else { window._consoleUser=null; window._consolePlan='free'; }
   });
@@ -6901,7 +6909,10 @@ function docDLhtml(id){
     cLoad('cBtnIn',true);
     var r=await getSB().auth.signInWithPassword({email:email,password:pass});
     cLoad('cBtnIn',false);
-    if(r.error){cErr('cErrIn',r.error.message.includes('Invalid')?'Incorrect email or password.':r.error.message);return;}
+    if(r.error){
+      if(/not confirmed/i.test(r.error.message)){ window._nxPendingEmail=email; cErr('cErrIn','Please confirm your email first: open the link we sent you, or send it again.'); nxResendRow(true); return; }
+      cErr('cErrIn',r.error.message.includes('Invalid')?'Incorrect email or password.':r.error.message);return;
+    }
     nxMFACheck(r.data.session, function(){ closeConsoleAuth(); });
   };
 
@@ -6934,14 +6945,17 @@ function docDLhtml(id){
     cLoad('cBtnUp',false);
     if(r.error){
       var msg=r.error.message;
-      if(msg.includes('rate limit')||msg.includes('sending')){cErr('cErrUp','\u26A0 Email rate limit \u2014 account created. Please sign in.');setTimeout(function(){consoleAuthTab('in');},2000);return;}
+      if(/rate limit|sending|too many/i.test(msg)){cErr('cErrUp','We could not send the confirmation email just now (too many emails in a short time). Wait a few minutes and try again.');return;}
       if(msg.includes('already')||msg.includes('registered')){cErr('cErrUp','Account exists \u2014 please sign in.');setTimeout(function(){consoleAuthTab('in');},1500);return;}
       cErr('cErrUp',msg);return;
     }
     // With email confirmation on, Supabase creates the account but gives no session until the link in the email is clicked.
     if(!(r.data&&r.data.session)){
       consoleAuthTab('in');
-      cErr('cErrIn','\u2713 Account created. Check your email and click the confirmation link, then sign in here.');
+      var ei=document.getElementById('cEmail'); if(ei) ei.value=email;
+      window._nxPendingEmail=email;
+      cErr('cErrIn','\u2713 Account created. We sent a confirmation link to '+email+'. Open it, then sign in here. Check spam if you do not see it.');
+      nxResendRow(true);
       return;
     }
     closeConsoleAuth();
@@ -6953,10 +6967,66 @@ function docDLhtml(id){
   window.consoleForgotPassword = async function(){
     var email=(document.getElementById('cEmail')||{}).value.trim()||'';
     if(!email.includes('@')){cErr('cErrIn','Enter your email first, then click Forgot password');return;}
-    var r=await getSB().auth.resetPasswordForEmail(email,{redirectTo:window.location.href+'?reset=1'});
-    if(r.error){cErr('cErrIn',r.error.message);return;}
+    if(window._nxResetAt && Date.now()-window._nxResetAt<60000){cErr('cErrIn','A reset link was just sent. Wait a minute before asking for another.');return;}
+    var r=await getSB().auth.resetPasswordForEmail(email,{redirectTo:window.location.origin+window.location.pathname});
+    if(r.error){ cErr('cErrIn',/rate limit|too many|sending/i.test(r.error.message)?'We could not send the email just now (too many emails in a short time). Wait a few minutes and try again.':r.error.message); return; }
+    window._nxResetAt=Date.now();
     cErr('cErrIn',''); document.getElementById('cErrIn').style.display='none';
-    showToast('\u2713 Reset link sent! Check your inbox.');
+    showToast('\u2713 If there is an account for '+email+', a reset link is on its way. Check spam too.');
+  };
+
+  // Send the confirmation email again (60 second pause between sends).
+  function nxResendRow(show){
+    var row=document.getElementById('cResendRow');
+    if(!row){
+      var after=document.getElementById('cErrIn'); if(!after||!after.parentNode) return;
+      row=document.createElement('div'); row.id='cResendRow'; row.style.cssText='display:none;margin:-4px 0 10px;font-family:var(--mono,monospace);font-size:10px';
+      row.innerHTML='<span id="cResendLink" onclick="consoleResendConfirm()" style="color:var(--accent,#00CFFF);cursor:pointer;text-decoration:underline;text-underline-offset:3px">Resend confirmation email</span>';
+      after.parentNode.insertBefore(row,after.nextSibling);
+    }
+    row.style.display=show?'block':'none';
+  }
+  window.consoleResendConfirm = async function(){
+    var email=window._nxPendingEmail||((document.getElementById('cEmail')||{}).value||'').trim();
+    if(!email||!email.includes('@')){cErr('cErrIn','Enter your email above first.');return;}
+    if(window._nxResendAt && Date.now()-window._nxResendAt<60000){cErr('cErrIn','Wait a minute before sending it again.');return;}
+    window._nxResendAt=Date.now();
+    var r=await getSB().auth.resend({type:'signup',email:email,options:{emailRedirectTo:window.location.origin+window.location.pathname}});
+    if(r.error){ window._nxResendAt=0; cErr('cErrIn',/rate limit|too many|sending/i.test(r.error.message)?'We could not send the email just now (too many emails in a short time). Wait a few minutes and try again.':r.error.message); return; }
+    cErr('cErrIn','\u2713 Sent again to '+email+'. Check your inbox and spam.');
+    var e=document.getElementById('cErrIn'); if(e) e.style.color='#4ADE80';
+    setTimeout(function(){ var x=document.getElementById('cErrIn'); if(x) x.style.color='#FF6B6B'; },6000);
+  };
+
+  // After the reset link: a full-screen form to set the new password.
+  window.nxShowRecovery = function(){
+    if(document.getElementById('nxRecoveryWall')) return;
+    var w=document.createElement('div'); w.id='nxRecoveryWall';
+    w.style.cssText='position:fixed;inset:0;background:rgba(11,23,37,.98);z-index:100000;display:flex;align-items:center;justify-content:center;padding:24px';
+    var inp='width:100%;background:#0B1725;border:1px solid rgba(0,207,255,.15);border-radius:7px;padding:10px 13px;font-family:var(--mono,monospace);font-size:12px;color:#F0F4F8;outline:none;margin-bottom:10px;box-sizing:border-box';
+    w.innerHTML='<div style="width:100%;max-width:380px;background:#0E1D2E;border:1px solid rgba(0,207,255,.15);border-radius:12px;padding:26px">'
+      +'<div style="font-size:16px;font-weight:700;color:#F0F4F8;margin-bottom:4px">Set a new password</div>'
+      +'<div style="font-family:var(--mono,monospace);font-size:9px;color:#4A6C84;margin-bottom:16px">Choose a new password for your NexGen Console account.</div>'
+      +'<div id="nxRecErr" style="display:none;font-family:var(--mono,monospace);font-size:10px;color:#FF6B6B;background:rgba(255,80,80,.07);border:1px solid rgba(255,80,80,.2);border-radius:6px;padding:8px 12px;margin-bottom:10px"></div>'
+      +'<input id="nxRecPass" type="password" placeholder="New password (min. 6 characters)" autocomplete="new-password" style="'+inp+'"/>'
+      +'<input id="nxRecPass2" type="password" placeholder="Repeat the new password" autocomplete="new-password" style="'+inp+'"/>'
+      +'<button id="nxRecBtn" onclick="nxSetNewPassword()" style="width:100%;padding:11px;background:var(--accent,#00CFFF);color:#04080E;border:none;border-radius:8px;font-family:var(--mono,monospace);font-size:10.5px;font-weight:700;cursor:pointer">Save password &#x2192;</button></div>';
+    document.body.appendChild(w);
+  };
+  window.nxSetNewPassword = async function(){
+    var a=(document.getElementById('nxRecPass')||{}).value||'', b=(document.getElementById('nxRecPass2')||{}).value||'', err=document.getElementById('nxRecErr');
+    function e(m){ err.textContent=m; err.style.display=m?'block':'none'; }
+    if(a.length<6){e('Use at least 6 characters.');return;}
+    if(a!==b){e('The two passwords do not match.');return;}
+    var btn=document.getElementById('nxRecBtn'); btn.disabled=true; btn.style.opacity='.5';
+    var r=await getSB().auth.updateUser({password:a});
+    btn.disabled=false; btn.style.opacity='1';
+    if(r.error){ e(/same|different/i.test(r.error.message)?'Choose a password you have not used before.':r.error.message); return; }
+    window._nxRecovery=false;
+    var w=document.getElementById('nxRecoveryWall'); if(w) w.remove();
+    history.replaceState(null,'',window.location.pathname);
+    try{ showToast('\u2713 Password updated.'); }catch(x){}
+    if(r.data&&r.data.user) onConsoleSignedIn(r.data.user);
   };
 
   window.consoleSignOut = async function(){
