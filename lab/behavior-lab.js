@@ -27,7 +27,7 @@ module.exports = function registerBehaviorLab(app, deps) {
 
   async function ensureSeeds() {
     if (await prisma.behaviorProfile.count() > 0) {   // existing installs: add behaviors introduced later
-      for (const p of bp.SEED_PROFILES.filter(x => ['collab', 'scientific_research', 'rnd', 'cybersecurity', 'aviation', 'long_context'].includes(x.key))) if (!(await prisma.behaviorProfile.findUnique({ where: { key: p.key } }))) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
+      for (const p of bp.SEED_PROFILES.filter(x => ['collab', 'scientific_research', 'rnd', 'cybersecurity', 'aviation', 'long_context', 'memory', 'grounding', 'safety_guardrails'].includes(x.key))) if (!(await prisma.behaviorProfile.findUnique({ where: { key: p.key } }))) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
       return;
     }
     for (const p of bp.SEED_PROFILES) await prisma.behaviorProfile.create({ data: p }).catch(() => {});
@@ -187,7 +187,7 @@ module.exports = function registerBehaviorLab(app, deps) {
   app.get('/api/behavior/examples', ...read, wrap(async (req, res) => {
     const where = {};
     if (req.query.profile) where.profileKey = String(req.query.profile);
-    if (['pending', 'approved', 'rejected'].includes(req.query.review)) where.reviewStatus = req.query.review;
+    if (['pending', 'approved', 'rejected', 'held_out'].includes(req.query.review)) where.reviewStatus = req.query.review;
     if (['unchecked', 'passed', 'review', 'failed'].includes(req.query.qc)) where.qcStatus = req.query.qc;
     const page = Math.max(0, +req.query.page || 0), size = 20;
     const [rows, total] = await Promise.all([prisma.behaviorExample.findMany({ where, orderBy: { createdAt: 'desc' }, skip: page * size, take: size }), prisma.behaviorExample.count({ where })]);
@@ -329,6 +329,63 @@ module.exports = function registerBehaviorLab(app, deps) {
     const out = await prisma.behaviorExample.update({ where: { id: ex.id }, data });
     if (data.qcStatus === 'unchecked') kick();
     res.json(publicExample(out));
+  }));
+
+  // ── PROOF (the Lab's quality gate) inside the Behavior Lab ───────────────────────────────────────────────
+  // PROOF already has a golden set, run history, model comparison, a safety suite and a deploy gate (Lab sidebar > PROOF, /api/regression/*).
+  // Here a behavior can set some of its approved examples aside as that behavior's PROOF tests (held out: never trained on), see the gate,
+  // and run the checks. Runs themselves use the existing /api/regression/run and /api/regression/safety routes.
+  const safetyMod = require('./safety');
+  const textOfMsg = m => (m && typeof m.content === 'string' ? m.content : '');
+  const single = ex => { const m = Array.isArray(ex.messages) ? ex.messages.filter(x => x.role !== 'system') : []; return m.length === 2 && m[0].role === 'user' && m[1].role === 'assistant' && textOfMsg(m[0]).trim() && textOfMsg(m[1]).trim() ? m : null; };
+
+  app.get('/api/behavior/proof/status', ...read, wrap(async (req, res) => {
+    const safe = async f => { try { return await f(); } catch (_) { return null; } };
+    const [gate, safetyRun, golden, held, approved, profiles] = await Promise.all([
+      safe(() => prisma.regressionRun.findFirst({ where: { completedAt: { not: null } }, orderBy: { startedAt: 'desc' } })),
+      safe(() => prisma.safetyRun.findFirst({ orderBy: { createdAt: 'desc' } })),
+      safe(() => prisma.goldenExample.groupBy({ by: ['domain'], where: { active: true }, _count: { _all: true } })),
+      safe(() => prisma.behaviorExample.groupBy({ by: ['profileKey'], where: { reviewStatus: 'held_out' }, _count: { _all: true } })),
+      safe(() => prisma.behaviorExample.groupBy({ by: ['profileKey'], where: { reviewStatus: 'approved' }, _count: { _all: true } })),
+      prisma.behaviorProfile.findMany({ orderBy: { createdAt: 'asc' } }),
+    ]);
+    const by = (rows, k) => Object.fromEntries((rows || []).map(r => [r[k], r._count._all]));
+    const g = by(golden, 'domain'), h = by(held, 'profileKey'), a = by(approved, 'profileKey');
+    const cats = {}; for (const c of safetyMod.SUITE) cats[c.cat] = (cats[c.cat] || 0) + 1;
+    res.json({
+      gate: gate ? { status: gate.gateStatus, severity: gate.severity, avg_score: gate.avgScore, model: gate.model, completed_at: gate.completedAt, run_id: gate.id } : null,
+      safety: safetyRun ? { target: safetyRun.target, gate_passed: safetyRun.gatePassed, graded_by: safetyRun.gradedBy, categories: safetyRun.categories, failed: (safetyRun.failed || []).length, created_at: safetyRun.createdAt } : null,
+      safety_suite: { cases: safetyMod.SUITE.length, categories: cats, gates: safetyMod.GATES },
+      moderation_classifier: !!process.env.NEXGEN_MODERATION_URL,
+      behaviors: profiles.map(p => ({ key: p.key, name: p.name, approved: a[p.key] || 0, held_out: h[p.key] || 0, golden: g[p.key] || 0, can_hold_out: Math.max(0, Math.min(50, Math.floor(((a[p.key] || 0)) / 2))) })),
+    });
+  }));
+
+  app.post('/api/behavior/proof/holdout', ...write, wrap(async (req, res) => {
+    const p = await profileOr404(req.body.key, res); if (!p) return;
+    const rows = (await prisma.behaviorExample.findMany({ where: { profileKey: p.key, reviewStatus: 'approved', qcStatus: 'passed' }, orderBy: { createdAt: 'asc' } })).filter(single);
+    const total = await prisma.behaviorExample.count({ where: { profileKey: p.key, reviewStatus: 'approved' } });
+    const want = Math.max(1, Math.min(50, +req.body.count || 10)), cap = Math.floor(total / 2);       // never take more than half: the rest is what the model trains on
+    const n = Math.min(want, cap, rows.length);
+    if (n < 1) return res.status(400).json({ error: 'Not enough approved, checked, single-turn examples. Approve at least 2 first; half of them at most can be set aside.' });
+    const step = rows.length / n, pick = Array.from({ length: n }, (_, i) => rows[Math.floor(i * step)]);          // spread across the list, not just the oldest
+    for (const ex of pick) {
+      const m = single(ex);
+      await prisma.goldenExample.create({ data: { domain: p.key, input: textOfMsg(m[0]), systemPrompt: p.systemPrompt, expectedOutput: textOfMsg(m[1]), difficulty: 'standard', tags: ['behavior_lab', p.key], sourceRecordId: ex.id, createdById: req.user && req.user.id || null } });
+      await prisma.behaviorExample.update({ where: { id: ex.id }, data: { reviewStatus: 'held_out' } });
+    }
+    res.json({ held_out: pick.length, key: p.key });
+  }));
+
+  app.post('/api/behavior/proof/release', ...write, wrap(async (req, res) => {
+    const p = await profileOr404(req.body.key, res); if (!p) return;
+    const rows = await prisma.behaviorExample.findMany({ where: { profileKey: p.key, reviewStatus: 'held_out' }, select: { id: true } });
+    const ids = rows.map(r => r.id);
+    if (ids.length) {
+      await prisma.goldenExample.deleteMany({ where: { sourceRecordId: { in: ids }, domain: p.key } });
+      await prisma.behaviorExample.updateMany({ where: { id: { in: ids } }, data: { reviewStatus: 'approved' } });
+    }
+    res.json({ released: ids.length, key: p.key });
   }));
 
   // Run the check again now (rules + AI judge) for one example.
