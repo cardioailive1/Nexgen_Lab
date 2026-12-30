@@ -43,7 +43,23 @@ Estimated KV cache for ONE conversation (from `kv_cache_gb`, not measured):
 
 So the hybrid design makes about 1M tokens plausible on one multi-GPU node. 10M tokens is still hundreds of GB per conversation, so it is a research target, not something this change delivers.
 
-Not done (larger follow-ups): the mask is a plain SDPA boolean mask, so training at very long sequences needs a sliding-window kernel (for example FlashAttention's window option) and context parallelism; compressed-KV attention (MLA) and linear-attention layers could cut the cache further but change the model more; rope_theta and sequence length must be raised in a later training stage.
+## Sliding-window kernel, compressed-KV attention (MLA) and context parallelism
+Status: **implemented in `moe_model.py`, covered by `test_long_context_attention.py` on CPU. Never run on a GPU. Quality unmeasured.**
+
+- **`attn_impl`** chooses how windowed layers are computed. `blocked` (what `auto` uses on text longer than 2 windows) is plain PyTorch with O(T x window) memory instead of O(T^2) and gives the same numbers and gradients as the full mask (tested). `flash` uses FlashAttention's window option; it needs the `flash_attn` package and a GPU, and has not been run here. Speed on real GPUs is unmeasured; a fused kernel will be faster than `blocked`.
+- **`attn_type: mla`** caches one latent of `kv_lora_rank` numbers (default 4 x head_dim) plus one shared rope key of `mla_rope_dim` numbers (default head_dim / 2) per token and layer, instead of 2 x n_kv_heads x head_dim. Every head gets its own keys and values from the latent. It has different weights from `gqa` (Apex 702.6B instead of 702.0B; Core 103.0B instead of 102.8B), so it has to be chosen before training and is NOT switched on in the configs. It works with the window too.
+- **Context parallelism** splits one long sequence across GPUs. `model.set_context_parallel(group)`; each rank then passes only its own piece of the text (rank r holds tokens r x T to (r+1) x T - 1). Attention all-gathers the keys and values (for MLA, the small latent, which is cheaper) and positions are offset per rank. Tested on 2 CPU processes: outputs and summed gradients match one process on the whole sequence, for GQA, hybrid GQA and hybrid MLA. **It is not wired into `train_moe_scratch.py`/`launch_moe.sh` yet**: the loop must still shard sequences, divide the loss by the whole sequence's token count, and SUM weight gradients over the context group (it also has to be combined with expert parallelism and FSDP groups, which has not been tried). Gathering all keys and values on every rank limits how far this goes; ring attention would be the next step.
+- **Training data and the real claim.** None of this proves a model works at 1M tokens. That needs a trained model and held-out needle tests at the lengths you claim.
+
+Estimated KV cache for ONE conversation (from `kv_cache_gb`):
+
+| Config | 128K | 1M | 10M |
+|---|---|---|---|
+| Apex hybrid GQA (in the config), bf16 | 10 GB | 67 GB | 657 GB |
+| Apex hybrid MLA, bf16 | 3 GB | 19 GB | 185 GB |
+| Apex hybrid MLA, fp8 cache | 1 GB | 9 GB | 92 GB |
+| Core hybrid GQA (in the config), bf16 | 2 GB | 13 GB | 123 GB |
+| Core hybrid MLA, bf16 | 1 GB | 7 GB | 69 GB |
 
 ## Training data for long context
 - Behavior Lab has a "Long-context reasoning" behavior (Data Collection domain `long_context`): answer from the text, say where, and say "not in the text".

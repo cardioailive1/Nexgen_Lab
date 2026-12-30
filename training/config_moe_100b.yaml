@@ -28,6 +28,8 @@ model:
   attn_window: 4096
   global_every: 6
   kv_cache_bytes: 2
+  attn_impl: auto            # windowed layers use the O(T x window) 'blocked' kernel on long text; 'flash' needs the flash_attn package on GPU
+  # Option, not chosen: attn_type: mla (compressed KV, about 3.6x smaller cache than this GQA setting, +0.2B parameters). Different weights, so decide before training; its quality is not measured.
   aux_loss_coef: 0.02        # the proof runs sat at 4-6x the fair share early on; raise further if busiest_expert_x stays above 3
   z_loss_coef: 0.001
   multimodal: true
