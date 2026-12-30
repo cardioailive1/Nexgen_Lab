@@ -921,6 +921,7 @@ model Organization {
   stripeCustomerId     String?  @unique @map("stripe_customer_id")        // set when the owner first pays for a plan
   stripeSubscriptionId String?  @map("stripe_subscription_id")            // the live Pro/Max/Ultra subscription, null on Free
   planRenewsAt         DateTime? @map("plan_renews_at")
+  planStartedAt        DateTime? @map("plan_started_at")   // when the current paid plan began (set by the Stripe webhook); used to time the upgrade emails
   trialStartedAt       DateTime? @map("trial_started_at")          // when this organization began its card-required Stripe trial (one per owner)
   planCancelAtPeriodEnd Boolean @default(false) @map("plan_cancel_at_period_end")
   addressLine1 String?  @map("address_line1")
