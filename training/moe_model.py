@@ -53,6 +53,12 @@ class MoEConfig:
     aux_loss_coef: float = 0.01
     z_loss_coef: float = 0.001
     init_std: float = 0.02
+    # ── long-context attention (off by default: every layer attends to everything, as before). With attn_window > 0, most layers only
+    # look at the last attn_window tokens (a small, fixed KV cache) and every global_every-th layer (the last of each group) still sees the whole
+    # sequence. No new parameters, so checkpoints trained either way load into either setting; but a model should be trained with the setting it will use.
+    attn_window: int = 0
+    global_every: int = 6
+    kv_cache_bytes: int = 2      # bytes per cached number: 2 = bf16, 1 = fp8 (planning only; used by kv_cache_gb)
     # ── multimodal (off by default). The last 4 ids of the vocabulary are reserved: <image>, <audio_in>, <audio_out>, </audio_out>.
     multimodal: bool = False
     image_size: int = 64          # eyes
@@ -85,6 +91,16 @@ class MoEConfig:
         assert self.n_heads % self.n_kv_heads == 0, 'n_heads must be a multiple of n_kv_heads'
         assert 1 <= self.top_k <= self.n_experts, 'top_k must be between 1 and n_experts'
         assert self.expert_impl in ('loop', 'batched'), "expert_impl must be 'loop' or 'batched'"
+        assert self.attn_window >= 0 and self.global_every >= 1, 'attn_window must be >= 0 and global_every >= 1'
+
+    def layer_window(self, i: int) -> int:
+        """Attention window of layer i: 0 = the whole sequence (global). Layers are grouped in sets of global_every; the last one of each set is global."""
+        if self.attn_window <= 0 or (i + 1) % self.global_every == 0:
+            return 0
+        return self.attn_window
+
+    def n_global_layers(self) -> int:
+        return sum(1 for i in range(self.n_layers) if self.layer_window(i) == 0)
 
     @property
     def image_tokens(self) -> int:
@@ -127,6 +143,17 @@ def count_params(cfg: MoEConfig) -> dict:
     return {'total': total, 'active': active, 'dense': dense, 'experts': L * E * expert,
             'embedding': embed + head, 'attention': L * attn, 'router': L * router,
             'per_expert': expert, 'active_fraction': active / total, **mm}
+
+
+def kv_cache_gb(cfg: MoEConfig, tokens: int, conversations: int = 1) -> float:
+    """KV cache in GB for `tokens` of context per conversation. A global layer stores every token; a local layer stores at most its window.
+    Same formula the Scale planner in the Lab uses."""
+    per_tok = 2 * cfg.n_kv_heads * cfg.head_dim * cfg.kv_cache_bytes          # keys + values, one layer
+    total = 0
+    for i in range(cfg.n_layers):
+        w = cfg.layer_window(i)
+        total += per_tok * (tokens if w == 0 else min(tokens, w))
+    return total * conversations / 1e9
 
 
 def _enc_block_params(dim):
@@ -178,9 +205,10 @@ def apply_rope(x, cos, sin):
 
 
 class Attention(nn.Module):
-    def __init__(self, cfg: MoEConfig):
+    def __init__(self, cfg: MoEConfig, window: int = 0):
         super().__init__()
         self.h, self.kv, self.hd = cfg.n_heads, cfg.n_kv_heads, cfg.head_dim
+        self.window = window          # 0 = global; otherwise each token sees itself and the window-1 tokens before it
         self.q = nn.Linear(cfg.d_model, self.h * self.hd, bias=False)
         self.k = nn.Linear(cfg.d_model, self.kv * self.hd, bias=False)
         self.v = nn.Linear(cfg.d_model, self.kv * self.hd, bias=False)
@@ -195,7 +223,12 @@ class Attention(nn.Module):
         if self.kv != self.h:
             rep = self.h // self.kv
             k, v = k.repeat_interleave(rep, dim=1), v.repeat_interleave(rep, dim=1)
-        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        if self.window and T > self.window:
+            i = torch.arange(T, device=x.device)
+            allow = (i[:, None] >= i[None, :]) & (i[:, None] - i[None, :] < self.window)     # causal AND within the window
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=allow)
+        else:
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=True)    # a window longer than the text is the same as global
         return self.o(y.transpose(1, 2).reshape(B, T, self.h * self.hd))
 
 
@@ -440,10 +473,10 @@ class MoELayer(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, cfg, ep_size, ep_rank, ep_group):
+    def __init__(self, cfg, ep_size, ep_rank, ep_group, layer=0):
         super().__init__()
         self.n1, self.n2 = RMSNorm(cfg.d_model, cfg.rms_eps), RMSNorm(cfg.d_model, cfg.rms_eps)
-        self.attn = Attention(cfg)
+        self.attn = Attention(cfg, cfg.layer_window(layer))
         self.moe = MoELayer(cfg, ep_size, ep_rank, ep_group)
 
     def forward(self, x, cos, sin):
@@ -457,7 +490,7 @@ class MoETransformer(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.embed = nn.Embedding(cfg.vocab_size, cfg.d_model)
-        self.blocks = nn.ModuleList([Block(cfg, ep_size, ep_rank, ep_group) for _ in range(cfg.n_layers)])
+        self.blocks = nn.ModuleList([Block(cfg, ep_size, ep_rank, ep_group, i) for i in range(cfg.n_layers)])
         self.norm = RMSNorm(cfg.d_model, cfg.rms_eps)
         self.lm_head = None if cfg.tie_embeddings else nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         self.ep_size, self.ep_rank = ep_size, ep_rank

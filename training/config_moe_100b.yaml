@@ -23,6 +23,11 @@ model:
   expert_dim: 1280
   max_seq_len: 4096
   rope_theta: 500000.0
+  # Long-context attention: 5 of every 6 layers only look at the last 4,096 tokens (small fixed cache), every 6th layer sees everything.
+  # KV cache at 10M tokens, estimate from kv_cache_gb(): ~820 GB -> ~120 GB (bf16) for one 10M-token conversation; ~13 GB at 1M tokens. Not trained or measured at long context.
+  attn_window: 4096
+  global_every: 6
+  kv_cache_bytes: 2
   aux_loss_coef: 0.02        # the proof runs sat at 4-6x the fair share early on; raise further if busiest_expert_x stays above 3
   z_loss_coef: 0.001
   multimodal: true
