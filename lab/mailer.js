@@ -3,7 +3,7 @@
 'use strict';
 const configured = () => !!(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
 let warned = false;
-async function sendMail({ to, subject, html, text, replyTo }) {
+async function sendMail({ to, subject, html, text, replyTo, headers }) {
   if (!configured()) {
     if (!warned) { warned = true; console.log('[mail] RESEND_API_KEY / EMAIL_FROM not set — emails are skipped.'); }
     return { ok: false, skipped: true };
@@ -14,7 +14,7 @@ async function sendMail({ to, subject, html, text, replyTo }) {
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: process.env.EMAIL_FROM, to: list, subject, html, text, reply_to: replyTo || process.env.EMAIL_REPLY_TO || undefined }),
+      body: JSON.stringify({ from: process.env.EMAIL_FROM, to: list, subject, html, text, reply_to: replyTo || process.env.EMAIL_REPLY_TO || undefined, headers: headers || undefined }),
       signal: AbortSignal.timeout(15000),
     });
     if (!r.ok) { const t = await r.text().catch(() => ''); return { ok: false, error: `Resend ${r.status}: ${t.slice(0, 200)}` }; }

@@ -7131,6 +7131,7 @@ async function sendUpgradeNotice(org, kind, periodKey, trial) {
   } catch (e) { console.error('[mail] upgrade notice error:', e.message); return { sent: false }; }
 }
 const isoWeekKey = (d = new Date()) => { const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7)); const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return `${t.getUTCFullYear()}-W${Math.ceil(((t - y0) / 86400e3 + 1) / 7)}`; };
+const upsellEmails = require('./upsell-emails').register(app, { prisma, mailer, consoleUrl, orgEmailRecipients, authenticate, authorize });   // the Free-plan upgrade email series
 // Hourly: email Free orgs as their trial runs down. Only the milestone that matches today is sent, and each at most once.
 async function upgradeEmailTick() {
   if (process.env.UPGRADE_EMAILS === 'off' || !mailer.configured() || FREE_TRIAL_DAYS <= 0) return;
@@ -9881,6 +9882,7 @@ async function main() {
   };
   setTimeout(purgeOldTurns, 60e3); setInterval(purgeOldTurns, 3600e3).unref();
   setTimeout(upgradeEmailTick, 120e3); setInterval(upgradeEmailTick, 3600e3).unref();   // trial reminder emails
+  setTimeout(upsellEmails.tick, 180e3); setInterval(upsellEmails.tick, 3600e3).unref();   // Free-plan upgrade email series (upsell-emails.js)
   setTimeout(autoSafetyTick, 45e3); setInterval(autoSafetyTick, 60e3).unref();   // check retrained models as soon as their endpoint is running
   setTimeout(gpuBillingTick, 30e3); setInterval(gpuBillingTick, 60e3).unref();   // charge running GPUs, stop them when credit runs out
   console.log('PostgreSQL connected');
