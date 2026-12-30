@@ -64,3 +64,11 @@ Estimated KV cache for ONE conversation (from `kv_cache_gb`):
 ## Training data for long context
 - Behavior Lab has a "Long-context reasoning" behavior (Data Collection domain `long_context`): answer from the text, say where, and say "not in the text".
 - `python make_long_context_data.py --n 200 --words 3000` makes synthetic needle-in-a-haystack examples (one fact, two facts to combine, and a fact that is absent). These train retrieval habits only; mix them with real long documents, and measure with held-out needles at the lengths you claim.
+
+## Measure a served model: `needle_test.py`
+Run it against a Console endpoint (or any OpenAI-compatible URL) BEFORE claiming a context length:
+
+    export NEEDLE_API_KEY=...        # the endpoint's key; never on the command line
+    python needle_test.py --url https://YOUR-ENDPOINT/v1 --model YOUR-SERVED-NAME --lengths 8192,32768,65536,131072
+
+It hides one fact at 10%, 50% and 90% depth (with two decoy facts) in a long made-up document, asks for it, and prints recall per length and depth plus the longest length that reaches 90% at every depth. Lengths are about that many prompt tokens (sized from the server's own token count, so any tokenizer works; real prompts come out a few percent shorter). A length the endpoint cannot hold shows as an error, not a model failure. Passing this is the minimum, not proof of good long-document reasoning. Tested only against a fake local server; not yet run on a real endpoint.
