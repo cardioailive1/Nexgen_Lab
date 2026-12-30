@@ -38,7 +38,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   const srv = http.createServer(app).listen(0); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
   let r = await call('GET', '/api/behavior/overview'), ov;
-  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 6);
+  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 8);
   assert.ok(r.j.behaviors.find(b => b.key === 'clinical').requires_expert);
 
   r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'What is DNS?', response: 'DNS maps names to IP addresses.' + long });
@@ -118,9 +118,11 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.ok(prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats').systemPrompt.includes('mathematics'));
   assert.ok(!('domains' in prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats')));
   r = await call('POST', '/api/behavior/add-suggested', {}); assert.strictEqual(r.j.added.length, sugN - 1);
-  const rnd = prisma.behaviorProfile.rows.find(p => p.key === 'research_rnd');   // scientific research and discovery, R&D
-  assert.ok(rnd && rnd.name === 'Scientific research and R&D' && !rnd.requiresExpert && /hypothes/i.test(rnd.systemPrompt) && /R&D/.test(rnd.systemPrompt) && /never invent/i.test(rnd.systemPrompt));
-  assert.deepStrictEqual(require('../behavior-pipeline').SUGGESTED_PROFILES.find(x => x.key === 'research_rnd').domains, ['scientific_research', 'rnd']);
+  // Scientific research and discovery, and R&D, are real behaviors from the start (new installs and existing ones), not just suggestions
+  const sci = prisma.behaviorProfile.rows.find(p => p.key === 'scientific_research'), rnd = prisma.behaviorProfile.rows.find(p => p.key === 'rnd');
+  assert.ok(sci && sci.name === 'Scientific research and discovery' && !sci.requiresExpert && /hypothes/i.test(sci.systemPrompt) && /never invent/i.test(sci.systemPrompt));
+  assert.ok(rnd && rnd.name === 'Research and development (R&D)' && !rnd.requiresExpert && /prototype/i.test(rnd.systemPrompt) && /never invent/i.test(rnd.systemPrompt));
+  assert.ok(!require('../behavior-pipeline').SUGGESTED_PROFILES.find(x => x.key === 'scientific_research' || x.key === 'rnd'), 'they are real behaviors, not suggestions');
   assert.ok(!prisma.behaviorProfile.rows.find(p => p.key === 'mining_safety').requiresExpert);   // no suggested behavior needs expert sign-off
   assert.strictEqual((await call('POST', '/api/behavior/add-suggested', {})).j.added.length, 0);
   await call('DELETE', '/api/behavior/profiles/social'); r = await call('GET', '/api/behavior/overview'); assert.deepStrictEqual(r.j.suggested.map(x => x.key), ['social']);
