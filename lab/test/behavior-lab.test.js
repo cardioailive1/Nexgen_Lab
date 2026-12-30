@@ -118,6 +118,9 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.ok(prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats').systemPrompt.includes('mathematics'));
   assert.ok(!('domains' in prisma.behaviorProfile.rows.find(p => p.key === 'maths_stats')));
   r = await call('POST', '/api/behavior/add-suggested', {}); assert.strictEqual(r.j.added.length, sugN - 1);
+  const rnd = prisma.behaviorProfile.rows.find(p => p.key === 'research_rnd');   // scientific research and discovery, R&D
+  assert.ok(rnd && rnd.name === 'Scientific research and R&D' && !rnd.requiresExpert && /hypothes/i.test(rnd.systemPrompt) && /R&D/.test(rnd.systemPrompt) && /never invent/i.test(rnd.systemPrompt));
+  assert.deepStrictEqual(require('../behavior-pipeline').SUGGESTED_PROFILES.find(x => x.key === 'research_rnd').domains, ['scientific_research', 'rnd']);
   assert.ok(!prisma.behaviorProfile.rows.find(p => p.key === 'mining_safety').requiresExpert);   // no suggested behavior needs expert sign-off
   assert.strictEqual((await call('POST', '/api/behavior/add-suggested', {})).j.added.length, 0);
   await call('DELETE', '/api/behavior/profiles/social'); r = await call('GET', '/api/behavior/overview'); assert.deepStrictEqual(r.j.suggested.map(x => x.key), ['social']);
