@@ -89,9 +89,9 @@ function register(app, { prisma, stripe, authenticateCustomer, requireOrgMembers
     const live = ACTIVE.has(sub.status) && hit;
     const periodEnd = sub.current_period_end || (sub.items && sub.items.data[0] && sub.items.data[0].current_period_end);
     await prisma.organization.update({ where: { id: org.id }, data: live
-      ? { plan: hit.plan, stripeCustomerId: String(sub.customer), stripeSubscriptionId: sub.id, planRenewsAt: periodEnd ? new Date(periodEnd * 1000) : null, planCancelAtPeriodEnd: !!sub.cancel_at_period_end,
+      ? { plan: hit.plan, ...(org.plan !== hit.plan || !org.planStartedAt ? { planStartedAt: new Date() } : {}), stripeCustomerId: String(sub.customer), stripeSubscriptionId: sub.id, planRenewsAt: periodEnd ? new Date(periodEnd * 1000) : null, planCancelAtPeriodEnd: !!sub.cancel_at_period_end,
           ...(sub.status === 'trialing' && !org.trialStartedAt ? { trialStartedAt: new Date((sub.trial_start || Math.floor(Date.now() / 1000)) * 1000) } : {}) }
-      : { plan: 'free', stripeSubscriptionId: null, planRenewsAt: null, planCancelAtPeriodEnd: false } });
+      : { plan: 'free', planStartedAt: null, stripeSubscriptionId: null, planRenewsAt: null, planCancelAtPeriodEnd: false } });
     return { ok: true, organizationId: org.id, plan: live ? hit.plan : 'free' };
   }
 

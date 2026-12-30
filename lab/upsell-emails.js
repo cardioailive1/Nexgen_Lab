@@ -1,9 +1,12 @@
 'use strict';
-// Upsell email service: a short series of emails to organizations on the Free plan, recommending an upgrade and
-// explaining what each paid plan adds. The existing trial and "you hit your limit" notices stay as they are; this
-// series is separate and gentle: at most 4 emails ever per organization, never closer than 5 days apart, never sent
-// to an organization that is past its window (so turning this on does not flood old accounts), and every email has
-// a one-click unsubscribe. Plan facts below are the same ones the Console plan cards show.
+// Upsell email service: a short series of emails to organizations that still have a plan above theirs, recommending
+// the next step and explaining what it adds: Free -> Pro/Max/Ultra (4 emails), Pro -> Max/Ultra (2), Max -> Ultra (2).
+// Ultra is the top plan, so it gets none. The existing trial and "you hit your limit" notices stay as they are; this
+// series is separate and gentle: never closer than 5 days apart, never sent to an organization that is past a
+// stage's window (so turning this on does not flood old accounts), and every email has a one-click unsubscribe.
+// Free is timed from when the organization was created; Pro and Max from when the paid plan started (planStartedAt,
+// set by the Stripe webhook), so a paid organization with no recorded start date gets nothing.
+// Plan facts below are the same ones the Console plan cards show.
 //
 // Env: UPSELL_EMAILS=off turns the whole series off (UPGRADE_EMAILS=off does too). UNSUBSCRIBE_SECRET signs the
 // unsubscribe links (falls back to SECRETS_ENCRYPTION_KEY). RESEND_API_KEY and EMAIL_FROM are needed to send.
@@ -13,13 +16,16 @@ const crypto = require('crypto');
 const MIN_GAP_DAYS = 5;
 const WINDOW_DAYS = 7;          // a stage is only sent from its day until this many days later
 const MAX_PER_TICK = 200;
-// day = age of the organization in days when the stage becomes due.
-const STAGES = [
-  { n: 1, day: 2,  kind: 'upsell_1' },
-  { n: 2, day: 9,  kind: 'upsell_2' },
-  { n: 3, day: 18, kind: 'upsell_3' },
-  { n: 4, day: 35, kind: 'upsell_4' },
-];
+// day = days since the organization was created (Free) or since its paid plan started (Pro, Max) when the stage becomes due.
+const SERIES = {
+  free: [{ n: 1, day: 2 }, { n: 2, day: 9 }, { n: 3, day: 18 }, { n: 4, day: 35 }],
+  pro:  [{ n: 1, day: 21 }, { n: 2, day: 60 }],
+  max:  [{ n: 1, day: 30 }, { n: 2, day: 90 }],
+};
+const STAGES = [];
+for (const plan of Object.keys(SERIES)) for (const s of SERIES[plan]) STAGES.push({ plan, n: s.n, day: s.day, kind: plan === 'free' ? 'upsell_' + s.n : `upsell_${plan}_${s.n}` });
+const stagesFor = plan => STAGES.filter(s => s.plan === plan);
+const MAX_DAY = Math.max(...STAGES.map(s => s.day));
 
 const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const secret = () => process.env.UNSUBSCRIBE_SECRET || process.env.SECRETS_ENCRYPTION_KEY || '';
@@ -31,15 +37,49 @@ function verifyToken(orgId, token) {
 }
 
 // Which stage (if any) is due for an organization, given its age, the stages already sent and the last send time.
-function dueStage(ageDays, sentKinds, lastSentAt, now = Date.now()) {
+function dueStage(ageDays, sentKinds, lastSentAt, now = Date.now(), plan = 'free') {
   if (lastSentAt && now - new Date(lastSentAt).getTime() < MIN_GAP_DAYS * 86400e3) return null;
   const sent = new Set(sentKinds);
-  const due = STAGES.filter(s => ageDays >= s.day && ageDays <= s.day + WINDOW_DAYS && !sent.has(s.kind));
+  const due = stagesFor(plan).filter(s => ageDays >= s.day && ageDays <= s.day + WINDOW_DAYS && !sent.has(s.kind));
   return due.length ? due[due.length - 1] : null;
 }
 
 // Content per stage. Returns { subject, preheader, headline, blocks:[{h?, p?, items?}], cta }.
+const PLAN_NAME = { free: 'Free', pro: 'Pro', max: 'Max' };
+function paidContent(stage, org) {
+  const name = org.name, key = stage.plan + stage.n;
+  switch (key) {
+    case 'pro1': return { subject: 'Reaching your Pro limits? Max has 5x the room', preheader: 'More usage, $100 of API credit every month and priority support.',
+      headline: 'Need more room than Pro?',
+      blocks: [
+        { p: `${name} is on Pro. If your team keeps reaching the 5-hour usage limit, the next step is Max ($100 a month):` },
+        { items: ['5x the usage of Pro.', '$100 of API credit included every month.', '60 requests a minute (Pro is 30).', 'Priority support.'] },
+        { p: 'You can switch from the Console at any time with Manage billing, and the new plan applies straight away.' },
+      ], cta: 'Compare Pro and Max' };
+    case 'pro2': return { subject: 'For heavy use: NexGen Ultra', preheader: 'No 5-hour limit, $200 of API credit a month, the highest rate limits.',
+      headline: 'The biggest allowance NexGen offers',
+      blocks: [
+        { p: 'If NexGen is now central to how your team works, Ultra ($200 a month) is built for that:' },
+        { items: ['10x the usage of Pro, with a weekly limit only and no 5-hour limit.', '$200 of API credit included every month.', '120 requests a minute, the highest rate limits.', 'A priority queue and priority support.'] },
+        { p: 'Max ($100 a month) sits in between if you only need a little more than Pro.' },
+      ], cta: 'See Max and Ultra' };
+    case 'max1': return { subject: 'Ultra: 2x the usage of Max, with no 5-hour limit', preheader: 'More usage, $200 of API credit a month, and a priority queue.',
+      headline: 'Ready for Ultra?',
+      blocks: [
+        { p: `${name} is on Max. If you regularly use most of your allowance, Ultra ($200 a month) gives you more room:` },
+        { items: ['10x the usage of Pro (Max is 5x), with a weekly limit only and no 5-hour limit.', '$200 of API credit included every month (Max includes $100).', '120 requests a minute (Max is 60).', 'A priority queue.'] },
+        { p: 'You can switch at any time from the Console with Manage billing.' },
+      ], cta: 'Compare Max and Ultra' };
+    default: return { subject: 'Is Max still the right size for you?', preheader: 'A short note on when Ultra is worth it.',
+      headline: 'Right-sizing your plan',
+      blocks: [
+        { p: `This is the last of these emails for ${name}. Ultra makes sense if you often reach your Max usage or need the highest rate limits and a priority queue. If you do not, Max is the right plan and nothing needs to change.` },
+        { p: 'Questions about which plan fits? Reply to this email and a person will answer.' },
+      ], cta: 'See the plans' };
+  }
+}
 function content(stage, org) {
+  if (stage.plan !== 'free') return paidContent(stage, org);
   const name = org.name;
   switch (stage.n) {
     case 1: return { subject: 'What NexGen Pro adds to your Free plan', preheader: 'Longer replies, the Pro model, agents, memory and API access.',
@@ -102,13 +142,14 @@ function register(app, { prisma, mailer, consoleUrl, orgEmailRecipients, authent
     return { sent: true, to };
   }
 
-  // Hourly. Looks only at Free organizations created in the last 60 days.
+  // Hourly. Looks only at organizations that could still be inside a stage's window: Free ones created recently,
+  // Pro and Max ones whose paid plan started recently.
   async function tick(now = Date.now()) {
     if (!enabled() || !mailer.configured() || !secret()) return { sent: 0 };
     let sent = 0;
     try {
-      const since = new Date(now - (STAGES[STAGES.length - 1].day + WINDOW_DAYS + 1) * 86400e3);
-      const orgs = await prisma.organization.findMany({ where: { plan: 'free', upgradeEmails: true, createdAt: { gte: since } }, orderBy: { createdAt: 'asc' }, take: 2000 });
+      const since = new Date(now - (MAX_DAY + WINDOW_DAYS + 1) * 86400e3);
+      const orgs = await prisma.organization.findMany({ where: { upgradeEmails: true, OR: [{ plan: 'free', createdAt: { gte: since } }, { plan: { in: ['pro', 'max'] }, planStartedAt: { gte: since } }] }, orderBy: { createdAt: 'asc' }, take: 2000 });
       for (const org of orgs) {
         if (sent >= MAX_PER_TICK) break;
         const notices = await prisma.upgradeNotice.findMany({ where: { organizationId: org.id }, select: { kind: true, sentAt: true } });
@@ -116,11 +157,14 @@ function register(app, { prisma, mailer, consoleUrl, orgEmailRecipients, authent
         const last = notices.reduce((a, n) => (!a || n.sentAt > a ? n.sentAt : a), null);
         // Do not stack on top of a trial or limit notice sent in the last 2 days.
         if (notices.some(n => !n.kind.startsWith('upsell_') && now - new Date(n.sentAt).getTime() < 2 * 86400e3)) continue;
-        // Only the creator's first organization gets the series, so one person is not emailed once per organization.
-        const first = await prisma.organization.findFirst({ where: { createdByUserId: org.createdByUserId }, orderBy: { createdAt: 'asc' }, select: { id: true } });
-        if (first && first.id !== org.id) continue;
-        const age = (now - new Date(org.createdAt).getTime()) / 86400e3;
-        const stage = dueStage(age, upsells.map(n => n.kind), last, now);
+        // Free: only the creator's first organization gets the series, so one person is not emailed once per organization.
+        if (org.plan === 'free') {
+          const first = await prisma.organization.findFirst({ where: { createdByUserId: org.createdByUserId }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+          if (first && first.id !== org.id) continue;
+        }
+        const from = org.plan === 'free' ? org.createdAt : org.planStartedAt; if (!from) continue;
+        const age = (now - new Date(from).getTime()) / 86400e3;
+        const stage = dueStage(age, upsells.map(n => n.kind), last, now, org.plan);
         if (!stage) continue;
         const r = await sendStage(org, stage);
         if (r.sent) sent++;
@@ -147,8 +191,9 @@ function register(app, { prisma, mailer, consoleUrl, orgEmailRecipients, authent
   // Staff tools: preview an email and send a test to your own address.
   const staff = [authenticate, authorize('jobs:write')];
   const sampleOrg = { id: 'sample', name: 'Your Organization' };
+  const pick = (plan, n) => stagesFor(SERIES[plan] ? plan : 'free').find(s => s.n === Number(n)) || stagesFor(SERIES[plan] ? plan : 'free')[0];
   app.get('/api/upsell/preview', ...staff, (req, res) => {
-    const stage = STAGES.find(s => s.n === Number(req.query.stage)) || STAGES[0];
+    const stage = pick(req.query.plan, req.query.stage);
     res.type('html').send(render(stage, sampleOrg, links(sampleOrg)).html);
   });
   app.post('/api/upsell/send-test', ...staff, async (req, res) => {
@@ -156,17 +201,17 @@ function register(app, { prisma, mailer, consoleUrl, orgEmailRecipients, authent
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return res.status(400).json({ error: 'Enter an email address.' });
     if (!mailer.configured()) return res.status(503).json({ error: 'Email is not configured (RESEND_API_KEY and EMAIL_FROM).' });
     if (!secret()) return res.status(503).json({ error: 'Set UNSUBSCRIBE_SECRET (or SECRETS_ENCRYPTION_KEY) so unsubscribe links can be signed.' });
-    const stage = STAGES.find(s => s.n === Number(req.body.stage)) || STAGES[0];
+    const stage = pick(req.body.plan, req.body.stage);
     const l = links(sampleOrg), m = render(stage, sampleOrg, l);
     const r = await mailer.sendMail({ to, subject: '[Test] ' + m.subject, html: m.html, text: m.text, replyTo: 'sales@corverxis.com' });
     r.ok ? res.json({ sent: true }) : res.status(502).json({ error: r.error || 'Could not send.' });
   });
   app.get('/api/upsell/summary', ...staff, async (req, res) => {
     const rows = await prisma.upgradeNotice.groupBy({ by: ['kind'], where: { kind: { startsWith: 'upsell_' } }, _count: { _all: true } });
-    res.json({ enabled: enabled(), mail_configured: mailer.configured(), signing_secret: !!secret(), stages: STAGES.map(s => ({ stage: s.n, day: s.day, sent: (rows.find(r => r.kind === s.kind) || { _count: { _all: 0 } })._count._all })) });
+    res.json({ enabled: enabled(), mail_configured: mailer.configured(), signing_secret: !!secret(), stages: STAGES.map(s => ({ plan: s.plan, stage: s.n, day: s.day, sent: (rows.find(r => r.kind === s.kind) || { _count: { _all: 0 } })._count._all })) });
   });
 
   return { tick, sendStage };
 }
 
-module.exports = { register, STAGES, dueStage, render, content, unsubToken, verifyToken, MIN_GAP_DAYS, WINDOW_DAYS };
+module.exports = { register, STAGES, SERIES, stagesFor, dueStage, render, content, unsubToken, verifyToken, MIN_GAP_DAYS, WINDOW_DAYS };
