@@ -10,6 +10,7 @@ const multer = require('multer');
 const bp = require('./behavior-pipeline');
 const bt = require('./behavior-targets');
 const media = require('./media-output');
+const bweb = require('./behavior-web');
 
 const TRAIN_TIERS = {
   flash: { base: 'Qwen/Qwen3.5-9B-Instruct', gpu: '1x 48GB GPU', loraR: 16, lr: 0.0002 },
@@ -70,6 +71,16 @@ module.exports = function registerBehaviorLab(app, deps) {
     } catch (e) { console.error('behavior judge (' + provider + ') failed:', e.message); return null; }
   }
 
+  // General model call for the web research tools: the same model the judge uses (NexGen judge endpoint, else Claude).
+  async function ask(system, user, { maxTokens = 1200, temperature = 0 } = {}) {
+    const provider = judgeProvider();
+    if (!provider) { const e = new Error('No model is configured for the Behavior Lab (set a NexGen judge endpoint or an Anthropic key).'); e.status = 503; throw e; }
+    if (provider === 'nexgen') return String(await askNexgenJudge({ system, max_tokens: maxTokens, temperature, messages: [{ role: 'user', content: user }] }) || '');
+    const r = await anthropic.messages.create({ model: JUDGE_MODEL, max_tokens: maxTokens, temperature, system, messages: [{ role: 'user', content: user }] });
+    return (r.content[0] || {}).text || '';
+  }
+  const web = bweb.create({ ask, anthropic });
+
   async function runQualityCheck(ex, { useJudge = true } = {}) {
     const profile = await prisma.behaviorProfile.findUnique({ where: { key: ex.profileKey } });
     if (!profile) return prisma.behaviorExample.update({ where: { id: ex.id }, data: { qcStatus: 'review', qcFlags: [{ level: 'warn', code: 'no_behavior', message: 'The behavior no longer exists.' }] } });
@@ -77,7 +88,8 @@ module.exports = function registerBehaviorLab(app, deps) {
     const hasFail = rules.some(f => f.level === 'error');
     const judged = useJudge && !hasFail ? await judge(ex.messages, profile) : null;
     const r = bp.combine(rules, judged, useJudge && !hasFail && !!judgeProvider());
-    const data = { qcStatus: r.status, qcScore: r.score, qcFlags: r.flags };
+    const webFlags = (Array.isArray(ex.qcFlags) ? ex.qcFlags : []).filter(f => f && String(f.code).startsWith('web_'));   // a re-check keeps the web check and the sources it found
+    const data = { qcStatus: webFlags.some(f => f.code === 'web_contradicted') && r.status === 'passed' ? 'review' : r.status, qcScore: r.score, qcFlags: [...r.flags, ...webFlags] };
     if (r.status === 'failed' && ex.reviewStatus === 'approved') data.reviewStatus = 'pending';   // a re-check that fails pulls the approval
     return prisma.behaviorExample.update({ where: { id: ex.id }, data });
   }
@@ -112,7 +124,7 @@ module.exports = function registerBehaviorLab(app, deps) {
     const early = failed ? bp.combine(rules, null, false) : null;
     const row = await prisma.behaviorExample.create({ data: {
       profileKey: profile.key, messages, contentHash, media: meta.media && meta.media.length ? meta.media : undefined, source: meta.source || 'manual', sourceRef: meta.sourceRef || null, createdById: meta.userId || null,
-      qcStatus: failed ? 'failed' : 'unchecked', qcScore: early ? early.score : null, qcFlags: failed ? early.flags : rules,
+      qcStatus: failed ? 'failed' : 'unchecked', qcScore: early ? early.score : null, qcFlags: [...(failed ? early.flags : rules), ...(meta.flags || [])],
     } });
     if (!failed) kick();
     return { example: row, status: failed ? 'failed' : 'unchecked' };
@@ -336,6 +348,41 @@ module.exports = function registerBehaviorLab(app, deps) {
     const ex = await prisma.behaviorExample.findUnique({ where: { id: req.params.id } });
     if (!ex) return res.status(404).json({ error: 'Example not found.' });
     res.json(publicExample(await runQualityCheck(ex)));
+  }));
+
+  // ── Web research: fact-check an example against current sources, and draft examples from sources ──
+  const webErr = (res, e) => res.status(e.status || 500).json({ error: e.message });
+  app.get('/api/behavior/web/status', ...read, wrap(async (req, res) => {
+    res.json({ search_provider: web.provider(), model_provider: judgeProvider(), ready: !!(web.provider() && judgeProvider()) });
+  }));
+  app.post('/api/behavior/examples/:id/web-check', ...write, wrap(async (req, res) => {
+    const ex = await prisma.behaviorExample.findUnique({ where: { id: req.params.id } });
+    if (!ex) return res.status(404).json({ error: 'Example not found.' });
+    try {
+      const result = await web.factCheck(Array.isArray(ex.messages) ? ex.messages : []);
+      const flags = web.toFlags(result);
+      const kept = (Array.isArray(ex.qcFlags) ? ex.qcFlags : []).filter(f => f && !String(f.code).startsWith('web_'));
+      const contradicted = flags.some(f => f.code === 'web_contradicted');
+      const data = { qcFlags: [...kept, ...flags] };
+      if (contradicted && ex.qcStatus === 'passed') data.qcStatus = 'review';
+      if (contradicted && ex.reviewStatus === 'approved') data.reviewStatus = 'pending';   // a contradicted claim pulls the approval, like a failed re-check
+      const row = await prisma.behaviorExample.update({ where: { id: ex.id }, data });
+      res.json({ example: publicExample(row), checked: result.claims.length, contradicted: result.claims.filter(c => c.verdict === 'contradicted').length, supported: result.claims.filter(c => c.verdict === 'supported').length });
+    } catch (e) { webErr(res, e); }
+  }));
+  app.post('/api/behavior/web/draft', ...write, wrap(async (req, res) => {
+    const p = await profileOr404(req.body.profile_key, res); if (!p) return;
+    try {
+      const r = await web.draft({ profile: p, topic: req.body.topic, count: req.body.count });
+      const refs = r.sources.map(x => x.url).join('\n').slice(0, 1500);
+      let added = 0, duplicates = 0, failed = 0;
+      for (const d of r.drafts) {
+        const out = await addExample(p, bp.toMessages(d), { source: 'web', sourceRef: refs, userId: req.user && req.user.id,
+          flags: [{ level: 'info', code: 'web_drafted', message: 'Drafted from web sources. Check it against them before approving.', sources: r.sources.slice(0, 6) }] });
+        if (out.duplicate) duplicates++; else { added++; if (out.status === 'failed') failed++; }
+      }
+      res.json({ added, duplicates, failed_checks: failed, sources: r.sources, note: r.note || (r.drafts.length ? null : 'The sources did not support a good example for that topic.') });
+    } catch (e) { webErr(res, e); }
   }));
 
   // Re-check a whole behavior (or everything): resets to "unchecked" and lets the background sweep re-score it.

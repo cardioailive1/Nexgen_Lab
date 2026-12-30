@@ -1628,7 +1628,7 @@ model BehaviorExample {
   id           String   @id @default(cuid())
   profileKey   String   @map("profile_key")
   messages     Json
-  source       String   @default("manual")   // manual | import | record
+  source       String   @default("manual")   // manual | import | record | web
   sourceRef    String?  @map("source_ref")
   contentHash  String   @map("content_hash")
   media        Json?                                            // collaborative sessions: [{msg, kind, ref, tag}] pointing at Ultra records

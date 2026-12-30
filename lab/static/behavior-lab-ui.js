@@ -6,6 +6,7 @@
     tab: 'behaviors', data: null, loaded: false, busy: '', msg: null, err: null,
     sel: null, edit: {}, newB: null,
     col: { key: null, prompt: '', response: '', domain: '', domains: null },
+    web: { status: null, topic: '', count: '1' },
     list: null, f: { review: 'pending', qc: '', page: 0 },
     opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
     cs: { people: ['Alex', 'Sam'], turns: [], draft: { speaker: 'Alex', text: '', overlap: false, attach: '' }, ultra: null },
@@ -142,7 +143,27 @@
             B.msg = `${o.added} added of ${o.rows} rows. ${o.duplicates} duplicate, ${o.unreadable} unreadable, ${o.failed_checks} failed the checks.`;
           }), !!B.busy)),
         label('PULL FROM DATA COLLECTION'), recordsPuller()),
+      webCard(),
       listCard());
+  }
+  // Web research: draft examples from current web sources, and (per example, in the review queue) fact-check against the web.
+  function webCard() {
+    if (!B.web.status) { call('GET', '/api/behavior/web/status').then(x => { B.web.status = x; if (B.tab === 'collect') render(); }).catch(() => { B.web.status = { ready: false }; }); return card(dc('div', { className: 'card-label' }, 'WEB RESEARCH'), dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…')); }
+    const st = B.web.status, ready = !!st.ready;
+    return card(dc('div', { className: 'card-label' }, 'WEB RESEARCH'),
+      hint('Draft examples from current web sources, then check them. A draft only uses what the sources say, is written in the model’s own words and has no links in the answer; the source links stay on the example for you. Drafts are never approved automatically: they go through the same checks and the review queue. In the review queue, "Fact-check on the web" looks up the claims in an example and flags any that sources contradict or cannot confirm.'),
+      !ready && note('Web research is not ready. ' + (!st.search_provider ? 'Set BRAVE_API_KEY (or an Anthropic key) on the server for search. ' : '') + (!st.model_provider ? 'No NexGen judge endpoint or Anthropic key is set for the model that reads the results.' : ''), 'var(--yellow,#fbbf24)'),
+      ready && hint('Search: ' + (st.search_provider === 'brave' ? 'Brave Search' : 'Anthropic web search') + ' · Reader: ' + (st.model_provider === 'nexgen' ? 'the NexGen judge model' : 'Claude') + '. Treat sources as unverified: they are the starting point for your review, not the proof.'),
+      label('TOPIC FOR THE SELECTED BEHAVIOR'), textInput(B.web.topic, v => B.web.topic = v, 'For example: how a SOC team triages a phishing report'),
+      row(select([['1', '1 example'], ['2', '2 examples'], ['3', '3 examples']], B.web.count, v => B.web.count = v),
+        btn('Draft from the web', 'btn-sm btn-cyan', run('Searching and drafting', async () => {
+          const o = await call('POST', '/api/behavior/web/draft', { profile_key: B.col.key, topic: B.web.topic, count: Number(B.web.count) });
+          B.msg = o.added ? `${o.added} draft(s) added to the review queue${o.duplicates ? ', ' + o.duplicates + ' duplicate' : ''}${o.failed_checks ? ', ' + o.failed_checks + ' failed the rule checks' : ''}. Check them against the sources before approving.` : (o.note || 'Nothing was added.');
+        }), !!B.busy || !ready)));
+  }
+  function sourceLinks(srcs) {
+    return dc('div', { style: mono + 'font-size:9px;line-height:1.7;margin:0 0 4px 12px' }, ...(srcs || []).filter(x => /^https?:\/\//i.test(String(x.url))).slice(0, 6).map(x =>
+      dc('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', style: 'display:block;color:var(--cyan,#22d3ee);overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, '↗ ' + (x.title || x.url))));
   }
   function qcBanner() {
     const q = B.data && B.data.qc; if (!q) return null;
@@ -162,9 +183,10 @@
       row(x.qc_status === 'unchecked' ? pill('CHECKING…', 'var(--text3)') : pill(x.qc_status.toUpperCase() + (x.qc_score != null ? ' ' + x.qc_score : ''), COLORS[x.qc_status] || 'var(--text3)'), pill(x.review_status.toUpperCase(), x.review_status === 'approved' ? 'var(--cyan,#00CFFF)' : 'var(--text3)'), pill(x.source, 'var(--text3)')),
       ...m.slice(0, 2).map(t => dc('div', { style: mono + 'font-size:10px;line-height:1.6;color:' + (t.role === 'user' ? 'var(--text)' : 'var(--text2)') + ';white-space:pre-wrap;margin:3px 0' }, (t.role === 'user' ? 'USER  ' : 'MODEL ') + String(t.content).slice(0, 400) + (String(t.content).length > 400 ? '…' : ''))),
       m.length > 2 && hint(`+ ${m.length - 2} more turn(s)`),
-      ...(x.qc_flags || []).map(f => dc('div', { style: mono + `font-size:9px;color:${f.level === 'error' ? 'var(--red,#f87171)' : 'var(--yellow,#fbbf24)'}` }, '• ' + f.message)),
+      ...(x.qc_flags || []).flatMap(f => [dc('div', { style: mono + `font-size:9px;color:${f.level === 'error' ? 'var(--red,#f87171)' : f.level === 'info' ? 'var(--text3)' : 'var(--yellow,#fbbf24)'}` }, '• ' + f.message), f.sources && f.sources.length ? sourceLinks(f.sources) : null].filter(Boolean)),
       row(x.qc_status !== 'unchecked' && x.qc_status !== 'failed' && x.review_status !== 'approved' && btn('Approve', 'btn-sm btn-cyan', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'approved' }))),
         x.qc_status !== 'unchecked' && btn('Re-check', 'btn-sm btn-muted', run('Checking', () => call('POST', '/api/behavior/examples/' + x.id + '/check'))),
+        x.qc_status !== 'unchecked' && btn('Fact-check on the web', 'btn-sm btn-muted', run('Checking the web', async () => { const o = await call('POST', '/api/behavior/examples/' + x.id + '/web-check'); B.msg = o.checked ? `${o.checked} claim(s) checked: ${o.supported} supported, ${o.contradicted} contradicted, ${o.checked - o.supported - o.contradicted} not confirmed.` : 'No checkable factual claims were found.'; }), !!B.busy),
         x.review_status !== 'rejected' && btn('Reject', 'btn-sm btn-muted', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'rejected' }))),
         x.review_status !== 'pending' && btn('Reset', 'btn-sm btn-muted', run('Saving', () => call('PATCH', '/api/behavior/examples/' + x.id, { review_status: 'pending' }))),
         btn('Delete', 'btn-sm btn-muted', run('Deleting', () => call('DELETE', '/api/behavior/examples/' + x.id)))));
