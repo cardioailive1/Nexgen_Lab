@@ -9,7 +9,7 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from moe_model import MoEConfig, MoETransformer, count_params, sync_gradients
+from moe_model import MoEConfig, MoETransformer, count_params, sync_gradients, kv_cache_gb
 
 TINY = dict(vocab_size=64, d_model=32, n_layers=2, n_heads=4, n_kv_heads=2, n_experts=8, top_k=2,
             expert_dim=24, max_seq_len=32)
@@ -115,6 +115,48 @@ def _ep_worker(rank, world, tmp, result_path):
     dist.destroy_process_group()
 
 
+def test_windowed_attention():
+    torch.manual_seed(0)
+    base = MoEConfig(**dict(TINY, n_layers=4))
+    win = MoEConfig(**dict(TINY, n_layers=4, attn_window=4, global_every=2))
+    assert [win.layer_window(i) for i in range(4)] == [4, 0, 4, 0] and win.n_global_layers() == 2
+    assert count_params(base)['total'] == count_params(win)['total']            # no new weights
+    m_full, m_win = MoETransformer(base), MoETransformer(win)
+    m_win.load_state_dict(m_full.state_dict())                                  # same checkpoint loads either way
+    m_full.eval(); m_win.eval()
+    ids = torch.randint(0, 64, (2, 16))
+    # a window as long as the text changes nothing
+    long_win = MoEConfig(**dict(TINY, n_layers=4, attn_window=64, global_every=2))
+    m_lw = MoETransformer(long_win); m_lw.load_state_dict(m_full.state_dict()); m_lw.eval()
+    with torch.no_grad():
+        assert torch.allclose(m_full(ids), m_lw(ids), atol=1e-5)
+        assert not torch.allclose(m_full(ids), m_win(ids), atol=1e-5)           # a short window does change the result
+    # all-local model (global_every beyond n_layers): the last token cannot depend on tokens further back than layers * window
+    loc = MoEConfig(**dict(TINY, n_layers=2, attn_window=3, global_every=99))
+    m = MoETransformer(loc).eval()
+    a = torch.randint(0, 64, (1, 16)); b = a.clone(); b[0, 0] = (b[0, 0] + 1) % 64
+    with torch.no_grad():
+        assert torch.allclose(m(a)[:, -1], m(b)[:, -1], atol=1e-6)              # token 0 is out of reach of token 15 (2 layers x 2 hops = 4 < 15)
+        assert not torch.allclose(m(a)[:, 1], m(b)[:, 1], atol=1e-6)            # but token 1 sees it
+    # with one global layer the far token IS reachable
+    g = MoEConfig(**dict(TINY, n_layers=2, attn_window=3, global_every=2))
+    mg = MoETransformer(g).eval()
+    with torch.no_grad():
+        assert not torch.allclose(mg(a)[:, -1], mg(b)[:, -1], atol=1e-6)
+    print('ok windowed attention: local layers are local, global layers see everything, same parameters')
+
+
+def test_kv_cache_math():
+    full = MoEConfig(**dict(TINY, n_layers=12))
+    hyb = MoEConfig(**dict(TINY, n_layers=12, attn_window=1024, global_every=6))
+    n = 1_000_000
+    f, h = kv_cache_gb(full, n), kv_cache_gb(hyb, n)
+    assert abs(f - 12 * 2 * 2 * 8 * 2 * n / 1e9) < 1e-6                         # 12 layers x (K+V) x 2 kv heads x head_dim 8 x 2 bytes
+    assert hyb.n_global_layers() == 2 and 5.9 < f / h < 6.01                     # 2 of 12 layers keep everything: about 6x smaller
+    assert kv_cache_gb(MoEConfig(**dict(TINY, kv_cache_bytes=1)), 1000) * 2 == kv_cache_gb(MoEConfig(**TINY), 1000)
+    print('ok KV cache math: hybrid is about', round(f / h, 2), 'x smaller at 1M tokens')
+
+
 def test_expert_parallel_matches_single_process():
     world = 2
     with tempfile.TemporaryDirectory() as tmp:
@@ -132,5 +174,7 @@ if __name__ == '__main__':
     test_forward_and_routing()
     test_router_weights_sum_to_one_and_balance_loss_bounds()
     test_training_reduces_loss()
+    test_windowed_attention()
+    test_kv_cache_math()
     test_expert_parallel_matches_single_process()
     print('moe model tests passed')

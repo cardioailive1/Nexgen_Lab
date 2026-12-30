@@ -24,6 +24,13 @@ model:
   expert_dim: 1152
   max_seq_len: 8192          # long context is a later stage: continue training with a larger rope_theta and a longer seq_len
   rope_theta: 500000.0
+  # Long-context attention: 5 of every 6 layers only look at the last 4,096 tokens (small fixed cache), every 6th layer sees everything.
+  # KV cache at 10M tokens, estimate from kv_cache_gb(): ~3.9 TB -> ~660 GB (bf16) or ~330 GB (fp8) for one 10M-token conversation. Not trained or measured at long context.
+  attn_window: 4096
+  global_every: 6
+  kv_cache_bytes: 2
+  attn_impl: auto            # windowed layers use the O(T x window) 'blocked' kernel on long text; 'flash' needs the flash_attn package on GPU
+  # Option, not chosen: attn_type: mla (compressed KV, about 3.6x smaller cache than this GQA setting, +0.6B parameters). Different weights, so decide before training; its quality is not measured.
   aux_loss_coef: 0.01
   z_loss_coef: 0.001
   multimodal: true

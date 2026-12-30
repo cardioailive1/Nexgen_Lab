@@ -38,7 +38,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   const srv = http.createServer(app).listen(0); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
   let r = await call('GET', '/api/behavior/overview'), ov;
-  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 10);
+  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 11);
   assert.ok(r.j.behaviors.find(b => b.key === 'clinical').requires_expert);
 
   r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'What is DNS?', response: 'DNS maps names to IP addresses.' + long });
@@ -125,6 +125,8 @@ const long = ' This is a long enough answer to pass the quality bar.';
   const cyb = prisma.behaviorProfile.rows.find(p => p.key === 'cybersecurity'), avi = prisma.behaviorProfile.rows.find(p => p.key === 'aviation');
   assert.ok(cyb && cyb.name === 'Cybersecurity' && !cyb.requiresExpert && /malware/i.test(cyb.systemPrompt) && /never invent/i.test(cyb.systemPrompt));
   assert.ok(avi && avi.name === 'Aviation' && !avi.requiresExpert && /safety-critical/i.test(avi.systemPrompt) && /never invent/i.test(avi.systemPrompt));
+  const lc = prisma.behaviorProfile.rows.find(p => p.key === 'long_context');
+  assert.ok(lc && lc.name === 'Long-context reasoning' && !lc.requiresExpert && /not in the text|not in the provided/i.test(lc.systemPrompt) && /never invent/i.test(lc.systemPrompt));
   assert.ok(!require('../behavior-pipeline').SUGGESTED_PROFILES.find(x => x.key === 'scientific_research' || x.key === 'rnd'), 'they are real behaviors, not suggestions');
   assert.ok(!prisma.behaviorProfile.rows.find(p => p.key === 'mining_safety').requiresExpert);   // no suggested behavior needs expert sign-off
   assert.strictEqual((await call('POST', '/api/behavior/add-suggested', {})).j.added.length, 0);

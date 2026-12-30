@@ -53,6 +53,19 @@ class MoEConfig:
     aux_loss_coef: float = 0.01
     z_loss_coef: float = 0.001
     init_std: float = 0.02
+    # ── long-context attention (off by default: every layer attends to everything, as before). With attn_window > 0, most layers only
+    # look at the last attn_window tokens (a small, fixed KV cache) and every global_every-th layer (the last of each group) still sees the whole
+    # sequence. No new parameters, so checkpoints trained either way load into either setting; but a model should be trained with the setting it will use.
+    attn_window: int = 0
+    global_every: int = 6
+    kv_cache_bytes: int = 2      # bytes per cached number: 2 = bf16, 1 = fp8 (planning only; used by kv_cache_gb)
+    attn_impl: str = 'auto'      # how a windowed layer is computed: 'auto' | 'sdpa' (full mask, O(T^2) memory) | 'blocked' (O(T x window) memory, plain PyTorch) | 'flash' (flash-attn's window option; GPU, needs the flash_attn package)
+    # ── compressed-KV attention (MLA, as in DeepSeek-V2/V3). 'gqa' = the normal grouped-query attention. 'mla' caches one small latent per token
+    # (kv_lora_rank numbers) plus one shared rope key (mla_rope_dim numbers) instead of 2 x n_kv_heads x head_dim, and every head gets its own keys and values from it.
+    # It adds different weights from 'gqa', so it must be chosen before training; n_kv_heads is ignored by 'mla'.
+    attn_type: str = 'gqa'
+    kv_lora_rank: int = 0        # 0 -> 4 x head_dim
+    mla_rope_dim: int = 0        # 0 -> head_dim // 2 (must be even)
     # ── multimodal (off by default). The last 4 ids of the vocabulary are reserved: <image>, <audio_in>, <audio_out>, </audio_out>.
     multimodal: bool = False
     image_size: int = 64          # eyes
@@ -85,6 +98,28 @@ class MoEConfig:
         assert self.n_heads % self.n_kv_heads == 0, 'n_heads must be a multiple of n_kv_heads'
         assert 1 <= self.top_k <= self.n_experts, 'top_k must be between 1 and n_experts'
         assert self.expert_impl in ('loop', 'batched'), "expert_impl must be 'loop' or 'batched'"
+        assert self.attn_window >= 0 and self.global_every >= 1, 'attn_window must be >= 0 and global_every >= 1'
+        assert self.attn_type in ('gqa', 'mla'), "attn_type must be 'gqa' or 'mla'"
+        assert self.attn_impl in ('auto', 'sdpa', 'blocked', 'flash'), "attn_impl must be 'auto', 'sdpa', 'blocked' or 'flash'"
+        if self.attn_type == 'mla':
+            if self.kv_lora_rank <= 0:
+                self.kv_lora_rank = 4 * self.head_dim
+            if self.mla_rope_dim <= 0:
+                self.mla_rope_dim = max(2, self.head_dim // 2)
+            assert self.mla_rope_dim % 2 == 0, 'mla_rope_dim must be even'
+
+    @property
+    def rope_dim(self) -> int:
+        return self.mla_rope_dim if self.attn_type == 'mla' else self.head_dim
+
+    def layer_window(self, i: int) -> int:
+        """Attention window of layer i: 0 = the whole sequence (global). Layers are grouped in sets of global_every; the last one of each set is global."""
+        if self.attn_window <= 0 or (i + 1) % self.global_every == 0:
+            return 0
+        return self.attn_window
+
+    def n_global_layers(self) -> int:
+        return sum(1 for i in range(self.n_layers) if self.layer_window(i) == 0)
 
     @property
     def image_tokens(self) -> int:
@@ -109,13 +144,20 @@ class MoEConfig:
         return asdict(self)
 
 
+def attn_params(cfg: MoEConfig) -> int:
+    d, hq, hkv, hd = cfg.d_model, cfg.n_heads, cfg.n_kv_heads, cfg.head_dim
+    if cfg.attn_type == 'mla':
+        r, dr = cfg.kv_lora_rank, cfg.mla_rope_dim
+        return d * hq * (hd + dr) + d * r + d * dr + r + 2 * r * hq * hd + hq * hd * d     # q, down-projection, rope key, latent norm, up-projections to keys and values, output
+    return d * hq * hd + 2 * d * hkv * hd + hq * hd * d
+
+
 def count_params(cfg: MoEConfig) -> dict:
     """Parameter counts from the config alone (no tensors). The Scale planner in the Lab uses the same formula."""
     d, L, E, f = cfg.d_model, cfg.n_layers, cfg.n_experts, cfg.expert_dim
-    hq, hkv, hd = cfg.n_heads, cfg.n_kv_heads, cfg.head_dim
     embed = cfg.vocab_size * d
     head = 0 if cfg.tie_embeddings else cfg.vocab_size * d
-    attn = d * hq * hd + 2 * d * hkv * hd + hq * hd * d
+    attn = attn_params(cfg)
     norms = 2 * d
     router = d * E
     expert = 3 * d * f
@@ -127,6 +169,20 @@ def count_params(cfg: MoEConfig) -> dict:
     return {'total': total, 'active': active, 'dense': dense, 'experts': L * E * expert,
             'embedding': embed + head, 'attention': L * attn, 'router': L * router,
             'per_expert': expert, 'active_fraction': active / total, **mm}
+
+
+def kv_cache_gb(cfg: MoEConfig, tokens: int, conversations: int = 1) -> float:
+    """KV cache in GB for `tokens` of context per conversation. A global layer stores every token; a local layer stores at most its window.
+    Same formula the Scale planner in the Lab uses."""
+    if cfg.attn_type == 'mla':
+        per_tok = (cfg.kv_lora_rank + cfg.mla_rope_dim) * cfg.kv_cache_bytes      # one latent + one shared rope key, one layer
+    else:
+        per_tok = 2 * cfg.n_kv_heads * cfg.head_dim * cfg.kv_cache_bytes          # keys + values, one layer
+    total = 0
+    for i in range(cfg.n_layers):
+        w = cfg.layer_window(i)
+        total += per_tok * (tokens if w == 0 else min(tokens, w))
+    return total * conversations / 1e9
 
 
 def _enc_block_params(dim):
@@ -177,25 +233,113 @@ def apply_rope(x, cos, sin):
     return out
 
 
+def blocked_local_attention(q, k, v, window):
+    """Causal sliding-window attention in plain PyTorch with O(T x window) memory instead of O(T^2).
+    The text is cut into blocks of `window` tokens; a block's queries look at their own block and the one before it, and a mask trims that to the window.
+    q, k: [B,H,T,dq]; v: [B,H,T,dv] (same number of heads). Gives the same numbers as attention with a full window mask."""
+    B, H, T, dq = q.shape
+    dv, W = v.shape[-1], window
+    nb = -(-T // W)
+    pad = nb * W - T
+
+    def blk(t):
+        return F.pad(t, (0, 0, 0, pad)).view(B, H, nb, W, t.shape[-1])
+    qb, kb, vb = blk(q), blk(k), blk(v)
+    kk = torch.cat([F.pad(kb, (0, 0, 0, 0, 1, 0))[:, :, :-1], kb], 3)        # [B,H,nb,2W,dq]: previous block, then this one (zeros before the first)
+    vv = torch.cat([F.pad(vb, (0, 0, 0, 0, 1, 0))[:, :, :-1], vb], 3)
+    i = torch.arange(W, device=q.device)[:, None]
+    j = torch.arange(2 * W, device=q.device)[None, :]
+    rel = W + i - j                                                            # how far back key j is from query i
+    mask = ((rel >= 0) & (rel < W))[None].repeat(nb, 1, 1)
+    mask[0, :, :W] = False                                                     # the first block has no block before it
+    mask = mask[None].expand(B, nb, W, 2 * W).reshape(B * nb, 1, W, 2 * W)
+    y = F.scaled_dot_product_attention(qb.permute(0, 2, 1, 3, 4).reshape(B * nb, H, W, dq), kk.permute(0, 2, 1, 3, 4).reshape(B * nb, H, 2 * W, dq),
+                                       vv.permute(0, 2, 1, 3, 4).reshape(B * nb, H, 2 * W, dv), attn_mask=mask)
+    return y.view(B, nb, H, W, dv).permute(0, 2, 1, 3, 4).reshape(B, H, nb * W, dv)[:, :, :T]
+
+
 class Attention(nn.Module):
-    def __init__(self, cfg: MoEConfig):
+    """Grouped-query attention ('gqa') or compressed-KV attention ('mla'), global or sliding-window, on a whole sequence or on one
+    shard of it (context parallelism: see MoETransformer.set_context_parallel)."""
+
+    def __init__(self, cfg: MoEConfig, window: int = 0):
         super().__init__()
         self.h, self.kv, self.hd = cfg.n_heads, cfg.n_kv_heads, cfg.head_dim
-        self.q = nn.Linear(cfg.d_model, self.h * self.hd, bias=False)
-        self.k = nn.Linear(cfg.d_model, self.kv * self.hd, bias=False)
-        self.v = nn.Linear(cfg.d_model, self.kv * self.hd, bias=False)
-        self.o = nn.Linear(self.h * self.hd, cfg.d_model, bias=False)
+        self.window = window          # 0 = global; otherwise each token sees itself and the window-1 tokens before it
+        self.impl = cfg.attn_impl
+        self.mla = cfg.attn_type == 'mla'
+        self.cp_group, self.cp_size, self.cp_rank = None, 1, 0
+        d = cfg.d_model
+        if self.mla:
+            self.r, self.dr = cfg.kv_lora_rank, cfg.mla_rope_dim
+            self.q = nn.Linear(d, self.h * (self.hd + self.dr), bias=False)
+            self.dkv = nn.Linear(d, self.r, bias=False)           # the latent that is cached
+            self.kvn = RMSNorm(self.r, cfg.rms_eps)
+            self.kr = nn.Linear(d, self.dr, bias=False)           # one rope key shared by all heads, also cached
+            self.uk = nn.Linear(self.r, self.h * self.hd, bias=False)
+            self.uv = nn.Linear(self.r, self.h * self.hd, bias=False)
+        else:
+            self.q = nn.Linear(d, self.h * self.hd, bias=False)
+            self.k = nn.Linear(d, self.kv * self.hd, bias=False)
+            self.v = nn.Linear(d, self.kv * self.hd, bias=False)
+        self.o = nn.Linear(self.h * self.hd, d, bias=False)
+
+    def _gather(self, t, dim):
+        """Every rank's piece of a tensor, joined along `dim` in rank order. Gradients flow back to the rank that made each piece."""
+        import torch.distributed.nn.functional as dnf
+        return torch.cat(dnf.all_gather(t.contiguous(), group=self.cp_group), dim)
 
     def forward(self, x, cos, sin):
         B, T, _ = x.shape
-        q = self.q(x).view(B, T, self.h, self.hd).transpose(1, 2)
-        k = self.k(x).view(B, T, self.kv, self.hd).transpose(1, 2)
-        v = self.v(x).view(B, T, self.kv, self.hd).transpose(1, 2)
-        q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
-        if self.kv != self.h:
-            rep = self.h // self.kv
-            k, v = k.repeat_interleave(rep, dim=1), v.repeat_interleave(rep, dim=1)
-        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        cp = self.cp_size > 1
+        flash = None
+        if self.mla:
+            q = self.q(x).view(B, T, self.h, self.hd + self.dr).transpose(1, 2)
+            q_n, q_r = q[..., :self.hd], apply_rope(q[..., self.hd:], cos, sin)
+            c = self.kvn(self.dkv(x))                                            # [B,T,r]
+            kr = apply_rope(self.kr(x).view(B, T, 1, self.dr).transpose(1, 2), cos, sin)     # [B,1,T,dr]
+            if cp:                                                               # share the small latent, not the expanded keys and values
+                c, kr = self._gather(c, 1), self._gather(kr, 2)
+            Tk = c.shape[1]
+            k_n = self.uk(c).view(B, Tk, self.h, self.hd).transpose(1, 2)
+            v = self.uv(c).view(B, Tk, self.h, self.hd).transpose(1, 2)
+            q, k = torch.cat([q_n, q_r], -1), torch.cat([k_n, kr.expand(-1, self.h, -1, -1)], -1)
+        else:
+            q = self.q(x).view(B, T, self.h, self.hd).transpose(1, 2)
+            k = self.k(x).view(B, T, self.kv, self.hd).transpose(1, 2)
+            v = self.v(x).view(B, T, self.kv, self.hd).transpose(1, 2)
+            q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+            if cp:
+                k, v = self._gather(k, 2), self._gather(v, 2)
+            Tk = k.shape[2]
+            if self.window and self.impl == 'flash' and not cp and q.is_cuda:
+                flash = (q, k, v)
+            elif self.kv != self.h:
+                rep = self.h // self.kv
+                k, v = k.repeat_interleave(rep, dim=1), v.repeat_interleave(rep, dim=1)
+        if flash is not None:
+            try:
+                from flash_attn import flash_attn_func
+            except ImportError as e:
+                raise RuntimeError("attn_impl='flash' needs the flash_attn package (pip install flash-attn); use 'blocked' instead") from e
+            q, k, v = flash
+            y = flash_attn_func(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), causal=True, window_size=(self.window - 1, 0)).transpose(1, 2)
+        elif cp:
+            off = self.cp_rank * T                                               # this rank holds tokens off .. off+T-1 of the whole text
+            qp, kp = off + torch.arange(T, device=x.device), torch.arange(Tk, device=x.device)
+            allow = qp[:, None] >= kp[None, :]
+            if self.window:
+                allow &= (qp[:, None] - kp[None, :]) < self.window
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=allow)
+        elif self.window and T > self.window:
+            if self.impl == 'sdpa' or (self.impl == 'auto' and T <= 2 * self.window):
+                i = torch.arange(T, device=x.device)
+                allow = (i[:, None] >= i[None, :]) & (i[:, None] - i[None, :] < self.window)     # causal AND within the window
+                y = F.scaled_dot_product_attention(q, k, v, attn_mask=allow)
+            else:
+                y = blocked_local_attention(q, k, v, self.window)
+        else:
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=True)    # a window longer than the text is the same as global
         return self.o(y.transpose(1, 2).reshape(B, T, self.h * self.hd))
 
 
@@ -440,10 +584,10 @@ class MoELayer(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, cfg, ep_size, ep_rank, ep_group):
+    def __init__(self, cfg, ep_size, ep_rank, ep_group, layer=0):
         super().__init__()
         self.n1, self.n2 = RMSNorm(cfg.d_model, cfg.rms_eps), RMSNorm(cfg.d_model, cfg.rms_eps)
-        self.attn = Attention(cfg)
+        self.attn = Attention(cfg, cfg.layer_window(layer))
         self.moe = MoELayer(cfg, ep_size, ep_rank, ep_group)
 
     def forward(self, x, cos, sin):
@@ -457,7 +601,7 @@ class MoETransformer(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.embed = nn.Embedding(cfg.vocab_size, cfg.d_model)
-        self.blocks = nn.ModuleList([Block(cfg, ep_size, ep_rank, ep_group) for _ in range(cfg.n_layers)])
+        self.blocks = nn.ModuleList([Block(cfg, ep_size, ep_rank, ep_group, i) for i in range(cfg.n_layers)])
         self.norm = RMSNorm(cfg.d_model, cfg.rms_eps)
         self.lm_head = None if cfg.tie_embeddings else nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         self.ep_size, self.ep_rank = ep_size, ep_rank
@@ -488,10 +632,23 @@ class MoETransformer(nn.Module):
         if isinstance(m, Experts):
             nn.init.normal_(m.w2, 0.0, std / math.sqrt(2 * self.cfg.n_layers))
 
+    def set_context_parallel(self, group=None):
+        """Split every sequence across the ranks of `group` (None turns it off). Each rank then passes ONLY its own piece of the text, in rank
+        order: rank r holds tokens r*T .. (r+1)*T-1. Attention shares keys and values across the group (the small latent for MLA), positions are offset
+        per rank, and each rank's loss covers only its piece. Weights are replicated across the group, so the training loop must SUM their gradients
+        over the group (with the loss divided by the whole sequence's token count). Not wired into train_moe_scratch.py yet."""
+        size = 1 if group is None else torch.distributed.get_world_size(group)
+        rank = 0 if group is None else torch.distributed.get_rank(group)
+        self.cp_size, self.cp_rank = size, rank
+        for b in self.blocks:
+            b.attn.cp_group, b.attn.cp_size, b.attn.cp_rank = group, size, rank
+
     def _tables(self, T, device):
-        key = (T, str(device))
+        cp_size, cp_rank = getattr(self, 'cp_size', 1), getattr(self, 'cp_rank', 0)
+        key = (T, str(device), cp_size, cp_rank)
         if key not in self._rope:
-            self._rope = {key: rope_tables(max(T, self.cfg.max_seq_len), self.cfg.head_dim, self.cfg.rope_theta, device)}
+            cos, sin = rope_tables(max(T * cp_size, self.cfg.max_seq_len), self.cfg.rope_dim, self.cfg.rope_theta, device)
+            self._rope = {key: (cos[cp_rank * T:(cp_rank + 1) * T], sin[cp_rank * T:(cp_rank + 1) * T]) if cp_size > 1 else (cos, sin)}
         return self._rope[key]
 
     def embed_inputs(self, ids, media=None):
