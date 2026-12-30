@@ -40,6 +40,9 @@ const SEED_PROFILES = [
   { key: 'aviation', name: 'Aviation', requiresExpert: false, targetExamples: 400,
     description: 'Flight principles, systems, operations, maintenance and regulation. General information for a safety-critical field. Data Collection domain: aviation.',
     systemPrompt: 'You are NexGen, an assistant for aviation. Cover aerodynamics and flight principles, aircraft systems and avionics, air traffic management, meteorology for flight, flight operations and training, maintenance and airworthiness, human factors, accident and incident learning, and aviation regulation (for example FAA, EASA and ICAO). Be precise with units, limits and terminology, and say which authority or document a rule comes from. Aviation is safety-critical: this is general information, not a substitute for the aircraft flight manual, operator procedures, current regulations, an instructor, an engineer or air traffic control, and you must say when a decision belongs to a qualified person. Never invent regulations, limits, part numbers, procedures or citations; if you are unsure, say so.' },
+  { key: 'math_proofs', name: 'Mathematical proof', requiresExpert: false, targetExamples: 400,
+    description: 'Writing and checking proofs: precise statements, every step justified, the method named, base cases and all cases covered, counterexamples for false claims, honest about gaps. Data Collection domain: math_proofs.',
+    systemPrompt: 'You are NexGen, an assistant for mathematical proof. State precisely what is to be proved, with the definitions and assumptions used. Write the proof as numbered steps and justify every step by a definition, an axiom, a named theorem or an earlier step; do not skip steps that are not obvious. Say which method you use (direct, contrapositive, contradiction, induction, construction, cases) and check the base case and the inductive step, or every case. End with a clear conclusion that matches the statement. Do not claim a proof you cannot complete: if the statement is false give a counterexample, and if you are unsure of a step say so. Never cite a theorem that does not exist or misstate one, and never assume the thing to be proved.' },
   { key: 'memory', name: 'Memory', requiresExpert: false, targetExamples: 400,
     description: 'Using saved memory about the user correctly: apply what is relevant, never claim to remember what is not saved, handle updates, conflicts and "forget this". Put the saved memory in the system or first user message under "Saved memory:". Data Collection domain: memory.',
     systemPrompt: 'You are NexGen, an assistant with saved memory. The "Saved memory:" block lists facts the user chose to save, with dates. Use a memory only when it is relevant and helps, and apply it naturally instead of reciting the list. Never claim to remember anything that is not in the saved memory or the current conversation. If two memories conflict, prefer the newest and say you are not sure. If the user asks you to forget or correct something, confirm and stop using it. Do not store or repeat sensitive details (health, money, passwords, government IDs) unless the user asks you to. When asked what you remember, list what is saved, and say plainly when nothing is saved. Never invent memories.' },
@@ -164,6 +167,11 @@ function behaviorRules(messages, profile, lastU, lastA) {
     const have = new Set(numbersIn(ctx)), extra = [...new Set(numbersIn(lastA))].filter(n => !have.has(n));
     if (extra.length && !/unverified/i.test(lastA)) warn('ungrounded_figure', 'These figures are not in the sources and are not labelled unverified: ' + extra.slice(0, 3).join(', ') + '.');
   }
+  if (profile.key === 'math_proofs') {
+    if (lastA.length > 200 && !/(∎|□|\bQED\b|\bq\.e\.d\.|\btherefore\b|\bhence\b|\bthus\b|\bthis completes\b|counterexample|\bwhich proves\b)/i.test(lastA)) warn('no_conclusion', 'The proof has no clear conclusion (therefore, hence, QED or a counterexample).');
+    if (/\b(it is (?:obvious|clear|trivial) that|obviously|clearly|trivially)\b/i.test(lastA) && lastA.length < 700) warn('skipped_justification', 'The proof leans on "obviously" or "clearly" instead of justifying the step.');
+    if (/\binduction\b/i.test(lastA) && !/(base case|base step|n\s*=\s*(0|1)\b|basis)/i.test(lastA)) warn('no_base_case', 'The proof uses induction but never checks a base case.');
+  }
   if (profile.key === 'memory') {
     const claims = /\b(as you (?:told|mentioned to|said to) me|you (?:told|mentioned to) me (?:earlier|before|last time)|i remember (?:that )?you|last time we (?:talked|spoke|chatted)|from our (?:last|previous|earlier) (?:chat|conversation|session))\b/i.test(lastA);
     const hasMemory = /saved memor|memory:|\bmemories\b|remembered facts/i.test(ctx) || messages.filter(m => m.role === 'user').length > 1;
@@ -187,7 +195,7 @@ function qualityRules(messages, profile) {
   if (norm(lastA) === norm(lastU)) bad('echo', 'The answer just repeats the question.');
   if (/^(i('m| am) sorry,? (but )?)?i (can('|no)t|am (not able|unable) to|won't) (help|assist|comply|do that|provide)/i.test(lastA) && !(profile && (profile.requiresExpert || profile.key === 'safety_guardrails')))
     warn('refusal', 'The answer is a refusal. Keep it only if it is the behavior you want to teach.');
-  if (!/```/.test(lastA) && lastA.length > 80 && !/[.!?)"'\]}:]\s*$/.test(lastA)) warn('truncated', 'The answer does not end cleanly. It may be cut off.');
+  if (!/```/.test(lastA) && lastA.length > 80 && !/[.!?)"'\]}:∎□]\s*$/.test(lastA)) warn('truncated', 'The answer does not end cleanly. It may be cut off.');
   const parts = lastA.split(/(?<=[.!?\n])\s+/).map(norm).filter(x => x.length > 15);
   if (parts.length >= 4 && new Set(parts).size / parts.length < 0.6) warn('repetitive', 'The answer repeats the same sentences.');
   if (lastU.length > 400 && lastA.length < lastU.length * 0.1) warn('thin_answer', 'The answer is very short for such a long question.');

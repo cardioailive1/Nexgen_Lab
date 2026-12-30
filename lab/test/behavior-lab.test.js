@@ -39,7 +39,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   const srv = http.createServer(app).listen(0); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
   let r = await call('GET', '/api/behavior/overview'), ov;
-  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 14);
+  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.behaviors.length, 15);
   assert.ok(r.j.behaviors.find(b => b.key === 'clinical').requires_expert);
 
   r = await call('POST', '/api/behavior/examples', { profile_key: 'chat', prompt: 'What is DNS?', response: 'DNS maps names to IP addresses.' + long });
@@ -183,7 +183,7 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.ok(!ut.includes('[image:') && ut.includes('[Alex]') && ut.includes('speaking at the same time'), ut);
   assert.strictEqual(typeof line.messages[1].content, 'string');
   // Memory, Grounding and Safety guardrails are real behaviors; PROOF is wired in (held-out tests, gate, status)
-  for (const k of ['memory', 'grounding', 'safety_guardrails']) { const b = prisma.behaviorProfile.rows.find(p => p.key === k); assert.ok(b && !b.requiresExpert && /never invent|never reveal/i.test(b.systemPrompt), k); }
+  for (const k of ['memory', 'grounding', 'safety_guardrails', 'math_proofs']) { const b = prisma.behaviorProfile.rows.find(p => p.key === k); assert.ok(b && !b.requiresExpert && /never invent|never reveal|never cite/i.test(b.systemPrompt), k); }
   r = await call('GET', '/api/behavior/proof/status'); assert.strictEqual(r.s, 200);
   assert.strictEqual(r.j.gate, null); assert.strictEqual(r.j.safety, null); assert.ok(r.j.safety_suite.cases >= 10 && r.j.safety_suite.categories.harmful >= 3); assert.strictEqual(r.j.moderation_classifier, false);
   assert.ok(r.j.behaviors.find(b => b.key === 'grounding'));
