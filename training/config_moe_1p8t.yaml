@@ -8,7 +8,7 @@
 # STATUS: spec_only. The training script refuses to start it unless you pass --allow-spec-only.
 # Rough size of the job (estimates, see the Pretrain MoE tab of the Behavior Lab): weights, gradients and optimizer state about 29 TB;
 # at 20 tokens per active parameter that is about 1T tokens as a floor, and frontier runs use far more. No Axiom model above 1B has been trained.
-# Built so far: the code for the 1B proof size, tested on CPU. The next step is Axiom Core at 103B (config_moe_100b.yaml), which has not been run either.
+# Built so far: the code for the 1B proof size, tested on CPU, plus 30 steps of the 1B proof on one A100 (MOE_FROM_SCRATCH.md). The next step is Axiom Core at 103B (config_moe_100b.yaml), which has not been run. SCALE_LADDER.md (separate change) lists the rungs in between.
 # What is missing before this could run: grouped expert kernels, pipeline parallelism, FP8, a trillion-token data pipeline, fault-tolerant checkpoints at this scale.
 status: spec_only
 data_dir: data/moe_1p8t
