@@ -80,32 +80,41 @@ def _colmajor(q):
     return q.t().contiguous().t()
 
 
+def fp8_fwd(x, w, scaler=None, slot=0):
+    """y = x @ w with FP8 inputs (x (M,K), w (K,N)); returns (y, what backward needs). M is padded to a multiple of 16."""
+    M, K = x.shape
+    pad = (-M) % 16
+    xp = torch.nn.functional.pad(x, (0, 0, 0, pad)) if pad else x
+    xq, sx = quantize(xp, E4M3, scaler, 'x', slot)
+    wq, sw = quantize(w, E4M3, scaler, 'w', slot)
+    y = _mm(xq, sx, _colmajor(wq), sw, x.dtype)
+    return (y[:M] if pad else y), (xq, sx, wq, sw, M, pad, x.dtype, w.dtype)
+
+
+def fp8_bwd(saved, g, scaler=None, slot=0, need_dw=True):
+    """(dx, dw) for y = x @ w: gradients quantised to E5M2, the saved E4M3 x and w reused."""
+    xq, sx, wq, sw, M, pad, xdt, wdt = saved
+    gp = torch.nn.functional.pad(g, (0, 0, 0, pad)) if pad else g          # padded rows are zeros, so they add nothing to dw
+    gq, sg = quantize(gp, E5M2, scaler, 'g', slot)
+    dx = _mm(gq, sg, wq.t(), sw, xdt)                                       # wq is (K, N) row-major, so wq.t() is already the (N, K) column-major operand
+    dw = _mm(xq.t().contiguous(), sx, _colmajor(gq), sg, wdt) if need_dw else None
+    return (dx[:M] if pad else dx), dw
+
+
 class Fp8Matmul(torch.autograd.Function):
     """y = x @ w with FP8 multiplies. x: (M, K), w: (K, N); M is padded to a multiple of 16 internally; K and N must be multiples of 16."""
 
     @staticmethod
     def forward(ctx, x, w, scaler=None, slot=0):
-        M, K = x.shape
-        pad = (-M) % 16
-        xp = torch.nn.functional.pad(x, (0, 0, 0, pad)) if pad else x
-        xq, sx = quantize(xp, E4M3, scaler, 'x', slot)
-        wq, sw = quantize(w, E4M3, scaler, 'w', slot)
-        y = _mm(xq, sx, _colmajor(wq), sw, x.dtype)
-        ctx.save_for_backward(xq, sx, wq, sw)
-        ctx.M, ctx.pad, ctx.dtypes, ctx.scaler, ctx.slot = M, pad, (x.dtype, w.dtype), scaler, slot
-        return y[:M] if pad else y
+        y, saved = fp8_fwd(x, w, scaler, slot)
+        ctx.save_for_backward(*saved[:4])
+        ctx.rest, ctx.scaler, ctx.slot = saved[4:], scaler, slot
+        return y
 
     @staticmethod
     def backward(ctx, g):
-        xq, sx, wq, sw = ctx.saved_tensors
-        M, pad = ctx.M, ctx.pad
-        gp = torch.nn.functional.pad(g, (0, 0, 0, pad)) if pad else g          # padded rows are zeros, so they add nothing to dw
-        gq, sg = quantize(gp, E5M2, ctx.scaler, 'g', ctx.slot)
-        # dx (M, K) = g (M, N) @ w^T (N, K): wq is (K, N) row-major, so wq.t() is already the (N, K) column-major operand
-        dx = _mm(gq, sg, wq.t(), sw, ctx.dtypes[0])
-        # dw (K, N) = x^T (K, M) @ g (M, N)
-        dw = _mm(xq.t().contiguous(), sx, _colmajor(gq), sg, ctx.dtypes[1])
-        return (dx[:M] if pad else dx), dw, None, None
+        dx, dw = fp8_bwd(tuple(ctx.saved_tensors) + tuple(ctx.rest), g, ctx.scaler, ctx.slot)
+        return dx, dw, None, None
 
 
 def fp8_matmul(x, w, scaler=None, slot=0):
@@ -124,7 +133,12 @@ class Fp8Linear(torch.nn.Linear):
 
     def forward(self, x):
         shp = x.shape
-        y = fp8_matmul(x.reshape(-1, shp[-1]), self.weight.t(), self.scaler, 0)
+        if getattr(self, 'master', False):                                 # FP8 master weight (fp8_master.py): dequantise the rows; the gradient goes to weight.grad
+            from fp8_master import sink_weight
+            w = sink_weight(self, 'weight', None, x.dtype)
+        else:
+            w = self.weight
+        y = fp8_matmul(x.reshape(-1, shp[-1]), w.t(), self.scaler, 0)
         return y.reshape(*shp[:-1], self.out_features)
 
 

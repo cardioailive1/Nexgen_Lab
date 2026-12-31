@@ -98,12 +98,24 @@ def main():
         dist.init_process_group('nccl' if device.startswith('cuda') else 'gloo')
     from fp8_linear import check_model_fp8
     check_model_fp8(mc, device)                                      # refuse at the start, not at step 1
+    import fp8_kernels
+    fp8_kernels.USE = bool(mc.fused_fp8_kernels)
+    if fp8_kernels.USE and not fp8_kernels.available(device):
+        print('WARNING: fused_fp8_kernels is on but triton/CUDA is not available here: the plain torch path runs instead')
     torch.manual_seed(int(cfg.get('seed', 1)) + 17 * (rank // ep))
     pipe = Pipeline(mc, pp, world, rank, cfg.get('pp_layers'), device)
     model = pipe.model
     g = torch.Generator().manual_seed(int(cfg.get('seed', 1)) * 1000 + rank)
     for p in model.expert_params():
         p.data.normal_(0.0, mc.init_std, generator=g)
+    if mc.fp8_master_weights:                                        # EXPERIMENTAL: FP8 trainable master weights, see fp8_master.py
+        if cfg.get('optimizer', 'adamw') != 'adamw_fp8':
+            raise SystemExit('fp8_master_weights needs optimizer: adamw_fp8 (it steps the FP8 weights with stochastic rounding).')
+        if mc.expert_impl != 'loop':
+            raise SystemExit('fp8_master_weights works with expert_impl: loop only.')
+        pass
+        from fp8_master import convert_to_master
+        convert_to_master(model)
     decay = [p for p in model.parameters() if p.dim() >= 2 and p.requires_grad]
     nodecay = [p for p in model.parameters() if p.dim() < 2 and p.requires_grad]
     if cfg.get('optimizer', 'adamw') not in ('adamw', 'adamw_fp8'):
@@ -111,7 +123,9 @@ def main():
     groups = [{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.1)}, {'params': nodecay, 'weight_decay': 0.0}]
     if cfg.get('optimizer', 'adamw') == 'adamw_fp8':                  # EXPERIMENTAL: moments stored in FP8, see fp8_optim.py
         from fp8_optim import Fp8AdamW
-        opt = Fp8AdamW(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), seed=int(cfg.get('seed', 1)) + 31 * rank)
+        from fp8_master import Fp8MasterAdamW
+        opt = (Fp8MasterAdamW if mc.fp8_master_weights else Fp8AdamW)(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), seed=int(cfg.get('seed', 1)) + 31 * rank)
+        opt.set_rank_local(model.expert_params())
     else:
             opt = torch.optim.AdamW(groups,
                                 lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda'))

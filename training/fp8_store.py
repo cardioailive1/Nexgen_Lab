@@ -33,20 +33,24 @@ def dequantize_rows(q, scale, dtype=torch.float32):
 
 
 class StoredLinear(nn.Module):
-    """A bias-free linear layer whose weight is held in FP8. If `fp8_compute`, the multiply itself also runs in FP8 (needs the hardware, see fp8_linear.py)."""
+    """A linear layer whose weight is held in FP8 (the bias, if there is one, stays in full precision: it is tiny). If `fp8_compute`, the multiply itself also
+    runs in FP8 (needs the hardware, see fp8_linear.py). The layer is frozen: it has no trainable weight."""
 
     def __init__(self, lin, fp8_compute=False):
         super().__init__()
         q, s = quantize_rows(lin.weight.data)
         self.register_buffer('wq', q); self.register_buffer('ws', s)
+        b = getattr(lin, 'bias', None)
+        self.register_buffer('bias', b.data.clone() if b is not None else None)
         self.in_features, self.out_features, self.fp8_compute = lin.in_features, lin.out_features, fp8_compute
 
     def forward(self, x):
         w = dequantize_rows(self.wq, self.ws, x.dtype)
         if self.fp8_compute:
             from fp8_linear import fp8_matmul
-            return fp8_matmul(x.reshape(-1, x.shape[-1]), w.t()).reshape(*x.shape[:-1], self.out_features)
-        return F.linear(x, w)
+            y = fp8_matmul(x.reshape(-1, x.shape[-1]), w.t()).reshape(*x.shape[:-1], self.out_features)
+            return y if self.bias is None else y + self.bias.to(y.dtype)
+        return F.linear(x, w, None if self.bias is None else self.bias.to(x.dtype))
 
 
 class StoredEmbedding(nn.Module):
@@ -127,3 +131,33 @@ def save_fp8_weights(model, path):
 
 def load_fp8_weights(model, path):
     model.load_state_dict(unpack_state_dict(torch.load(path, weights_only=False)))
+
+
+def fp8_pretrained_tower(tower, mode='store'):
+    """Freeze a pretrained Hugging Face tower (SigLIP, Whisper encoder, ...) into FP8: every nn.Linear becomes a StoredLinear (weight in FP8 with a scale per
+    output row, bias kept). mode 'store' only saves memory (the multiply stays in the compute dtype); mode 'compute' also multiplies in FP8, which needs input and
+    output sizes that are multiples of 16 and the FP8 hardware (a layer that does not fit raises, it is not silently left behind). Convolutions, embeddings, norms
+    and the Linear layers inside nn.MultiheadAttention (which reads their weights directly) are left as they are. Returns {'converted', 'kept', 'before_bytes',
+    'after_bytes'}. The tower must be frozen (no trainable weights); the output differs from the original by the FP8 rounding of the weights."""
+    if mode not in ('store', 'compute'):
+        raise ValueError("mode must be 'store' or 'compute'")
+    if any(p.requires_grad for p in tower.parameters()):
+        raise ValueError('the tower is trainable; FP8 storage here is for a frozen tower (set vision_freeze/audio_freeze)')
+    stats = {'converted': 0, 'kept': 0, 'before_bytes': 0, 'after_bytes': 0}
+
+    def walk(parent):
+        for name, child in list(parent.named_children()):
+            if isinstance(child, nn.MultiheadAttention):
+                stats['kept'] += 1
+            elif isinstance(child, nn.Linear):
+                if mode == 'compute' and (child.in_features % 16 or child.out_features % 16):
+                    raise ValueError('%s: %dx%d is not a multiple of 16, so it cannot run in FP8; use mode "store"' % (name, child.in_features, child.out_features))
+                stats['before_bytes'] += child.weight.numel() * child.weight.element_size()
+                new = StoredLinear(child, fp8_compute=(mode == 'compute'))
+                setattr(parent, name, new)
+                stats['converted'] += 1
+                stats['after_bytes'] += new.wq.numel() + new.ws.numel() * 4
+            else:
+                walk(child)
+    walk(tower)
+    return stats

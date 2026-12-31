@@ -120,6 +120,46 @@ def main():
     pm = torch.nn.Parameter(torch.randn(4096, 4096, device=dev)); o8 = Fp8AdamW([pm], lr=1e-3); pm.grad = torch.randn_like(pm); o8.step()
     held, full = o8.state_bytes()
     res['optimizer_state_bytes'] = {'fp8': held, 'float32': full, 'ratio': full / held}
+    # fused Triton kernels (first compile on the device), against the torch versions; timing of the fused vs unfused SwiGLU + quantise
+    import fp8_kernels as K
+    K.USE = True
+    try:
+        xk = torch.randn(4096, 1024, device=dev, dtype=torch.bfloat16)
+        inv = (448.0 / xk.float().abs().max()).reshape(())
+        qk, ak = K.quant_amax(xk, inv, torch.float8_e4m3fn, fused=True); qt, at = K.quant_amax(xk, inv, torch.float8_e4m3fn, fused=False)
+        res['checks']['kernel_quant_matches_torch'] = bool(torch.equal(qk.view(torch.uint8), qt.view(torch.uint8))) and bool(torch.allclose(ak, at))
+        pk, pt = K.pack_rows(xk, torch.float8_e4m3fn, fused=True), K.pack_rows(xk, torch.float8_e4m3fn, fused=False)
+        res['checks']['kernel_pack_matches_torch'] = bool(torch.equal(pk, pt))
+        ga, gb = torch.randn(8192, 2048, device=dev, dtype=torch.bfloat16), torch.randn(8192, 2048, device=dev, dtype=torch.bfloat16)
+        sk, _ = K.swiglu_quant(ga, gb, inv, fused=True); st_, _ = K.swiglu_quant(ga, gb, inv, fused=False)
+        res['checks']['kernel_swiglu_close_to_torch'] = bool(((sk.float() - st_.float()).abs() <= 0.13 * st_.float().abs() + 1e-3).float().mean() > 0.999)
+        res['kernel_ms'] = {'swiglu_quant_fused': timeit(lambda: K.swiglu_quant(ga, gb, inv, fused=True)) * 1e3,
+                            'swiglu_quant_torch': timeit(lambda: K.swiglu_quant(ga, gb, inv, fused=False)) * 1e3,
+                            'pack_rows_fused': timeit(lambda: K.pack_rows(xk, torch.float8_e4m3fn, fused=True)) * 1e3,
+                            'pack_rows_torch': timeit(lambda: K.pack_rows(xk, torch.float8_e4m3fn, fused=False)) * 1e3}
+    except Exception as e:                                             # a compile failure is a result, not a crash
+        res['checks']['kernels_compile_and_run'] = False
+        res['kernel_error'] = repr(e)[:400]
+    # KV cache (bf16 and FP8) on the device: cached greedy decoding must equal full recompute (bf16: allow a few flipped tokens), and the FP8 cache must be smaller
+    from moe_model import MoEConfig as _MC, MoETransformer as _MT
+    kc = _MC(vocab_size=512, d_model=a.d_model, n_layers=2, n_heads=a.d_model // 64, n_kv_heads=max(1, a.d_model // 128), n_experts=4, top_k=2, expert_dim=a.d_model, max_seq_len=256)
+    torch.manual_seed(0); km = _MT(kc).to(dev).eval(); kid = torch.randint(0, 512, (2, 32), device=dev)
+    with torch.autocast('cuda', torch.bfloat16):
+        ref_ids = km.generate(kid, 24); c1 = km.generate_cached(kid, 24); b_full = km.last_kv_bytes; c2 = km.generate_cached(kid, 24, kv_fp8=True); b_fp8 = km.last_kv_bytes
+    res['kv_cache'] = {'bf16_matches_full': float((ref_ids == c1).float().mean()), 'fp8_matches_full': float((ref_ids == c2).float().mean()), 'bytes_ratio': b_fp8 / b_full}
+    res['checks']['kv_cache_matches'] = res['kv_cache']['bf16_matches_full'] > 0.9 and res['kv_cache']['fp8_matches_full'] > 0.7 and b_fp8 < 0.7 * b_full
+    # FP8 master weights: a tiny model must learn a fixed batch with the weights themselves in FP8
+    from fp8_master import convert_to_master as _cm, Fp8MasterAdamW as _MA
+    mm = _MT(_MC(vocab_size=512, d_model=a.d_model, n_layers=2, n_heads=a.d_model // 64, n_kv_heads=max(1, a.d_model // 128), n_experts=16, top_k=2, expert_dim=a.d_model,
+                 max_seq_len=64, attn_fp8_real=True, expert_fp8_real=True)).to(dev); _cm(mm)
+    mo = _MA([p for p in mm.parameters() if p.requires_grad], lr=3e-3, seed=1); mids = torch.randint(0, 512, (8, 64), device=dev); ml = []
+    for _ in range(40):
+        with torch.autocast('cuda', torch.bfloat16):
+            _, l_, _ = mm(mids[:, :-1], mids[:, 1:])
+        mo.zero_grad(set_to_none=True); l_.backward(); mo.step(); ml.append(float(l_))
+    res['training']['fp8_master_weights'] = [ml[0], ml[-1]]
+    res['checks']['trains_with_fp8_master_weights'] = ml[-1] < ml[0] * 0.8
+    res['master_weights_bytes'] = {'fp8_weights': sum(m_.numel() * m_.element_size() for n_, m_ in mm.named_buffers() if n_.endswith(('_q', '_s')))}
     # FP8 all-to-all: only if started with torchrun on 2+ GPUs
     if int(os.environ.get('WORLD_SIZE', 1)) >= 2:
         import torch.distributed as dist
