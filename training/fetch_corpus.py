@@ -11,7 +11,7 @@ are kept), writes the kept text to <out>/text/<source>/part-NNNNN.jsonl.gz, and 
 Tokens are estimated as characters / --chars-per-token (default 4); the real count comes later from prepare_tokens_sharded.py.
 It stops a source when its quota is reached, remembers finished files in <out>/state.json, and resumes after a crash. Downloaded raw files are deleted
 after they are converted (use --keep-raw to keep them).
-NOT DONE here: cleaning (language, quality, personal data, safety), deduplication and test-set removal. Do those before tokenising.
+NOT DONE here: cleaning, deduplication and test-set removal. Run `clean_corpus.py` on the output before tokenising (it does quality filters, personal-data scrubbing, exact and near-duplicate removal and test-set removal; safety filtering is still not done).
 Images, speech, code, maths and Dolma are listed under `manual` in the plan; this script prints what to do for them.
 Repo ids and file patterns in the plan are untested against the real servers: this script lists the files first and says so if a pattern matches nothing.
 """
