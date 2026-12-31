@@ -157,6 +157,39 @@ def test_kv_cache_math():
     print('ok KV cache math: hybrid is about', round(f / h, 2), 'x smaller at 1M tokens')
 
 
+def _empty_receive_worker(rank, world, result_path):
+    """Every row of both ranks goes to the experts of rank 0, so rank 1 receives nothing. Its backward all-to-alls must still run (it used to skip them and the
+    group failed with a size mismatch)."""
+    from moe_model import MoELayer
+    os.environ.update(MASTER_ADDR='127.0.0.1', MASTER_PORT='29534')
+    dist.init_process_group('gloo', rank=rank, world_size=world)
+    torch.manual_seed(2)
+    cfg = MoEConfig(**TINY)
+    layer = MoELayer(cfg, ep_size=world, ep_rank=rank, ep_group=dist.group.WORLD)
+    for p in layer.parameters():
+        torch.nn.init.normal_(p, 0.0, 0.05)                           # a bare layer has uninitialised expert weights
+    xs = torch.randn(10, cfg.d_model, requires_grad=True)
+    s_e = torch.zeros(10, dtype=torch.int64)                          # all to expert 0 (rank 0)
+    for _ in range(2):                                                # twice: a desynchronised group shows on the second pass
+        xs.grad = None
+        ys = layer._expert_parallel(xs, s_e)
+        (ys.pow(2).sum()).backward()
+    torch.save({'rows': tuple(ys.shape), 'grad_ok': xs.grad is not None and bool(torch.isfinite(xs.grad).all())}, f'{result_path}.{rank}')
+    dist.barrier()
+    dist.destroy_process_group()
+
+
+def test_expert_parallel_rank_with_no_rows():
+    world = 2
+    with tempfile.TemporaryDirectory() as tmp:
+        rp = os.path.join(tmp, 'e')
+        mp.spawn(_empty_receive_worker, args=(world, rp), nprocs=world, join=True)
+        for r in range(world):
+            res = torch.load(f'{rp}.{r}')
+            assert res['rows'] == (10, TINY['d_model']) and res['grad_ok'], res
+    print('ok expert parallel: a rank that receives no rows at all still takes part in the backward all-to-all')
+
+
 def test_expert_parallel_matches_single_process():
     world = 2
     with tempfile.TemporaryDirectory() as tmp:
@@ -177,4 +210,5 @@ if __name__ == '__main__':
     test_windowed_attention()
     test_kv_cache_math()
     test_expert_parallel_matches_single_process()
+    test_expert_parallel_rank_with_no_rows()
     print('moe model tests passed')

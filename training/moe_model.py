@@ -90,14 +90,16 @@ class MoEConfig:
     audio_pool: int = 4           # average this many neighbouring Whisper positions into one token (1500 positions per 30 s clip otherwise)
     # ── speed and memory (do not change the parameter count or the maths)
     activation_checkpointing: bool = False   # recompute each layer in the backward pass: much less activation memory, about 30% more compute
-    expert_impl: str = 'loop'                # 'loop': one matmul per expert; 'batched': all local experts in three batched matmuls
+    expert_impl: str = 'loop'                # 'loop': one matmul per expert; 'batched': all local experts in three batched matmuls (padded);
+                                             # 'grouped': torch._grouped_mm, no padding (bf16/fp16, sizes multiple of 8; otherwise falls back to 'loop')
+    expert_fp8: bool = False                 # EMULATED FP8 (E4M3) in the expert matmuls: values are rounded to FP8 and back so the numerics can be studied; NOT faster
 
     def __post_init__(self):
         if self.head_dim <= 0:
             self.head_dim = self.d_model // self.n_heads
         assert self.n_heads % self.n_kv_heads == 0, 'n_heads must be a multiple of n_kv_heads'
         assert 1 <= self.top_k <= self.n_experts, 'top_k must be between 1 and n_experts'
-        assert self.expert_impl in ('loop', 'batched'), "expert_impl must be 'loop' or 'batched'"
+        assert self.expert_impl in ('loop', 'batched', 'grouped'), "expert_impl must be 'loop', 'batched' or 'grouped'"
         assert self.attn_window >= 0 and self.global_every >= 1, 'attn_window must be >= 0 and global_every >= 1'
         assert self.attn_type in ('gqa', 'mla'), "attn_type must be 'gqa' or 'mla'"
         assert self.attn_impl in ('auto', 'sdpa', 'blocked', 'flash'), "attn_impl must be 'auto', 'sdpa', 'blocked' or 'flash'"
@@ -343,27 +345,67 @@ class Attention(nn.Module):
         return self.o(y.transpose(1, 2).reshape(B, T, self.h * self.hd))
 
 
+FP8_E4M3_MAX = 448.0
+
+
+def fp8_roundtrip(t, dims=None):
+    """Round `t` to FP8 E4M3 and back (dynamic scaling so the largest value maps to 448: per tensor, or per slice when `dims` names the dims to reduce over).
+    The backward pass is straight-through. This EMULATES the rounding error of FP8 so the numerics can be studied on any hardware; it is not faster
+    (real FP8 speed needs FP8 matmul kernels on H100-class GPUs, see SCALE_LADDER.md)."""
+    if not hasattr(torch, 'float8_e4m3fn'):
+        raise RuntimeError('this PyTorch has no float8_e4m3fn')
+    amax = t.detach().abs().amax(dim=dims, keepdim=True) if dims is not None else t.detach().abs().amax()
+    scale = FP8_E4M3_MAX / amax.clamp(min=1e-12).float()
+    q = (t.detach().float() * scale).clamp(-FP8_E4M3_MAX, FP8_E4M3_MAX).to(torch.float8_e4m3fn).float() / scale
+    return t + (q.to(t.dtype) - t.detach())
+
+
 class Experts(nn.Module):
     """The experts this rank owns, stored as stacked matrices. Input rows must be sorted by local expert id."""
 
-    def __init__(self, n_local, d, f):
+    def __init__(self, n_local, d, f, fp8=False):
         super().__init__()
-        self.n_local, self.d = n_local, d
+        self.n_local, self.d, self.fp8 = n_local, d, fp8
         self.w1 = nn.Parameter(torch.empty(n_local, d, f))   # gate
         self.w3 = nn.Parameter(torch.empty(n_local, d, f))   # up
         self.w2 = nn.Parameter(torch.empty(n_local, f, d))   # down
 
+    def _weights(self, dtype):
+        w1, w3, w2 = self.w1.to(dtype), self.w3.to(dtype), self.w2.to(dtype)
+        if self.fp8:
+            w1, w3, w2 = (fp8_roundtrip(w, dims=(1, 2)) for w in (w1, w3, w2))      # one scale per expert matrix
+        return w1, w3, w2
+
+    def _q(self, t):
+        return fp8_roundtrip(t) if self.fp8 else t
+
+    def _grouped_ok(self, xs):
+        return (hasattr(torch, '_grouped_mm') and xs.dtype in (torch.bfloat16, torch.float16) and self.d % 8 == 0 and self.w1.shape[2] % 8 == 0)
+
     def forward(self, xs, counts, impl='loop'):
         if impl == 'batched' and xs.shape[0] > 0:
             return self._batched(xs, counts)
+        if impl == 'grouped' and xs.shape[0] > 0 and self._grouped_ok(xs):
+            return self._grouped(xs, counts)
         outs, start = [], 0
+        w1, w3, w2 = self._weights(xs.dtype)
         for e, c in enumerate(counts):
             if c == 0:
                 continue
-            xe = xs[start:start + c]
+            xe = self._q(xs[start:start + c])
             start += c
-            outs.append((F.silu(xe @ self.w1[e].to(xe.dtype)) * (xe @ self.w3[e].to(xe.dtype))) @ self.w2[e].to(xe.dtype))
+            h = F.silu(xe @ w1[e]) * (xe @ w3[e])
+            outs.append(self._q(h) @ w2[e])
         return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
+
+    def _grouped(self, xs, counts):
+        """Same result as the loop with no padding and no Python loop: torch._grouped_mm multiplies each expert's contiguous block of rows by its own matrix
+        in one call. Needs bf16/fp16 and sizes that are multiples of 8; the caller falls back to the loop otherwise. Only CPU numerics are tested."""
+        offs = torch.cumsum(torch.as_tensor(counts, device=xs.device), 0).to(torch.int32)
+        w1, w3, w2 = self._weights(xs.dtype)
+        x = self._q(xs).contiguous()
+        h = F.silu(torch._grouped_mm(x, w1, offs=offs)) * torch._grouped_mm(x, w3, offs=offs)
+        return torch._grouped_mm(self._q(h).contiguous(), w2, offs=offs)
 
     def _batched(self, xs, counts):
         """Same result as the loop, in three batched matmuls (no Python loop over experts). Rows are padded to the busiest
@@ -375,10 +417,10 @@ class Experts(nn.Module):
         pos = torch.arange(n, device=xs.device) - starts[eid]
         cap = int(max(counts))
         pad = xs.new_zeros(E, cap, self.d)
-        pad[eid, pos] = xs
-        w1, w3, w2 = self.w1.to(xs.dtype), self.w3.to(xs.dtype), self.w2.to(xs.dtype)
+        pad[eid, pos] = self._q(xs)
+        w1, w3, w2 = self._weights(xs.dtype)
         h = F.silu(torch.bmm(pad, w1)) * torch.bmm(pad, w3)
-        return torch.bmm(h, w2)[eid, pos]
+        return torch.bmm(self._q(h), w2)[eid, pos]
 
 
 class EncBlock(nn.Module):
@@ -505,6 +547,12 @@ class AudioEncoder(nn.Module):
         return self.proj(self.norm(x))
 
 
+def _exchange(x, out_splits, in_splits, group):
+    out = x.new_empty((sum(out_splits),) + tuple(x.shape[1:]))
+    dist.all_to_all_single(out, x.contiguous(), out_splits, in_splits, group=group)
+    return out
+
+
 class _AllToAll(torch.autograd.Function):
     """All-to-all along dim 0 with uneven splits. Written out (not the torch.distributed.nn helper, which is deprecated)
     so it works across torch versions. The backward pass is the same exchange with the splits swapped."""
@@ -512,15 +560,11 @@ class _AllToAll(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, out_splits, in_splits, group):
         ctx.out_splits, ctx.in_splits, ctx.group = out_splits, in_splits, group
-        out = x.new_empty((sum(out_splits),) + tuple(x.shape[1:]))
-        dist.all_to_all_single(out, x.contiguous(), out_splits, in_splits, group=group)
-        return out
+        return _exchange(x, out_splits, in_splits, group)
 
     @staticmethod
     def backward(ctx, g):
-        gi = g.new_empty((sum(ctx.in_splits),) + tuple(g.shape[1:]))
-        dist.all_to_all_single(gi, g.contiguous(), ctx.in_splits, ctx.out_splits, group=ctx.group)
-        return gi, None, None, None
+        return _exchange(g, ctx.in_splits, ctx.out_splits, ctx.group), None, None, None
 
 
 def _a2a(x, out_splits, in_splits, group):
@@ -535,7 +579,7 @@ class MoELayer(nn.Module):
         self.ep_size, self.ep_rank, self.ep_group = ep_size, ep_rank, ep_group
         self.e_local = cfg.n_experts // ep_size
         self.router = nn.Linear(cfg.d_model, cfg.n_experts, bias=False)
-        self.experts = Experts(self.e_local, cfg.d_model, cfg.expert_dim)
+        self.experts = Experts(self.e_local, cfg.d_model, cfg.expert_dim, fp8=cfg.expert_fp8)
         self.last_load = None       # tokens per expert in the last forward (this rank's routing), for monitoring
 
     def forward(self, x):
@@ -573,11 +617,14 @@ class MoELayer(nn.Module):
         dist.all_to_all_single(recv, send, group=g)
         send_l, recv_l = send.tolist(), recv.tolist()
         local_e = (s_e - dest * self.e_local).to(torch.int64)
-        recv_e = torch.empty(sum(recv_l), dtype=torch.int64, device=xs.device)
-        dist.all_to_all_single(recv_e, local_e, recv_l, send_l, group=g)
+        recv_e = _exchange(local_e, recv_l, send_l, g)
         rx = _a2a(xs, recv_l, send_l, g)
         lo = torch.argsort(recv_e, stable=True)                       # group received rows by local expert
         ys_sorted = self.experts(rx[lo], torch.bincount(recv_e, minlength=self.e_local).tolist(), self.cfg.expert_impl)
+        if torch.is_grad_enabled() and not ys_sorted.requires_grad:
+            # this rank received no rows at all: without a graph from the received rows to the output, its backward all-to-alls would be skipped
+            # while the other ranks still run them, and the group would hang or fail with a size mismatch
+            ys_sorted = ys_sorted + (rx.sum() + next(self.experts.parameters()).sum()) * 0.0
         inv = torch.empty_like(lo)
         inv[lo] = torch.arange(lo.numel(), device=lo.device)
         return _a2a(ys_sorted[inv], send_l, recv_l, g)                # back to the rows' original order on the sender
@@ -597,13 +644,20 @@ class Block(nn.Module):
 
 
 class MoETransformer(nn.Module):
-    def __init__(self, cfg: MoEConfig, ep_size=1, ep_rank=0, ep_group=None, load_pretrained=True):
+    def __init__(self, cfg: MoEConfig, ep_size=1, ep_rank=0, ep_group=None, load_pretrained=True, layers=None):
+        """layers=(lo, hi) builds only that slice of the layers (pipeline parallelism, see pipeline_moe.py): the embedding exists only if lo == 0,
+        the final norm and output head only if hi == n_layers. Layer numbers stay global, so window/global layers are the same as in the whole model."""
         super().__init__()
         self.cfg = cfg
-        self.embed = nn.Embedding(cfg.vocab_size, cfg.d_model)
-        self.blocks = nn.ModuleList([Block(cfg, ep_size, ep_rank, ep_group, i) for i in range(cfg.n_layers)])
-        self.norm = RMSNorm(cfg.d_model, cfg.rms_eps)
-        self.lm_head = None if cfg.tie_embeddings else nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
+        lo, hi = layers if layers else (0, cfg.n_layers)
+        self.layer_range = (lo, hi)
+        if layers and (cfg.multimodal or cfg.tie_embeddings):
+            raise ValueError('pipeline slices need a text-only model with untied embeddings')
+        self.embed = nn.Embedding(cfg.vocab_size, cfg.d_model) if lo == 0 else None
+        self.blocks = nn.ModuleList([Block(cfg, ep_size, ep_rank, ep_group, i) for i in range(lo, hi)])
+        last = hi == cfg.n_layers
+        self.norm = RMSNorm(cfg.d_model, cfg.rms_eps) if last else None
+        self.lm_head = None if (cfg.tie_embeddings or not last) else nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         self.ep_size, self.ep_rank = ep_size, ep_rank
         self._rope = {}
         if cfg.multimodal:

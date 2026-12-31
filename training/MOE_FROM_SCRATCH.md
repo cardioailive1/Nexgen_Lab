@@ -79,7 +79,7 @@ Run with N processes (`launch_moe.sh`, same command on every node). The 512 (or 
 
 - `shard_dense: true` (top level of the config). PyTorch FSDP2 (`fully_shard`) splits everything that is NOT an expert (attention, embeddings, routers, eyes, ears, voice) across the GPUs: weights, gradients and Adam state are 1/N per GPU, and each layer's weights are gathered just before it runs. Checkpoints then hold each rank's piece, so a run must be resumed with the same number of GPUs; `export_full.py` joins them. Frozen pretrained towers work with it but that combination is untested. With it off, those weights are copied on every GPU.
 - `model.activation_checkpointing: true` recomputes each layer in the backward pass: activation memory drops from every layer to one layer plus one input per layer, for roughly 30% more compute.
-- `model.expert_impl: batched` runs all of a GPU's experts in three batched matrix multiplies instead of a Python loop; rows are padded to the busiest expert, so it wastes work if routing is very uneven. Whether it is faster on a real GPU is unmeasured. `torch._grouped_mm` or a fused kernel would avoid the padding; not built.
+- `model.expert_impl: batched` runs all of a GPU's experts in three batched matrix multiplies instead of a Python loop; rows are padded to the busiest expert, so it wastes work if routing is very uneven. Whether it is faster on a real GPU is unmeasured. `model.expert_impl: grouped` uses `torch._grouped_mm` (no padding; bf16/fp16 and sizes that are multiples of 8, otherwise it falls back to the loop): it matches the loop on CPU, speed on a GPU is unmeasured. A hand-written fused kernel is not built.
 
 Gradient clipping uses the norm of the whole model on every rank (an earlier version clipped each rank by a different number when experts were split; fixed).
 
@@ -104,10 +104,11 @@ Not measured yet: multi-GPU runs (expert parallelism and FSDP over NCCL), the mu
 
 - **Most of a real run.** One A100 has run the text-only proof model for 30 steps with every speed switch (table above). Still untried on GPUs: several GPUs at once (NCCL, expert parallelism, FSDP), the multimodal config, real data and long runs. `GPU_RUNBOOK.md` is the order to try things in.
 - **Pretrained encoder weights.** Real Mimi weights HAVE been checked (22 Dec 2026, RunPod pod, `check_codec.py`): a 20 s speech clip gave 250 frames x 8 codes, decoded to 20 s of clear audio, loudness correlation 0.99. The SigLIP/Whisper wrappers have only run with tiny random towers. How well the MODEL speaks is still unknown: it has not been trained on a GPU.
-- **The corpus.** About 10T tokens of cleaned, licensed text, images and speech for the target; the tokeniser is the easy part.
+- **The corpus.** About 10T tokens of cleaned, licensed text, images and speech for the target. The download (`fetch_corpus.py`) and cleaning (`clean_corpus.py`) tools exist; the data itself has not been collected.
 - **Context parallelism on a GPU cluster.** It is wired into the loop (`cp_size`) and CPU-tested; never run on GPUs. Train short first, then continue with a larger `rope_theta` and longer `seq_len` (mid-training, see AXIOM_STAGES.md).
 - **Fault tolerance is written, not proven on a cluster:** atomic checkpoints with a COMPLETE marker, resume from the newest complete one, `keep_checkpoints`, clean stop on SIGTERM, skipping non-finite steps, `run_with_restart.sh` (CPU-tested). It cannot resume on a different number of GPUs.
-- **Still missing:** fused expert kernels, a KV cache for generation, FP8, pipeline parallelism, images at native resolution (images are squashed to a square), audio from video files.
+- **Written but only CPU-tested:** pipeline parallelism (`train_moe_pipeline.py`, GPipe schedule, text-only), the grouped expert matmul, an FP8 EMULATION (`expert_fp8`, rounding only, not faster), and `clean_corpus.py` (cleaning, dedup, personal-data scrubbing, test-set removal). Details and limits: SCALE_LADDER.md.
+- **Still missing:** real FP8 kernels, a hand-written fused expert kernel, 1F1B pipeline scheduling, a KV cache for generation, images at native resolution (images are squashed to a square), audio from video files.
 - **The order to climb in, with pass/fail gates at every rung:** SCALE_LADDER.md.
 
 ## Honest size of the target design (planner estimates)
