@@ -37,9 +37,35 @@ def check_fp8(d_model, expert_dim, device):
         raise RuntimeError('expert_fp8_real needs d_model (%d) and expert_dim (%d) to be multiples of 16.' % (d_model, expert_dim))
 
 
-def quantize(t, dtype):
-    """(t in FP8, the float32 scale such that t ~= q * scale). Scale from the current absolute maximum."""
-    amax = t.detach().abs().amax().float().clamp(min=1e-12)
+KIND = {'x': 0, 'w': 1, 'g': 2}
+
+
+class DelayedScale(torch.nn.Module):
+    """Delayed scaling: the FP8 scale of a tensor comes from the largest absolute value seen in the last `history` calls, not from the tensor being
+    quantised now. That saves the max-reduction on the critical path of every matmul and is what FP8 training libraries do. The price: if a tensor
+    suddenly grows past its history, the overshoot is clipped to the FP8 maximum for that call (and the history catches up for the next one).
+    One history per (kind of tensor: input x, weight w, gradient g) and per slot. The histories are buffers, so they are saved in checkpoints.
+    They are updated only in training mode (model.train()), not in eval. With activation checkpointing the recompute pass records the same maximum a second time,
+    which is harmless. Not supported together with FSDP-sharded dense weights (the histories would differ between ranks)."""
+
+    def __init__(self, n_slots=1, history=16):
+        super().__init__()
+        self.register_buffer('hist', torch.zeros(3, n_slots, history))
+
+    def amax_for(self, kind, slot, t):
+        cur = t.detach().abs().amax().float()
+        h = self.hist[KIND[kind], slot]
+        ref = h.max()
+        use = torch.where(ref > 0, ref, cur)                           # first call: no history yet, use the current value
+        if self.training:                                              # (inside an autograd Function, grad mode is off, so the module mode decides)
+            self.hist[KIND[kind], slot] = torch.cat([cur.reshape(1), h[:-1]])
+        return use.clamp(min=1e-12)
+
+
+def quantize(t, dtype, scaler=None, kind='x', slot=0):
+    """(t in FP8, the float32 scale such that t ~= q * scale). The scale comes from the current absolute maximum (dynamic scaling) or, with a DelayedScale,
+    from its history."""
+    amax = t.detach().abs().amax().float().clamp(min=1e-12) if scaler is None else scaler.amax_for(kind, slot, t)
     inv = MAX[dtype] / amax                                            # multiply by inv to fill the FP8 range
     q = (t.float() * inv).clamp(-MAX[dtype], MAX[dtype]).to(dtype)
     return q, (1.0 / inv).reshape(())
@@ -58,15 +84,15 @@ class Fp8Matmul(torch.autograd.Function):
     """y = x @ w with FP8 multiplies. x: (M, K), w: (K, N); M is padded to a multiple of 16 internally; K and N must be multiples of 16."""
 
     @staticmethod
-    def forward(ctx, x, w):
+    def forward(ctx, x, w, scaler=None, slot=0):
         M, K = x.shape
         pad = (-M) % 16
         xp = torch.nn.functional.pad(x, (0, 0, 0, pad)) if pad else x
-        xq, sx = quantize(xp, E4M3)
-        wq, sw = quantize(w, E4M3)
+        xq, sx = quantize(xp, E4M3, scaler, 'x', slot)
+        wq, sw = quantize(w, E4M3, scaler, 'w', slot)
         y = _mm(xq, sx, _colmajor(wq), sw, x.dtype)
         ctx.save_for_backward(xq, sx, wq, sw)
-        ctx.M, ctx.pad, ctx.dtypes = M, pad, (x.dtype, w.dtype)
+        ctx.M, ctx.pad, ctx.dtypes, ctx.scaler, ctx.slot = M, pad, (x.dtype, w.dtype), scaler, slot
         return y[:M] if pad else y
 
     @staticmethod
@@ -74,13 +100,57 @@ class Fp8Matmul(torch.autograd.Function):
         xq, sx, wq, sw = ctx.saved_tensors
         M, pad = ctx.M, ctx.pad
         gp = torch.nn.functional.pad(g, (0, 0, 0, pad)) if pad else g          # padded rows are zeros, so they add nothing to dw
-        gq, sg = quantize(gp, E5M2)
+        gq, sg = quantize(gp, E5M2, ctx.scaler, 'g', ctx.slot)
         # dx (M, K) = g (M, N) @ w^T (N, K): wq is (K, N) row-major, so wq.t() is already the (N, K) column-major operand
         dx = _mm(gq, sg, wq.t(), sw, ctx.dtypes[0])
         # dw (K, N) = x^T (K, M) @ g (M, N)
         dw = _mm(xq.t().contiguous(), sx, _colmajor(gq), sg, ctx.dtypes[1])
-        return (dx[:M] if pad else dx), dw
+        return (dx[:M] if pad else dx), dw, None, None
 
 
-def fp8_matmul(x, w):
-    return Fp8Matmul.apply(x, w)
+def fp8_matmul(x, w, scaler=None, slot=0):
+    return Fp8Matmul.apply(x, w, scaler, slot)
+
+
+class Fp8Linear(torch.nn.Linear):
+    """nn.Linear (no bias) whose multiplies run in FP8 (forward E4M3, gradients E5M2). Same weights and state_dict keys as nn.Linear (plus the scale
+    history buffer with delayed scaling), so checkpoints without FP8 load into it."""
+
+    def __init__(self, i, o, scaling='dynamic', history=16):
+        if i % 16 or o % 16:
+            raise ValueError('Fp8Linear needs both sizes to be multiples of 16, got %d x %d' % (i, o))
+        super().__init__(i, o, bias=False)
+        self.scaler = DelayedScale(1, history) if scaling == 'delayed' else None
+
+    def forward(self, x):
+        shp = x.shape
+        y = fp8_matmul(x.reshape(-1, shp[-1]), self.weight.t(), self.scaler, 0)
+        return y.reshape(*shp[:-1], self.out_features)
+
+
+def make_linear(cfg, i, o):
+    """The projection layer for attention: FP8 if the config asks for it, a normal nn.Linear otherwise."""
+    if getattr(cfg, 'attn_fp8_real', False):
+        return Fp8Linear(i, o, cfg.fp8_scaling, cfg.fp8_history)
+    return torch.nn.Linear(i, o, bias=False)
+
+
+def check_model_fp8(mc, device):
+    """Called by the training scripts at start: refuse clearly if the enabled FP8 features cannot run on this device or with these sizes."""
+    if not (mc.expert_fp8_real or mc.attn_fp8_real):
+        return
+    dims = []
+    if mc.expert_fp8_real:
+        dims += [('d_model', mc.d_model), ('expert_dim', mc.expert_dim)]
+    if mc.attn_fp8_real:
+        hd = mc.head_dim
+        dims += [('d_model', mc.d_model), ('n_heads*head_dim', mc.n_heads * hd)]
+        if mc.attn_type == 'mla':
+            dims += [('kv_lora_rank', mc.kv_lora_rank), ('mla_rope_dim', mc.mla_rope_dim), ('n_heads*(head_dim+mla_rope_dim)', mc.n_heads * (hd + mc.mla_rope_dim))]
+        else:
+            dims += [('n_kv_heads*head_dim', mc.n_kv_heads * hd)]
+    bad = sorted({'%s=%d' % (n, v) for n, v in dims if v % 16})
+    if not fp8_available(device):
+        check_fp8(16, 16, device)                                      # raises the standard "needs compute capability 8.9" message
+    if bad:
+        raise RuntimeError('real FP8 needs these sizes to be multiples of 16: ' + ', '.join(bad))

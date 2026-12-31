@@ -96,9 +96,8 @@ def main():
             torch.cuda.set_device(local)
             device = f'cuda:{local}'
         dist.init_process_group('nccl' if device.startswith('cuda') else 'gloo')
-    if mc.expert_fp8_real:
-        from fp8_linear import check_fp8
-        check_fp8(mc.d_model, mc.expert_dim, device)                 # refuse at the start, not at step 1
+    from fp8_linear import check_model_fp8
+    check_model_fp8(mc, device)                                      # refuse at the start, not at step 1
     torch.manual_seed(int(cfg.get('seed', 1)) + 17 * (rank // ep))
     pipe = Pipeline(mc, pp, world, rank, cfg.get('pp_layers'), device)
     model = pipe.model
@@ -107,8 +106,15 @@ def main():
         p.data.normal_(0.0, mc.init_std, generator=g)
     decay = [p for p in model.parameters() if p.dim() >= 2 and p.requires_grad]
     nodecay = [p for p in model.parameters() if p.dim() < 2 and p.requires_grad]
-    opt = torch.optim.AdamW([{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.1)}, {'params': nodecay, 'weight_decay': 0.0}],
-                            lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda'))
+    if cfg.get('optimizer', 'adamw') not in ('adamw', 'adamw_fp8'):
+        raise SystemExit("optimizer must be 'adamw' or 'adamw_fp8'")
+    groups = [{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.1)}, {'params': nodecay, 'weight_decay': 0.0}]
+    if cfg.get('optimizer', 'adamw') == 'adamw_fp8':                  # EXPERIMENTAL: moments stored in FP8, see fp8_optim.py
+        from fp8_optim import Fp8AdamW
+        opt = Fp8AdamW(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), seed=int(cfg.get('seed', 1)) + 31 * rank)
+    else:
+            opt = torch.optim.AdamW(groups,
+                                lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda'))
     out = cfg['output_dir']
     step0 = 0
     rdir, _ = find_resume(out, world) if a.resume else (None, 0)
