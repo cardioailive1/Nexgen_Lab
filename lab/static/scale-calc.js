@@ -18,7 +18,7 @@
     pro:    { name: 'NexGen Pro (27B dense)',           totalB: 27,   activeB: 27,  layers: 64, kvHeads: 8, headDim: 128, tokensB: 0.05, note: 'Approximate architecture.' },
     ultra:  { name: 'NexGen Ultra (30B MoE, 3B active)', totalB: 30,  activeB: 3,   layers: 48, kvHeads: 4, headDim: 128, tokensB: 0.05, note: 'Qwen3-Omni-30B-A3B class. Approximate.' },
     big:    { name: 'Large open MoE (235B, 22B active)', totalB: 235, activeB: 22,  layers: 94, kvHeads: 4, headDim: 128, tokensB: 0.05, note: 'Qwen3-235B-A22B class. Approximate.' },
-    target: { name: 'Planned NexGen (1.8T MoE)',         totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128, tokensB: 15000, note: 'Layers from the platform page. Active parameters and KV heads are ASSUMPTIONS: the page gives neither.' },
+    target: { name: 'Axiom 1.8T design (47B active)',    totalB: 1798, activeB: 47.5, layers: 96, kvHeads: 8, headDim: 256, tokensB: 1007, note: 'config_moe_1p8t.yaml: 96 layers, 512 experts, 8 used per token, 8 KV heads of size 256. A design, not a trained model. Sizes are counted by the same formula as moe_model.count_params(); nothing was measured.' },
   };
 
   // inp: {totalB, activeB, layers, kvHeads, headDim, weightPrec, kvPrec ('bf16'|'fp8'), context, concurrency,
@@ -70,6 +70,9 @@
     model100: { name: 'Axiom Core (103B, about 5B active)', vocab: 128000, d: 2560, layers: 40, heads: 20, kvHeads: 4, headDim: 0, experts: 256, topK: 8, expertDim: 1280, tied: false, tokensB: 110, seqLen: 4096, microBatch: 2,
               multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048, shardDense: true, checkpointing: true,
               note: 'config_moe_100b.yaml, the size chosen on 22 Dec 2026: about 103B parameters, 5.3B used per token, 110B training tokens (about 20 per active parameter). Needs 16 H200 at the very least and 32 are planned. Never run yet: it waits on the gates in MOE_FROM_SCRATCH.md.' },
+    design18: { name: 'Axiom 1.8T design (47B active)', vocab: 128000, d: 8192, layers: 96, heads: 32, kvHeads: 8, headDim: 0, experts: 512, topK: 8, expertDim: 1472, tied: false, tokensB: 1007, seqLen: 8192, microBatch: 1,
+              multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048, shardDense: true, checkpointing: true,
+              note: 'config_moe_1p8t.yaml. The 1.8 trillion-parameter design target: 512 experts per layer, 8 used per token, about 47B active, with eyes, ears and a voice. A design, not a trained model; no compute is committed to it. 1T tokens is about 21 per active parameter, a floor.' },
     target: { name: 'Axiom Apex (702B design)', vocab: 128000, d: 4096, layers: 96, heads: 32, kvHeads: 8, headDim: 0, experts: 512, topK: 8, expertDim: 1152, tied: false, tokensB: 10000, seqLen: 8192, microBatch: 1,
               multimodal: true, imageSize: 448, patchSize: 14, visionDim: 1280, visionLayers: 24, nMels: 128, audioDim: 1024, audioLayers: 24, codebooks: 8, codebookSize: 2048, shardDense: true, checkpointing: true,
               note: 'config_moe_target.yaml. A design spec: 96 layers, 512 experts, 8 used per token, with eyes, ears and a voice. Never run at this size.' },
