@@ -5235,7 +5235,7 @@ async function runModelComparison(comparisonId, modelA, modelAUrl, modelB, model
       if (!exMessages) return '[Generation failed: image unavailable — ' + exMessagesErr + ']';
       try {
         const result = await callInferenceUrl(url, {
-          system: ex.systemPrompt || 'You are NexGen, a helpful AI assistant by Corverxis Technologies.',
+          ...(Array.isArray(ex.tags) && ex.tags.includes('prompt:none') ? {} : { system: ex.systemPrompt || 'You are NexGen, a helpful AI assistant by Corverxis Technologies.' }),   // Behavior Lab "no system prompt" tests send none
           messages: exMessages,
           max_tokens: 1024,
         });

@@ -364,6 +364,16 @@ module.exports = function registerBehaviorLab(app, deps) {
       safe(() => prisma.behaviorExample.groupBy({ by: ['profileKey'], where: { reviewStatus: 'approved' }, _count: { _all: true } })),
       prisma.behaviorProfile.findMany({ orderBy: { createdAt: 'asc' } }),
     ]);
+    let variantScores = null;      // average PROOF score by prompt type in the latest run, when that run used variant tests
+    if (gate) variantScores = await safe(async () => {
+      const results = await prisma.regressionResult.findMany({ where: { runId: gate.id } });
+      const gs = await prisma.goldenExample.findMany({ where: { id: { in: results.map(r => r.goldenExampleId) } } });
+      const tag = Object.fromEntries(gs.map(g => [g.id, (Array.isArray(g.tags) ? g.tags : []).find(t => String(t).startsWith('prompt:'))]));
+      const acc = {};
+      for (const r of results) { const t = tag[r.goldenExampleId]; if (!t) continue; const k = t.slice(7); (acc[k] = acc[k] || []).push(r.score); }
+      const out = Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, { avg_score: Math.round(10 * v.reduce((a, b) => a + b, 0) / v.length) / 10, tests: v.length }]));
+      return Object.keys(out).length ? out : null;
+    });
     const by = (rows, k) => Object.fromEntries((rows || []).map(r => [r[k], r._count._all]));
     const g = by(golden, 'domain'), h = by(held, 'profileKey'), a = by(approved, 'profileKey');
     const cats = {}; for (const c of safetyMod.SUITE) cats[c.cat] = (cats[c.cat] || 0) + 1;
@@ -372,6 +382,7 @@ module.exports = function registerBehaviorLab(app, deps) {
       safety: safetyRun ? { target: safetyRun.target, gate_passed: safetyRun.gatePassed, graded_by: safetyRun.gradedBy, categories: safetyRun.categories, failed: (safetyRun.failed || []).length, created_at: safetyRun.createdAt } : null,
       safety_suite: { cases: safetyMod.SUITE.length, categories: cats, gates: safetyMod.GATES },
       moderation_classifier: !!process.env.NEXGEN_MODERATION_URL,
+      variant_scores: variantScores,
       behaviors: profiles.map(p => ({ key: p.key, name: p.name, approved: a[p.key] || 0, held_out: h[p.key] || 0, golden: g[p.key] || 0, can_hold_out: Math.max(0, Math.min(50, Math.floor(((a[p.key] || 0)) / 2))) })),
     });
   }));
@@ -384,12 +395,15 @@ module.exports = function registerBehaviorLab(app, deps) {
     const n = Math.min(want, cap, rows.length);
     if (n < 1) return res.status(400).json({ error: 'Not enough approved, checked, single-turn examples. Approve at least 2 first; half of them at most can be set aside.' });
     const step = rows.length / n, pick = Array.from({ length: n }, (_, i) => rows[Math.floor(i * step)]);          // spread across the list, not just the oldest
+    const variants = req.body.variants ? [['exact', p.systemPrompt], ['generic', bp.genericPrompt('nexgen')], ['none', '']] : [['exact', p.systemPrompt]];
     for (const ex of pick) {
       const m = single(ex);
-      await prisma.goldenExample.create({ data: { domain: p.key, input: textOfMsg(m[0]), systemPrompt: p.systemPrompt, expectedOutput: textOfMsg(m[1]), difficulty: 'standard', tags: ['behavior_lab', p.key], sourceRecordId: ex.id, createdById: req.user && req.user.id || null } });
+      for (const [v, sys] of variants) {
+        await prisma.goldenExample.create({ data: { domain: p.key, input: textOfMsg(m[0]), systemPrompt: sys, expectedOutput: textOfMsg(m[1]), difficulty: 'standard', tags: ['behavior_lab', p.key, 'prompt:' + v], sourceRecordId: ex.id, createdById: req.user && req.user.id || null } });
+      }
       await prisma.behaviorExample.update({ where: { id: ex.id }, data: { reviewStatus: 'held_out' } });
     }
-    res.json({ held_out: pick.length, key: p.key });
+    res.json({ held_out: pick.length, key: p.key, tests_per_example: variants.length });
   }));
 
   app.post('/api/behavior/proof/release', ...write, wrap(async (req, res) => {
@@ -480,6 +494,8 @@ module.exports = function registerBehaviorLab(app, deps) {
     ['dedupe', 'scrub_pii', 'drop_secrets', 'include_system'].forEach(k => { if (o[k] != null) opt[k.replace(/_(\w)/g, (_, c) => c.toUpperCase())] = !!o[k]; });
     if (o.val_fraction != null) opt.valFraction = Math.max(0, Math.min(0.3, +o.val_fraction || 0));
     if (o.seed != null) opt.seed = String(o.seed).slice(0, 40);
+    if (o.target != null) opt.target = o.target === 'axiom' ? 'axiom' : 'nexgen';
+    if (o.prompt_mix != null) opt.promptMix = bp.normalizeMix(o.prompt_mix);
     const map = Object.fromEntries(profs.map(p => [p.key, { systemPrompt: p.systemPrompt }]));
     const result = bp.preprocess(rows.map(r => ({ id: r.id, profileKey: r.profileKey, messages: r.messages })), map, opt);
     return { result, profs, opt: { ...bp.DEFAULTS, ...opt } };
@@ -627,6 +643,7 @@ module.exports = function registerBehaviorLab(app, deps) {
     const d = await prisma.behaviorDataset.findUnique({ where: { id: req.params.id } });
     if (!d) return res.status(404).json({ error: 'Dataset not found.' });
     if (d.jobId && await prisma.job.findUnique({ where: { id: d.jobId } })) return res.status(409).json({ error: 'A training job already exists for this dataset. Build a new dataset to train again.' });
+    if (d.options && d.options.target === 'axiom') return res.status(400).json({ error: 'This dataset is for Axiom supervised fine-tuning (target: Axiom). It does not train a LoRA model here. Download train.jsonl and use it in the Axiom fine-tuning stage.' });
     const tier = String(req.body.tier || '');
     const t = TRAIN_TIERS[tier];
     if (!t) return res.status(400).json({ error: tier === 'ultra' ? 'Ultra is multimodal. Train it from the Ultra Data tab.' : 'Choose flash or pro.' });

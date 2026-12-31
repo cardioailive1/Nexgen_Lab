@@ -6,7 +6,28 @@
 const crypto = require('crypto');
 const { redactPii, riskFlag, REFUSAL } = require('./safety');
 
-const DEFAULTS = { minChars: 20, maxChars: 16000, dedupe: true, scrubPii: true, dropSecrets: true, valFraction: 0.05, seed: 'nexgen', includeSystem: true };
+const DEFAULTS = { minChars: 20, maxChars: 16000, dedupe: true, scrubPii: true, dropSecrets: true, valFraction: 0.05, seed: 'nexgen', includeSystem: true,
+  target: 'nexgen',                                  // 'nexgen' = the LoRA models (Flash, Pro, Ultra); 'axiom' = the from-scratch Axiom series (supervised fine-tuning stage)
+  promptMix: { exact: 100, generic: 0, none: 0 } };  // share (%) of examples that carry the behavior's exact prompt, a short generic prompt, or no system prompt
+
+// Who the model says it is. Axiom data must not introduce itself as NexGen.
+const modelName = target => (target === 'axiom' ? 'Axiom' : 'NexGen');
+const genericPrompt = target => `You are ${modelName(target)}, an AI assistant built by Corverxis Technologies.`;
+const rebrandPrompt = (prompt, target) => (target === 'axiom' ? String(prompt || '').replace(/NexGen/g, 'Axiom') : String(prompt || ''));
+// Whole-number shares that add up to 100. Anything unusable falls back to all-exact.
+function normalizeMix(m) {
+  const v = { exact: +(m && m.exact), generic: +(m && m.generic), none: +(m && m.none) };
+  for (const k of Object.keys(v)) v[k] = Number.isFinite(v[k]) && v[k] > 0 ? v[k] : 0;
+  const t = v.exact + v.generic + v.none;
+  if (!t) return { exact: 100, generic: 0, none: 0 };
+  const exact = Math.round(100 * v.exact / t), generic = Math.round(100 * v.generic / t);
+  return { exact, generic, none: Math.max(0, 100 - exact - generic) };
+}
+// The same example always gets the same variant for a given seed, so rebuilding a dataset does not shuffle prompts.
+function promptVariant(mix, seed, id) {
+  const f = 100 * parseInt(sha('p' + seed + id).slice(0, 8), 16) / 0x100000000;
+  return f < mix.exact ? 'exact' : f < mix.exact + mix.generic ? 'generic' : 'none';
+}
 
 // Behaviors every new Lab starts with (functional modes only; no identity or capability claims).
 const SEED_PROFILES = [
@@ -224,7 +245,11 @@ function hashPrompt(messages) { const u = messages.find(m => m.role === 'user');
 // Returns { train, eval, stats } where rows are data_spec records. Drops are counted per reason.
 function preprocess(examples, profiles, opt) {
   const o = { ...DEFAULTS, ...(opt || {}) };
+  o.target = o.target === 'axiom' ? 'axiom' : 'nexgen';
+  o.promptMix = normalizeMix(o.promptMix);
   const dropped = { invalid: 0, duplicate: 0, same_prompt: 0, no_behavior: 0 };
+  const byVariant = { exact: 0, generic: 0, none: 0 };
+  let identityMentions = 0;
   const seenFull = new Set(), seenPrompt = new Map();
   const kept = [];
   let scrubbed = 0;
@@ -248,7 +273,14 @@ function preprocess(examples, profiles, opt) {
       if (messages.length === 2) seenPrompt.set(ph, true);
     }
     const row = { id: ex.id, domain: ex.profileKey, messages };
-    if (o.includeSystem && prof.systemPrompt) row.system = prof.systemPrompt;
+    if (o.target === 'axiom' && messages.some(m => m.role === 'assistant' && /nexgen/i.test(m.content))) identityMentions++;
+    if (o.includeSystem && prof.systemPrompt) {
+      const v = promptVariant(o.promptMix, o.seed, ex.id);
+      byVariant[v]++;
+      row.prompt_variant = v;
+      if (v === 'exact') row.system = rebrandPrompt(prof.systemPrompt, o.target);
+      else if (v === 'generic') row.system = genericPrompt(o.target);
+    }
     kept.push(row);
   }
   // Deterministic split: the same example always lands on the same side for a given seed.
@@ -263,7 +295,7 @@ function preprocess(examples, profiles, opt) {
   const chars = kept.reduce((n, r) => n + r.messages.reduce((a, m) => a + m.content.length, 0) + (r.system ? r.system.length : 0), 0);
   return {
     train, eval: evalRows,
-    stats: { input: examples.length, kept: kept.length, train: train.length, eval: evalRows.length, dropped, scrubbed, byBehavior, approxTokens: Math.round(chars / 4) },
+    stats: { input: examples.length, kept: kept.length, train: train.length, eval: evalRows.length, dropped, scrubbed, byBehavior, byVariant, identityMentions, target: o.target, promptMix: o.promptMix, approxTokens: Math.round(chars / 4) },
   };
 }
 
@@ -316,11 +348,18 @@ function sessionToMessages(session) {
 const toJsonl = rows => rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : '');
 
 // Rough training-cost planning from the dataset size. Estimates only; the GPU tables live in server.js.
+// Where Behavior Lab data fits when the target is the from-scratch Axiom series.
+const AXIOM_STAGE = {
+  order: ['Pretraining: general knowledge', 'Mid-training: long context and domains', 'Supervised fine-tuning on Behavior Lab data (this dataset)', 'Preference and safety tuning'],
+  current: 2,
+  note: 'This dataset is for the supervised fine-tuning stage of Axiom, run on a model that has already been pretrained. It is not a LoRA job and does not go in the Train tab. A weakly pretrained base cannot follow modes: the Axiom Seed 1B proof used synthetic data, so it cannot test behaviors yet. There is no Axiom supervised fine-tuning script in training/ yet.',
+};
+
 function plan(stats, cfg) {
   const epochs = cfg.epochs || 3, batch = cfg.batch || 1, accum = cfg.accum || 16;
   const steps = Math.max(1, Math.ceil((stats.train * epochs) / (batch * accum)));
   const trainTokens = stats.approxTokens * epochs;
-  return { epochs, steps, trainTokens, warning: stats.train < 100 ? 'Under 100 training examples: fine for a smoke test, too few to change behavior reliably.' : null };
+  return { epochs, steps, trainTokens, stage: stats.target === 'axiom' ? AXIOM_STAGE : null, warning: stats.train < 100 ? 'Under 100 training examples: fine for a smoke test, too few to change behavior reliably.' : null };
 }
 
-module.exports = { qualityRules, combine, DEFAULTS, SEED_PROFILES, SUGGESTED_PROFILES, toMessages, sessionToMessages, validate, preprocess, toJsonl, plan, hashMessages };
+module.exports = { modelName, genericPrompt, rebrandPrompt, normalizeMix, promptVariant, qualityRules, combine, DEFAULTS, SEED_PROFILES, SUGGESTED_PROFILES, toMessages, sessionToMessages, validate, preprocess, toJsonl, plan, hashMessages };

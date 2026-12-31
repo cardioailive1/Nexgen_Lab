@@ -8,9 +8,9 @@
     col: { key: null, prompt: '', response: '', domain: '', domains: null },
     web: { status: null, topic: '', count: '1' },
     list: null, f: { review: 'pending', qc: '', page: 0 },
-    opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen' },
+    opt: { behaviors: null, min_chars: 20, max_chars: 16000, dedupe: true, scrub_pii: true, drop_secrets: true, include_system: true, val_fraction: 0.05, seed: 'nexgen', target: 'nexgen', vary: false, mix_exact: 50, mix_generic: 30, mix_none: 20 },
     cs: { people: ['Alex', 'Sam'], turns: [], draft: { speaker: 'Alex', text: '', overlap: false, attach: '' }, ultra: null },
-    proof: null, proofModel: 'flash', proofHold: {}, proofRun: null, proofSafety: null,
+    proof: null, proofVariants: false, proofModel: 'flash', proofHold: {}, proofRun: null, proofSafety: null,
     preview: null, outs: null, pipes: null, mix: null, targets: null, tEdit: {}, sc: { preset: 'target', mode: 'serve', gpu: 'h200', weightPrec: 'bf16', kvPrec: 'bf16', context: 10000000, concurrency: 1, gpuCount: 0, price: 0, mfu: 0, tokensB: 15000, totalB: 1800, activeB: 100, layers: 96, kvHeads: 8, headDim: 128 }, moe: null, dsName: '', train: { tier: 'flash', epochs: 3, ds: null }, trained: null,
   };
   const mono = 'font-family:var(--mono);';
@@ -540,11 +540,18 @@
       el.addEventListener('change', e => { o.behaviors = e.target.checked ? [...o.behaviors, b.key] : o.behaviors.filter(k => k !== b.key); B.preview = null; });
       return dc('label', { style: mono + 'font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center' }, el, `${b.name} (${num(b.counts.approved || 0)} approved)`);
     });
-    const body = () => ({ behaviors: o.behaviors, epochs: B.train.epochs, options: { min_chars: o.min_chars, max_chars: o.max_chars, dedupe: o.dedupe, scrub_pii: o.scrub_pii, drop_secrets: o.drop_secrets, include_system: o.include_system, val_fraction: o.val_fraction, seed: o.seed } });
+    const body = () => ({ behaviors: o.behaviors, epochs: B.train.epochs, options: { min_chars: o.min_chars, max_chars: o.max_chars, dedupe: o.dedupe, scrub_pii: o.scrub_pii, drop_secrets: o.drop_secrets, include_system: o.include_system, val_fraction: o.val_fraction, seed: o.seed, target: o.target, prompt_mix: o.vary ? { exact: o.mix_exact, generic: o.mix_generic, none: o.mix_none } : { exact: 100, generic: 0, none: 0 } } });
     return dc('div', {},
       card(dc('div', { className: 'card-label' }, 'PREPROCESS'),
         hint('Turns approved examples into the exact training file: checks them again, removes secrets, masks personal data, drops duplicates, adds each behavior\'s system prompt and holds back a test split. Preview first; nothing is saved until you build the dataset.'),
         label('BEHAVIORS TO INCLUDE'), dc('div', { style: 'display:flex;gap:14px;flex-wrap:wrap' }, ...behaviorChecks),
+        label('TARGET MODEL'), row(select([['nexgen', 'NexGen (Flash, Pro, Ultra: LoRA fine-tune)'], ['axiom', 'Axiom (from scratch: supervised fine-tuning stage)']], o.target, v => { o.target = v; B.preview = null; }),
+          dc('span', { style: mono + 'font-size:9px;color:var(--text3)' }, o.target === 'axiom' ? 'Prompts say "You are Axiom…". The dataset is downloaded, not trained here.' : 'Prompts say "You are NexGen…".')),
+        o.target === 'axiom' && axiomStageCard(),
+        label('SYSTEM PROMPT MIX'), hint('The model should show a behavior because of the request, not only when one exact prompt is present. Mix examples that carry the behavior\'s exact prompt, a short generic prompt, and no system prompt. The split is fixed by a hash, so rebuilding gives the same mix.'),
+        row(check('Vary the system prompt', 'vary'), o.vary && dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'exact %'), o.vary && dc('div', { style: 'width:60px' }, textInput(o.mix_exact, v => { o.mix_exact = +v; B.preview = null; }, '', 'number')),
+          o.vary && dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'generic %'), o.vary && dc('div', { style: 'width:60px' }, textInput(o.mix_generic, v => { o.mix_generic = +v; B.preview = null; }, '', 'number')),
+          o.vary && dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'none %'), o.vary && dc('div', { style: 'width:60px' }, textInput(o.mix_none, v => { o.mix_none = +v; B.preview = null; }, '', 'number'))),
         label('CLEANING'), dc('div', { style: 'display:flex;gap:14px;flex-wrap:wrap' }, check('Remove duplicates', 'dedupe'), check('Mask personal data (emails, phones, cards, IDs)', 'scrub_pii'), check('Drop examples containing keys or tokens', 'drop_secrets'), check('Write system prompt into each example', 'include_system')),
         row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Min answer chars'), dc('div', { style: 'width:80px' }, textInput(o.min_chars, v => { o.min_chars = +v; B.preview = null; }, '', 'number')),
           dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Max chars'), dc('div', { style: 'width:90px' }, textInput(o.max_chars, v => { o.max_chars = +v; B.preview = null; }, '', 'number')),
@@ -555,12 +562,21 @@
           btn('Build dataset', 'btn-sm btn-cyan', run('Building', async () => { const x = await call('POST', '/api/behavior/datasets', { ...body(), name: B.dsName }); B.train.ds = x.id; B.msg = `Dataset built: ${x.stats.train} training, ${x.stats.eval} test. Continue to Train.`; B.tab = 'train'; }), !!B.busy))),
       datasetsCard());
   }
+  function axiomStageCard() {
+    const steps = ['Pretraining: general knowledge', 'Mid-training: long context and domains', 'Supervised fine-tuning on Behavior Lab data', 'Preference and safety tuning'];
+    return dc('div', { style: 'margin:8px 0;padding:12px;border:1px solid var(--border);border-radius:6px' },
+      dc('div', { style: mono + 'font-size:9px;color:var(--text3);letter-spacing:1px;margin-bottom:8px' }, 'AXIOM TRAINING STAGES'),
+      dc('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px' }, ...steps.map((t, i) => dc('div', { style: mono + `font-size:10px;padding:6px 10px;border-radius:6px;border:1px solid ${i === 2 ? 'var(--cyan,#00CFFF)' : 'var(--border)'};color:${i === 2 ? 'var(--cyan,#00CFFF)' : 'var(--text3)'}` }, (i + 1) + ' · ' + t))),
+      hint('Behaviors are taught in stages 3 and 4, on a base that already knows the subject. This dataset is stage 3. A weakly pretrained base cannot follow modes, and the Axiom Seed 1B proof used synthetic data, so it cannot test behaviors yet. There is no Axiom fine-tuning script in training/ yet, so for now this builds and checks the data only.'));
+  }
   function previewCard(pv) {
     const s = pv.stats, dr = s.dropped;
     const cell = (l, n, c) => dc('div', { style: 'text-align:center;min-width:64px' }, dc('div', { style: mono + `font-size:16px;font-weight:700;color:${c || 'var(--text)'}` }, num(n)), dc('div', { style: mono + 'font-size:8px;color:var(--text3)' }, l));
     return dc('div', { style: 'margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:6px' },
       dc('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' }, cell('IN', s.input), cell('KEPT', s.kept, 'var(--green,#4ade80)'), cell('TRAIN', s.train, 'var(--cyan,#00CFFF)'), cell('TEST', s.eval), cell('≈ TOKENS', s.approxTokens), cell('MASKED', s.scrubbed, 'var(--yellow,#fbbf24)')),
       hint(`Dropped: ${dr.invalid} failed checks · ${dr.duplicate} duplicates · ${dr.same_prompt} same question with a different answer (first kept) · ${dr.no_behavior} missing behavior.`),
+      s.byVariant && hint(`System prompt: ${num(s.byVariant.exact)} exact · ${num(s.byVariant.generic)} generic · ${num(s.byVariant.none)} none.`),
+      s.target === 'axiom' && s.identityMentions > 0 && note(`${num(s.identityMentions)} answer(s) mention "NexGen". An Axiom model would learn to call itself NexGen. Edit or reject them before training.`, 'var(--yellow,#fbbf24)'),
       pv.plan.warning && note(pv.plan.warning, 'var(--yellow,#fbbf24)'),
       label('FIRST EXAMPLE AS IT WILL BE TRAINED'),
       dc('pre', { style: mono + 'font-size:9px;line-height:1.5;white-space:pre-wrap;max-height:220px;overflow:auto;padding:8px;background:var(--panel);border-radius:4px;color:var(--text2)' }, pv.sample[0] ? JSON.stringify(pv.sample[0], null, 2) : '(none)'));
@@ -570,8 +586,9 @@
     return card(dc('div', { className: 'card-label' }, 'BUILT DATASETS'),
       !ds.length ? hint('None yet. Preview above, then Build dataset.') : dc('div', { style: 'display:flex;flex-direction:column;gap:8px' }, ...ds.map(x => dc('div', { style: 'padding:10px;border:1px solid var(--border);border-radius:6px' },
         row(dc('span', { style: mono + 'font-size:11px;font-weight:700' }, x.name), pill(x.job_id ? 'TRAINING JOB CREATED' : 'READY', x.job_id ? 'var(--cyan,#00CFFF)' : 'var(--green,#4ade80)')),
+        x.options && x.options.target === 'axiom' && hint('Axiom dataset: download train.jsonl for the supervised fine-tuning stage. It is not a LoRA job.'),
         hint(`${num(x.stats.train)} train · ${num(x.stats.eval)} test · ≈${num(x.stats.approxTokens)} tokens · ${x.behaviors.join(', ')} · ${new Date(x.created_at).toLocaleString()}`),
-        row(!x.job_id && btn('Train on this →', 'btn-sm btn-cyan', () => { B.train.ds = x.id; go('train'); }),
+        row(!x.job_id && !(x.options && x.options.target === 'axiom') && btn('Train on this →', 'btn-sm btn-cyan', () => { B.train.ds = x.id; go('train'); }),
           btn('Download train.jsonl', 'btn-sm btn-muted', () => window.open(base() + `/api/behavior/datasets/${x.id}/download/train`)),
           x.stats.eval > 0 && btn('Download test.jsonl', 'btn-sm btn-muted', () => window.open(base() + `/api/behavior/datasets/${x.id}/download/eval`)),
           !x.job_id && btn('Delete', 'btn-sm btn-muted', run('Deleting', async () => { await call('DELETE', '/api/behavior/datasets/' + x.id); }))))))); 
@@ -639,7 +656,7 @@
     const rows = P.behaviors.map(b => dc('div', { style: mono + 'font-size:10px;padding:8px 0;border-top:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap;align-items:center' },
       dc('div', { style: 'min-width:170px;color:var(--text)' }, b.name), dc('div', { style: 'color:var(--text3);min-width:210px' }, `${num(b.approved)} train · ${num(b.held_out)} held out · ${num(b.golden)} PROOF tests`),
       b.can_hold_out > 0 && dc('div', { style: 'width:60px' }, textInput(B.proofHold[b.key] == null ? Math.min(10, b.can_hold_out) : B.proofHold[b.key], v => B.proofHold[b.key] = +v, '', 'number')),
-      b.can_hold_out > 0 && btn('Hold out', 'btn-sm btn-muted', run('Holding out', async () => { const r = await call('POST', '/api/behavior/proof/holdout', { key: b.key, count: B.proofHold[b.key] == null ? Math.min(10, b.can_hold_out) : B.proofHold[b.key] }); B.msg = `${r.held_out} ${b.name} example(s) set aside as PROOF tests. They are no longer used for training.`; }, loadProof)),
+      b.can_hold_out > 0 && btn('Hold out', 'btn-sm btn-muted', run('Holding out', async () => { const r = await call('POST', '/api/behavior/proof/holdout', { key: b.key, variants: !!B.proofVariants, count: B.proofHold[b.key] == null ? Math.min(10, b.can_hold_out) : B.proofHold[b.key] }); B.msg = `${r.held_out} ${b.name} example(s) set aside as PROOF tests. They are no longer used for training.`; }, loadProof)),
       b.held_out > 0 && btn('Release', 'btn-sm btn-muted', run('Releasing', async () => { const r = await call('POST', '/api/behavior/proof/release', { key: b.key }); B.msg = `${r.released} example(s) are back in training and out of PROOF.`; }, loadProof)),
       b.golden > 0 && btn('Run PROOF check', 'btn-sm btn-cyan', run('Starting PROOF run', async () => { const r = await call('POST', '/api/regression/run', { domain: b.key, model: B.proofModel === 'flash' ? 'nexgen-flash-v1' : B.proofModel, trigger_type: 'manual', trigger_detail: 'Behavior Lab: ' + b.name }); B.proofRun = { id: r.run_id, domain: b.name, done: false, total: r.total_examples }; B.msg = 'PROOF run started on ' + r.total_examples + ' test(s).'; setTimeout(() => pollProofRun(r.run_id, 0), 1500); }))));
     return dc('div', {},
@@ -653,6 +670,8 @@
         row(dc('span', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Test model'), select([['flash', 'NexGen Flash'], ['pro', 'NexGen Pro'], ['ultra', 'NexGen Ultra']], B.proofModel, v => { B.proofModel = v; }),
           btn('Open PROOF →', 'btn-sm btn-cyan', () => openModule('regression')), btn('Open Memory & Grounding →', 'btn-sm btn-muted', () => openModule('memory')), btn('Refresh', 'btn-sm btn-muted', loadProof))),
       card(dc('div', { className: 'card-label' }, 'PROOF TESTS PER BEHAVIOR'),
+        row(dc('label', { style: mono + 'font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center' }, (() => { const el = dc('input', { type: 'checkbox', style: 'width:auto;flex:none;margin:0' }); el.checked = !!B.proofVariants; el.addEventListener('change', e => { B.proofVariants = e.target.checked; }); return el; })(), 'Also test with a generic prompt and with no system prompt (3 tests per held-out example)')),
+        P.variant_scores && hint('Latest run, average score by prompt type: ' + Object.entries(P.variant_scores).map(([k, v]) => `${k} ${v.avg_score}/100 (${v.tests})`).join(' · ') + '. A big gap means the behavior depends on the exact prompt. Only model comparison runs send no prompt; the standard run always uses a default one.'),
         hint('At most half of a behavior\'s approved examples can be set aside. Only single-question, single-answer examples that passed the quality check are used. PROOF scores answers by meaning, not exact text. A behavior with no PROOF tests cannot be checked.'),
         dc('div', {}, ...rows)),
       card(dc('div', { className: 'card-label' }, 'SAFETY GUARDRAILS'),
