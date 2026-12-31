@@ -1,0 +1,68 @@
+# Axiom series, 1.8 TRILLION-PARAMETER DESIGN TARGET. A design, NOT a trained model: no compute is committed to it and there is no result for it.
+# Multimodal sparse MoE from scratch: about 1.80T parameters, about 47B active per token (512 experts per layer, 8 used per token, 96 layers).
+# Only the experts a token needs run, so cost follows the active size, not the total. Sizes below come from moe_model.count_params(); nothing was measured.
+#   brain: 96 layers, d_model 8192, 32 heads (head_dim 256), 8 KV heads, 512 experts x expert_dim 1472, top-8
+#   eyes : vision encoder, 448x448 images -> 1,024 tokens each
+#   ears : audio encoder (log-mel, one token per 40 ms)
+#   voice: the decoder writes speech as audio-codec codes (8 codes per frame)
+# STATUS: spec_only. The training script refuses to start it unless you pass --allow-spec-only.
+# Rough size of the job (estimates, see the Pretrain MoE tab of the Behavior Lab): weights, gradients and optimizer state about 29 TB;
+# at 20 tokens per active parameter that is about 1T tokens as a floor, and frontier runs use far more. No Axiom model above 1B has been trained.
+# Built so far: the code for the 1B proof size, tested on CPU. The next step is Axiom Core at 103B (config_moe_100b.yaml), which has not been run either.
+# What is missing before this could run: grouped expert kernels, pipeline parallelism, FP8, a trillion-token data pipeline, fault-tolerant checkpoints at this scale.
+status: spec_only
+data_dir: data/moe_1p8t
+output_dir: checkpoints/ax-1p8t
+
+model:
+  vocab_size: 128000
+  d_model: 8192
+  n_layers: 96
+  n_heads: 32
+  n_kv_heads: 8
+  n_experts: 512
+  top_k: 8
+  expert_dim: 1472
+  max_seq_len: 8192          # long context is a later stage: continue training with a larger rope_theta and a longer seq_len
+  rope_theta: 500000.0
+  # Long-context attention: 5 of every 6 layers only look at the last 4,096 tokens (small fixed cache), every 6th layer sees everything.
+  # KV cache at 10M tokens, estimate from kv_cache_gb(): ~3.9 TB -> ~660 GB (bf16) or ~330 GB (fp8) for one 10M-token conversation. Not trained or measured at long context.
+  attn_window: 4096
+  global_every: 6
+  kv_cache_bytes: 2
+  attn_impl: auto            # windowed layers use the O(T x window) 'blocked' kernel on long text; 'flash' needs the flash_attn package on GPU
+  # Option, not chosen: attn_type: mla (compressed KV, about 3.6x smaller cache than this GQA setting, +0.6B parameters). Different weights, so decide before training; its quality is not measured.
+  aux_loss_coef: 0.01
+  z_loss_coef: 0.001
+  multimodal: true
+  image_size: 448
+  patch_size: 14
+  vision_dim: 1280
+  vision_layers: 24
+  vision_heads: 16
+  n_mels: 128
+  audio_dim: 1024
+  audio_layers: 24
+  audio_heads: 16
+  audio_codebooks: 8
+  audio_codebook_size: 2048
+  audio_loss_coef: 1.0
+  activation_checkpointing: true
+  expert_impl: batched
+
+shard_dense: true            # FSDP: attention, embeddings, routers and the eyes/ears/voice are split across all GPUs too
+
+seq_len: 8192
+# 512 GPUs (one expert group per GPU) x 1 sequence x 8192 tokens x 4 accumulation = about 16.8M tokens per step; 60,000 steps = about 1.0T tokens (about 21 per active parameter, a floor)
+micro_batch_size: 1
+grad_accum: 4
+max_steps: 60000
+lr: 0.0002
+min_lr_ratio: 0.1
+warmup_steps: 2000
+weight_decay: 0.1
+grad_clip: 1.0
+bf16: true
+log_every: 10
+save_every: 500
+seed: 1
