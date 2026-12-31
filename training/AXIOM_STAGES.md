@@ -1,6 +1,6 @@
 # Axiom training stages
 
-The order, and what each script does. Everything here was tested on CPU with a tiny model only; nothing has run on a GPU, and no Axiom model has completed these stages.
+The order, and what each script does. Stages 2-4 and the stage guard were tested on CPU with a tiny model only. The stage 1 script has run 30 steps of the 1B proof on one A100 (see MOE_FROM_SCRATCH.md) and nothing else on a GPU. No Axiom model has completed these stages.
 
 | # | Stage | Script | Starts from | Data |
 |---|-------|--------|-------------|------|

@@ -636,7 +636,7 @@ class MoETransformer(nn.Module):
         """Split every sequence across the ranks of `group` (None turns it off). Each rank then passes ONLY its own piece of the text, in rank
         order: rank r holds tokens r*T .. (r+1)*T-1. Attention shares keys and values across the group (the small latent for MLA), positions are offset
         per rank, and each rank's loss covers only its piece. Weights are replicated across the group, so the training loop must SUM their gradients
-        over the group (with the loss divided by the whole sequence's token count). Not wired into train_moe_scratch.py yet."""
+        over the group (with the loss divided by the whole sequence's token count). Wired into train_moe_scratch.py via the cp_size config key."""
         size = 1 if group is None else torch.distributed.get_world_size(group)
         rank = 0 if group is None else torch.distributed.get_rank(group)
         self.cp_size, self.cp_rank = size, rank

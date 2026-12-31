@@ -7,13 +7,20 @@
   Several GPUs on one or more machines, experts split across all of them (run the same command on every node):
       bash launch_moe.sh config_moe_proof.yaml --max-steps 20
 
-STATUS: tested on CPU (including expert parallelism on 2 processes). Never run on a GPU or a cluster.
+Config keys beyond the model block: stage/init_from (mid-training), cp_size (context parallelism), keep_checkpoints, max_bad_steps,
+data_mix ({shard-name-substring: weight}), max_open_shards. Fault tolerance and the order to climb in: SCALE_LADDER.md.
+
+STATUS: tested on CPU (including expert parallelism on 2 processes). On a GPU only 30 steps of the 1B proof on one A100 have run; never a cluster.
 The target-size config (config_moe_target.yaml) is a design spec and refuses to start. Read MOE_FROM_SCRATCH.md.
 """
 import argparse
+import collections
 import json
 import math
 import os
+import shutil
+import signal
+import sys
 import time
 from pathlib import Path
 
@@ -53,34 +60,56 @@ def memory_estimate_gb(mc: MoEConfig, world: int, micro_bs: int, seq_len: int, b
 class Shards:
     """Text tokens: either one train.bin (prepare_tokens.py) or many shard files listed in meta.json (prepare_tokens_sharded.py).
     Each step takes a random window from a random shard, chosen in proportion to its size; windows never cross shards. Sampling is with
-    replacement (not epoch-exact), seeded per rank so ranks see different data."""
+    replacement (not epoch-exact), seeded per data-parallel group so groups see different data, and the seed includes the step a run resumed
+    from, so a resumed run does not replay the data it already saw.
+    Scale: shard files are opened on demand and at most `max_open` stay open (a trillion tokens is thousands of shards, more than the usual
+    open-file limit). `mix` = {substring: weight} re-weights shards by file name, e.g. {'code': 2.0, 'web': 1.0}: a shard's chance is its size
+    times the weight of the first substring its name contains (weight 1 if none matches)."""
 
-    def __init__(self, d, split, seq_len, seed):
+    def __init__(self, d, split, seq_len, seed, mix=None, max_open=256):
         meta = json.load(open(Path(d) / 'meta.json'))
         self.vocab = int(meta['vocab_size'])
         files = (meta.get('shards') or {}).get(split) or [f'{split}.bin']
-        self.arrs = []
+        dt = np.dtype(meta['dtype'])
+        self.dt, self.paths, self.lens, self.names = dt, [], [], []
         for f in files:
             p = Path(d) / f
             if not p.exists():
                 raise SystemExit(f'{p} not found. Run prepare_tokens.py or prepare_tokens_sharded.py first.')
-            a = np.memmap(p, dtype=np.dtype(meta['dtype']), mode='r')
-            if len(a) >= seq_len + 2:
-                self.arrs.append(a)
-        self.n, self.seq_len = sum(len(a) for a in self.arrs), seq_len
-        if not self.arrs:
+            n = p.stat().st_size // dt.itemsize
+            if n >= seq_len + 2:
+                self.paths.append(p); self.lens.append(n); self.names.append(str(f))
+        self.n, self.seq_len = sum(self.lens), seq_len
+        if not self.paths:
             raise SystemExit(f'No {split} shard in {d} has more than seq_len ({seq_len}) tokens. Add more text or lower seq_len.')
-        w = np.array([len(a) - seq_len - 1 for a in self.arrs], dtype=np.float64)
+        w = np.array([n - seq_len - 1 for n in self.lens], dtype=np.float64)
+        for i, name in enumerate(self.names):
+            for sub, wt in (mix or {}).items():
+                if sub in name:
+                    w[i] *= float(wt)
+                    break
+        if w.sum() <= 0:
+            raise SystemExit('data_mix gives every shard weight 0.')
         self.p = w / w.sum()
         self.rng = np.random.default_rng(seed)
+        self.max_open, self._open = max_open, collections.OrderedDict()
+
+    def _arr(self, k):
+        if k in self._open:
+            self._open.move_to_end(k)
+            return self._open[k]
+        a = np.memmap(self.paths[k], dtype=self.dt, mode='r')
+        self._open[k] = a
+        while len(self._open) > self.max_open:
+            self._open.popitem(last=False)
+        return a
 
     def batch(self, bs, device):
-        which = self.rng.choice(len(self.arrs), size=bs, p=self.p)
+        which = self.rng.choice(len(self.paths), size=bs, p=self.p)
         rows = []
         for k in which:
-            a = self.arrs[k]
-            s = int(self.rng.integers(0, len(a) - self.seq_len - 1))
-            rows.append(a[s:s + self.seq_len + 1].astype(np.int64))
+            s = int(self.rng.integers(0, self.lens[k] - self.seq_len - 1))
+            rows.append(self._arr(k)[s:s + self.seq_len + 1].astype(np.int64))
         t = torch.from_numpy(np.stack(rows))
         return t[:, :-1].to(device), t[:, 1:].to(device), None
 
@@ -129,13 +158,56 @@ def _local(x):
     return x
 
 
-def save_ckpt(out, step, model, opt, rank, cfg, mc, stage_meta=None):
+def _atomic_json(path, obj):
+    tmp = Path(str(path) + '.tmp')
+    json.dump(obj, open(tmp, 'w'), indent=2)
+    os.replace(tmp, path)
+
+
+def save_ckpt(out, step, model, opt, rank, cfg, mc, stage_meta=None, keep=0):
+    """Every rank writes its own file to a temporary name and renames it when finished (a crash mid-write leaves no half file under the real
+    name). Only after ALL ranks are done does rank 0 write meta.json, the COMPLETE marker and `latest`, so a checkpoint without COMPLETE
+    is never resumed from. keep > 0 deletes all but the newest `keep` complete checkpoints."""
     d = Path(out) / f'step_{step}'
     d.mkdir(parents=True, exist_ok=True)
-    torch.save({'model': _local(model.state_dict()), 'opt': _local(opt.state_dict()), 'step': step}, d / f'rank{rank}.pt')
+    f = d / f'rank{rank}.pt'
+    torch.save({'model': _local(model.state_dict()), 'opt': _local(opt.state_dict()), 'step': step}, str(f) + '.tmp')
+    os.replace(str(f) + '.tmp', f)
+    world = dist.get_world_size() if dist.is_available() and dist.is_initialized() else 1
+    if world > 1:
+        dist.barrier()
     if rank == 0:
-        json.dump({'step': step, 'model': mc.to_dict(), 'train': {k: v for k, v in cfg.items() if k != 'model'}, **(stage_meta or {})}, open(d / 'meta.json', 'w'), indent=2)
+        _atomic_json(d / 'meta.json', {'step': step, 'world_size': world, 'model': mc.to_dict(), 'train': {k: v for k, v in cfg.items() if k != 'model'}, **(stage_meta or {})})
+        (d / 'COMPLETE').write_text(str(step))
         (Path(out) / 'latest').write_text(str(step))
+        if keep and keep > 0:
+            done = sorted((int(p.name[5:]) for p in Path(out).glob('step_*') if (p / 'COMPLETE').exists()))
+            for old in done[:-keep]:
+                shutil.rmtree(Path(out) / f'step_{old}', ignore_errors=True)
+    if world > 1:
+        dist.barrier()
+
+
+def find_resume(out, world):
+    """The newest checkpoint that is complete (COMPLETE marker, or the one `latest` points to for checkpoints written before the marker existed)
+    and has a file for every rank. Returns (step_dir, step) or (None, 0). Raises if it was written by a different number of processes."""
+    out = Path(out)
+    legacy = int((out / 'latest').read_text()) if (out / 'latest').exists() else None
+    cands = sorted((int(p.name[5:]) for p in out.glob('step_*') if p.name[5:].isdigit()), reverse=True)
+    for st in cands:
+        d = out / f'step_{st}'
+        if not ((d / 'COMPLETE').exists() or st == legacy) or not (d / 'meta.json').exists():
+            print(f'skipping step_{st}: not a complete checkpoint')
+            continue
+        w = json.load(open(d / 'meta.json')).get('world_size')
+        if w is not None and w != world:
+            raise SystemExit(f'step_{st} was written by {w} processes but this run has {world}. A checkpoint can only be resumed with the same number of processes.')
+        missing = [r for r in range(world) if not (d / f'rank{r}.pt').exists()]
+        if missing:
+            print(f'skipping step_{st}: rank file(s) missing, e.g. rank{missing[0]}.pt')
+            continue
+        return d, st
+    return None, 0
 
 
 @torch.no_grad()
@@ -216,10 +288,15 @@ def main():
                          f'Launch with {ep} processes or set ep_size: {world}.')
     if mc.n_experts % world:
         raise SystemExit(f'n_experts ({mc.n_experts}) must divide evenly by the number of processes ({world}).')
+    cp = int(cfg.get('cp_size', 1))
+    if cp < 1 or world % cp:
+        raise SystemExit(f'cp_size ({cp}) must divide the number of processes ({world}).')
+    if cp > 1 and (seq_len % cp or mc.multimodal):
+        raise SystemExit(f'cp_size {cp}: seq_len ({seq_len}) must divide evenly and the model must be text-only (context parallelism is not wired for pictures and speech).')
     shard_dense = bool(cfg.get('shard_dense', False))
     if shard_dense and world == 1:
         shard_dense = False                                   # nothing to shard across
-    mem = memory_estimate_gb(mc, world, micro_bs, seq_len, use_bf16, shard_dense)
+    mem = memory_estimate_gb(mc, world, micro_bs, seq_len // cp, use_bf16, shard_dense)      # with context parallelism each GPU holds seq_len / cp tokens of one sequence
     if rank == 0:
         print(f"model: {c['total'] / 1e9:.3f}B parameters, {c['active'] / 1e9:.3f}B active per token ({c['active_fraction'] * 100:.1f}%); "
               f"{mc.n_layers} layers, {mc.n_experts} experts, top-{mc.top_k}, vocab {mc.vocab_size}")
@@ -229,7 +306,8 @@ def main():
         print(f"switches: activation_checkpointing={mc.activation_checkpointing}, expert_impl={mc.expert_impl}, shard_dense={shard_dense}")
         print(f"each of {world} GPU(s) holds {mem['held_params'] / 1e9:.3f}B parameters; rough memory {mem['states_gb']:.1f} GB for weights, gradients and Adam "
               f"+ about {mem['activations_gb']:.1f} GB activations (estimate)")
-        tokens_step = micro_bs * accum * seq_len * world
+        tokens_step = micro_bs * accum * seq_len * (world // cp)
+        print(f"context parallel: {cp} GPUs share each sequence; data-parallel groups: {world // cp}" if cp > 1 else "context parallel: off")
         print(f"tokens per step: {tokens_step:,}; planned steps {cfg['max_steps']} -> {tokens_step * cfg['max_steps'] / 1e9:.3f}B tokens")
     if str(cfg.get('status', 'runnable')) == 'spec_only' and not a.allow_spec_only:
         raise SystemExit('This config is a design spec (status: spec_only). It has never been run and needs a large cluster. '
@@ -256,6 +334,10 @@ def main():
     g = torch.Generator().manual_seed(int(cfg.get('seed', 1)) * 1000 + rank)
     for p in model.expert_params():
         p.data.normal_(0.0, mc.init_std, generator=g)
+    if cp > 1:
+        groups = [dist.new_group(list(range(g * cp, (g + 1) * cp))) for g in range(world // cp)]      # every rank must create every group, in the same order
+        model.set_context_parallel(groups[rank // cp])
+    cp_rank, dp_index = rank % cp, rank // cp
     model.to(device)
     if shard_dense:
         shard_dense_weights(model)
@@ -265,7 +347,8 @@ def main():
                             lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') and not shard_dense, foreach=False if shard_dense else None)
     out = cfg['output_dir']
     step0 = 0
-    resuming = a.resume and (Path(out) / 'latest').exists()
+    resume_dir, resume_step = find_resume(out, world) if a.resume else (None, 0)
+    resuming = resume_dir is not None
     if parent_dir is not None and not resuming:               # mid-training: the pretrained weights, a fresh optimiser and a fresh schedule
         ck0 = torch.load(parent_dir / f'rank{rank}.pt', map_location=device)
         missing = set(model.state_dict()) - set(ck0['model'])
@@ -276,18 +359,20 @@ def main():
         if rank == 0:
             print(f'mid-training from {parent_dir} ({int(parent_meta["tokens"]):,} tokens seen): weights loaded, optimiser and schedule start fresh')
     if resuming:
-        s = int((Path(out) / 'latest').read_text())
-        ck = torch.load(Path(out) / f'step_{s}' / f'rank{rank}.pt', map_location=device)
+        ck = torch.load(resume_dir / f'rank{rank}.pt', map_location=device)
         load_ckpt(ck, model, opt, device); step0 = ck['step']
         if rank == 0:
             print(f'resumed from step {step0}')
+            Path(out).mkdir(parents=True, exist_ok=True)
+            with open(Path(out) / 'train_log.jsonl', 'a') as lf:
+                lf.write(json.dumps({'event': 'resumed', 'step': step0}) + '\n')           # the scale ladder checks that training continues smoothly after this
 
     if mc.multimodal:
         train = MMExamples(cfg['data_dir'], 'train', mc, 100 + rank)
         val = MMExamples(cfg['data_dir'], 'val', mc, 7) if (Path(cfg['data_dir']) / 'val.pt').exists() and torch.load(Path(cfg['data_dir']) / 'val.pt', weights_only=False) else None
     else:
-        train = Shards(cfg['data_dir'], 'train', seq_len, 100 + rank)
-        val = Shards(cfg['data_dir'], 'val', seq_len, 7) if ((Path(cfg['data_dir']) / 'val.bin').exists() or json.load(open(Path(cfg['data_dir']) / 'meta.json')).get('shards', {}).get('val')) else None
+        train = Shards(cfg['data_dir'], 'train', seq_len, 100 + dp_index + 1000003 * step0, mix=cfg.get('data_mix'), max_open=int(cfg.get('max_open_shards', 256)))      # ranks of one context-parallel group read the SAME sequence
+        val = Shards(cfg['data_dir'], 'val', seq_len, 7, max_open=int(cfg.get('max_open_shards', 256))) if ((Path(cfg['data_dir']) / 'val.bin').exists() or json.load(open(Path(cfg['data_dir']) / 'meta.json')).get('shards', {}).get('val')) else None
     if train.vocab != mc.vocab_size:
         raise SystemExit(f'Data vocab ({train.vocab}) does not match the model vocab ({mc.vocab_size}). Set vocab_size: auto or re-run prepare_tokens.py.')
     amp = torch.autocast(device_type='cuda' if device.startswith('cuda') else 'cpu', dtype=torch.bfloat16, enabled=use_bf16 and device.startswith('cuda'))
@@ -295,7 +380,19 @@ def main():
     Path(out).mkdir(parents=True, exist_ok=True)
     logf = open(Path(out) / 'train_log.jsonl', 'a') if rank == 0 else None
     t0, tok_seen = time.time(), 0
-    tokens_step = micro_bs * accum * seq_len * world
+    tokens_step = micro_bs * accum * seq_len * (world // cp)
+    keep = int(cfg.get('keep_checkpoints', 0))
+    stop = {'sig': 0}
+    for sg in (signal.SIGTERM, signal.SIGUSR1):
+        signal.signal(sg, lambda n, f: stop.__setitem__('sig', n))        # preemption: finish the step, save, exit; run again with --resume
+    skipped, bad_run = 0, 0
+    max_bad = int(cfg.get('max_bad_steps', 5))
+
+    def piece(x, y):
+        if cp == 1:
+            return x, y
+        w = x.shape[1] // cp
+        return x[:, cp_rank * w:(cp_rank + 1) * w], y[:, cp_rank * w:(cp_rank + 1) * w]
 
     def stage_meta(step):
         return stages.child_meta(stage, parent_dir, parent_meta, step, cfg['max_steps'], step * tokens_step)
@@ -320,6 +417,7 @@ def main():
         a_sum, a_n = 0.0, 0
         for _ in range(accum):
             x, y, media = train.batch(micro_bs, device)
+            x, y = piece(x, y)
             with amp:
                 _, loss, parts = model(x, y, media)
             (loss / accum).backward()
@@ -330,11 +428,22 @@ def main():
             tok_seen += x.numel() * world
         sync_gradients(model, world, dense_sharded=shard_dense)
         gn = clip_global_grad_norm(model, cfg.get('grad_clip', 1.0), world)
-        opt.step(); opt.zero_grad(set_to_none=True)
+        if not math.isfinite(float(gn)):                      # the norm is the same on every rank, so every rank skips together
+            skipped += 1; bad_run += 1
+            opt.zero_grad(set_to_none=True)
+            if rank == 0:
+                print(json.dumps({'step': step + 1, 'skipped': 'non-finite gradient', 'skipped_steps': skipped}))
+            if bad_run >= max_bad:
+                raise SystemExit(f'{bad_run} steps in a row had a non-finite gradient (max_bad_steps={max_bad}). Stopping instead of saving a broken model. '
+                                 f'Resume from the last checkpoint with a lower lr.')
+        else:
+            bad_run = 0
+            opt.step(); opt.zero_grad(set_to_none=True)
         if (step + 1) % log_every == 0 or step + 1 == cfg['max_steps']:
             row = {'step': step + 1, 'ce': round(reduce_mean(acc['ce']), 4), **({'audio_ce': speech_loss(a_sum, a_n)} if mc.multimodal else {}), 'aux': round(reduce_mean(acc['aux']), 4), 'z': round(reduce_mean(acc['z']), 4),
                    'lr': round(opt.param_groups[0]['lr'], 7), 'grad_norm': round(float(gn), 3),
-                   'busiest_expert_x': round(max(model.load_stats()), 2), 'tokens_per_s': int(tok_seen / max(1e-9, time.time() - t0))}
+                   'busiest_expert_x': round(max(model.load_stats()), 2), 'tokens_per_s': int(tok_seen / max(1e-9, time.time() - t0)), 'skipped_steps': skipped,
+                   **({'max_mem_gb': round(torch.cuda.max_memory_allocated() / 1e9, 2)} if device.startswith('cuda') else {})}
             if rank == 0:
                 print(json.dumps(row)); logf.write(json.dumps(row) + '\n'); logf.flush()
         if val is not None and eval_every and (step + 1) % eval_every == 0:
@@ -343,15 +452,26 @@ def main():
                 ces = []
                 for _ in range(cfg.get('eval_batches', 8)):
                     x, y, media = val.batch(micro_bs, device)
+                    x, y = piece(x, y)
                     with amp:
                         _, _, parts = model(x, y, media)
                     ces.append(float(parts['ce']))
             v = reduce_mean(sum(ces) / len(ces))
             if rank == 0:
                 print(json.dumps({'step': step + 1, 'val_ce': round(v, 4), 'val_ppl': round(math.exp(min(v, 20)), 2)}))
+        hit = torch.tensor([float(stop['sig'])], device=device)
+        if world > 1:
+            dist.all_reduce(hit, op=dist.ReduceOp.MAX)                       # any rank told to stop -> all stop at the same step
+        if float(hit) > 0:
+            save_ckpt(out, step + 1, model, opt, rank, cfg, mc, stage_meta(step + 1), keep)
+            if rank == 0:
+                print(f'stopped by signal after step {step + 1}: checkpoint saved. Run the same command with --resume to continue.')
+            if world > 1:
+                dist.barrier(); dist.destroy_process_group()
+            sys.exit(143)
         if save_every and (step + 1) % save_every == 0:
-            save_ckpt(out, step + 1, model, opt, rank, cfg, mc, stage_meta(step + 1))
-    save_ckpt(out, cfg['max_steps'], model, opt, rank, cfg, mc, stage_meta(cfg['max_steps']))
+            save_ckpt(out, step + 1, model, opt, rank, cfg, mc, stage_meta(step + 1), keep)
+    save_ckpt(out, cfg['max_steps'], model, opt, rank, cfg, mc, stage_meta(cfg['max_steps']), keep)
     if rank == 0:
         print(f'done. checkpoints in {out}/')
     if world > 1:
