@@ -92,6 +92,7 @@ class MoEConfig:
     activation_checkpointing: bool = False   # recompute each layer in the backward pass: much less activation memory, about 30% more compute
     expert_impl: str = 'loop'                # 'loop': one matmul per expert; 'batched': all local experts in three batched matmuls (padded);
                                              # 'grouped': torch._grouped_mm, no padding (bf16/fp16, sizes multiple of 8; otherwise falls back to 'loop')
+    expert_fp8_real: bool = False            # REAL FP8 matmuls in the experts (torch._scaled_mm, fp8_linear.py): needs an H100-class GPU, sizes multiple of 16. GPU path untested
     expert_fp8: bool = False                 # EMULATED FP8 (E4M3) in the expert matmuls: values are rounded to FP8 and back so the numerics can be studied; NOT faster
 
     def __post_init__(self):
@@ -100,6 +101,7 @@ class MoEConfig:
         assert self.n_heads % self.n_kv_heads == 0, 'n_heads must be a multiple of n_kv_heads'
         assert 1 <= self.top_k <= self.n_experts, 'top_k must be between 1 and n_experts'
         assert self.expert_impl in ('loop', 'batched', 'grouped'), "expert_impl must be 'loop', 'batched' or 'grouped'"
+        assert not (self.expert_fp8 and self.expert_fp8_real), 'use expert_fp8 (emulation) or expert_fp8_real, not both'
         assert self.attn_window >= 0 and self.global_every >= 1, 'attn_window must be >= 0 and global_every >= 1'
         assert self.attn_type in ('gqa', 'mla'), "attn_type must be 'gqa' or 'mla'"
         assert self.attn_impl in ('auto', 'sdpa', 'blocked', 'flash'), "attn_impl must be 'auto', 'sdpa', 'blocked' or 'flash'"
@@ -363,9 +365,9 @@ def fp8_roundtrip(t, dims=None):
 class Experts(nn.Module):
     """The experts this rank owns, stored as stacked matrices. Input rows must be sorted by local expert id."""
 
-    def __init__(self, n_local, d, f, fp8=False):
+    def __init__(self, n_local, d, f, fp8=False, fp8_real=False):
         super().__init__()
-        self.n_local, self.d, self.fp8 = n_local, d, fp8
+        self.n_local, self.d, self.fp8, self.fp8_real = n_local, d, fp8, fp8_real
         self.w1 = nn.Parameter(torch.empty(n_local, d, f))   # gate
         self.w3 = nn.Parameter(torch.empty(n_local, d, f))   # up
         self.w2 = nn.Parameter(torch.empty(n_local, f, d))   # down
@@ -382,7 +384,22 @@ class Experts(nn.Module):
     def _grouped_ok(self, xs):
         return (hasattr(torch, '_grouped_mm') and xs.dtype in (torch.bfloat16, torch.float16) and self.d % 8 == 0 and self.w1.shape[2] % 8 == 0)
 
+    def _real_fp8(self, xs, counts):
+        from fp8_linear import check_fp8, fp8_matmul
+        check_fp8(self.d, self.w1.shape[2], xs.device)
+        outs, start = [], 0
+        for e, c in enumerate(counts):
+            if c == 0:
+                continue
+            xe = xs[start:start + c]
+            start += c
+            h = F.silu(fp8_matmul(xe, self.w1[e].to(xe.dtype))) * fp8_matmul(xe, self.w3[e].to(xe.dtype))
+            outs.append(fp8_matmul(h, self.w2[e].to(xe.dtype)))
+        return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
+
     def forward(self, xs, counts, impl='loop'):
+        if self.fp8_real:                                                  # never a silent fallback: if it cannot run, it says so
+            return self._real_fp8(xs, counts)
         if impl == 'batched' and xs.shape[0] > 0:
             return self._batched(xs, counts)
         if impl == 'grouped' and xs.shape[0] > 0 and self._grouped_ok(xs):
@@ -579,7 +596,7 @@ class MoELayer(nn.Module):
         self.ep_size, self.ep_rank, self.ep_group = ep_size, ep_rank, ep_group
         self.e_local = cfg.n_experts // ep_size
         self.router = nn.Linear(cfg.d_model, cfg.n_experts, bias=False)
-        self.experts = Experts(self.e_local, cfg.d_model, cfg.expert_dim, fp8=cfg.expert_fp8)
+        self.experts = Experts(self.e_local, cfg.d_model, cfg.expert_dim, fp8=cfg.expert_fp8, fp8_real=cfg.expert_fp8_real)
         self.last_load = None       # tokens per expert in the last forward (this rank's routing), for monitoring
 
     def forward(self, x):
