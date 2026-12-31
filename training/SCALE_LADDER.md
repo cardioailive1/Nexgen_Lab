@@ -1,4 +1,4 @@
-# The scale ladder: from the 1B proof to the 1.8T design
+# The scale ladder: from the 1B proof to the 1.8T design (Axiom Zenith)
 
 Axiom has never been trained above 1B parameters, and the only GPU run so far is 30 steps of the 1B proof on one A100. The 1.8T design (`config_moe_1p8t.yaml`, if present in your checkout) is a spec. This page is the order in which it may be attempted. Each rung has a gate that `ladder.py` checks from what the run left behind; you cannot pass rung N before rung N-1, and a run on CPU can never pass a GPU rung.
 

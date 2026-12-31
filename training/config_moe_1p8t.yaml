@@ -1,4 +1,4 @@
-# Axiom series, 1.8 TRILLION-PARAMETER DESIGN TARGET. A design, NOT a trained model: no compute is committed to it and there is no result for it.
+# Axiom series, tier AXIOM ZENITH: the 1.8 TRILLION-PARAMETER DESIGN TARGET. A design, NOT a trained model: no compute is committed to it and there is no result for it.
 # Multimodal sparse MoE from scratch: about 1.80T parameters, about 47B active per token (512 experts per layer, 8 used per token, 96 layers).
 # Only the experts a token needs run, so cost follows the active size, not the total. Sizes below come from moe_model.count_params(); nothing was measured.
 #   brain: 96 layers, d_model 8192, 32 heads (head_dim 256), 8 KV heads, 512 experts x expert_dim 1472, top-8

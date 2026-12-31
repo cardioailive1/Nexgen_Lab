@@ -7,7 +7,7 @@ NexGen is a family of fine-tuned models by Corverxis Technologies: NexGen Flash,
 Flash and Pro are available in the Console. NexGen Ultra hosting is coming soon. The Max and Ultra plans include Ultra when it launches.
 
 ## Axiom series
-Axiom Seed is a 1B proof model trained on demo data only. Axiom Core and Axiom Apex are designs that have not been trained yet.
+Axiom Seed is a 1B proof model trained on demo data only. Axiom Core, Axiom Apex and Axiom Zenith (the 1.8 trillion parameter design) are designs that have not been trained yet.
 
 ## Plans and prices overview
 There are four plans: Free $0, Pro $20 per month ($18 per month billed annually), Max $100 per month and Ultra $200 per month. Checkout is not connected yet. To change plan today, email support@corverxis.com.

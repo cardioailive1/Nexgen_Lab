@@ -63,6 +63,7 @@ function llmsTxt(origin, plans) {
     '- Axiom Seed: 1B proof model, trained on demo data only.',
     '- Axiom Core: design (102.8B total, 5.3B active parameters). Not trained yet.',
     '- Axiom Apex: design. Not trained yet.',
+    '- Axiom Zenith: the 1.8 trillion parameter design (about 47B active). Not trained yet.',
     '- We have not published benchmark scores.',
     '',
     '## Plans',
