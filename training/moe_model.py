@@ -81,6 +81,13 @@ class MoEConfig:
     audio_codebooks: int = 4      # voice
     audio_codebook_size: int = 1024
     audio_loss_coef: float = 1.0
+    # ── image generation (needs multimodal; off by default). The model DRAWS the way it speaks: it writes image_grid x image_grid discrete image codes
+    # (image_codebook_size values each, from an image codec, see image_codec.py), which the codec turns back into pixels. Two more ids are reserved just below
+    # the four media ids: <image_out> (v-6) and </image_out> (v-5), so text ids must stay below v-6.
+    image_gen: bool = False
+    image_codebook_size: int = 1024
+    image_grid: int = 16          # tokens per side of a drawn image (16 -> 256 tokens)
+    image_loss_coef: float = 1.0
     # ── optional PRETRAINED eyes and ears (instead of training them from scratch). '' = from scratch.
     vision_encoder: str = ''      # a Hugging Face id or folder of a SigLIP-style vision tower, e.g. 'google/siglip-base-patch16-224'. vision_dim must be its hidden size.
     vision_freeze: bool = True    # keep the pretrained tower fixed and train only the projection into the brain
@@ -150,7 +157,14 @@ class MoEConfig:
     @property
     def special(self) -> dict:
         v = self.vocab_size
-        return {'image': v - 4, 'audio_in': v - 3, 'audio_out': v - 2, 'audio_end': v - 1}
+        sp = {'image': v - 4, 'audio_in': v - 3, 'audio_out': v - 2, 'audio_end': v - 1}
+        if self.image_gen:
+            sp.update(image_out=v - 6, image_end=v - 5)
+        return sp
+
+    @property
+    def image_out_tokens(self) -> int:
+        return self.image_grid ** 2
 
     @classmethod
     def from_dict(cls, d: dict) -> 'MoEConfig':
@@ -179,8 +193,8 @@ def count_params(cfg: MoEConfig) -> dict:
     router = d * E
     expert = 3 * d * f
     dense = embed + head + L * (attn + norms + router) + d          # everything except the experts
-    mm = multimodal_params(cfg) if cfg.multimodal else {'vision': 0, 'audio_in': 0, 'audio_out': 0}
-    dense += mm['vision'] + mm['audio_in'] + mm['audio_out']
+    mm = multimodal_params(cfg) if cfg.multimodal else {'vision': 0, 'audio_in': 0, 'audio_out': 0, 'image_out': 0}
+    dense += mm['vision'] + mm['audio_in'] + mm['audio_out'] + mm['image_out']
     total = dense + L * E * expert
     active = dense + L * cfg.top_k * expert
     return {'total': total, 'active': active, 'dense': dense, 'experts': L * E * expert,
@@ -218,7 +232,8 @@ def multimodal_params(cfg: MoEConfig) -> dict:
         audio_in = ad * d
     C, K = cfg.audio_codebooks, cfg.audio_codebook_size
     audio_out = C * K * d + d * C * K        # code embeddings and one output head per codebook
-    return {'vision': vision, 'audio_in': audio_in, 'audio_out': audio_out}
+    image_out = 2 * cfg.image_codebook_size * d if cfg.image_gen else 0         # code embeddings and the output head
+    return {'vision': vision, 'audio_in': audio_in, 'audio_out': audio_out, 'image_out': image_out}
 
 
 class RMSNorm(nn.Module):
@@ -805,6 +820,11 @@ class MoETransformer(nn.Module):
             self.audio_embed = nn.Embedding(C * K, cfg.d_model)                      # one table, codebook c uses rows c*K .. c*K+K-1
             self.audio_head = make_linear(cfg, cfg.d_model, C * K, 'head')               # one K-way head per codebook, side by side
             self.register_buffer('_cb_offsets', torch.arange(C) * K, persistent=False)
+            if cfg.image_gen:
+                self.image_embed = nn.Embedding(cfg.image_codebook_size, cfg.d_model)       # the code of the image token at this position (its input)
+                self.image_head = make_linear(cfg, cfg.d_model, cfg.image_codebook_size, 'head')   # the next image token
+        elif cfg.image_gen:
+            raise ValueError('image_gen needs multimodal: true')
         self.apply(self._init)
         if cfg.multimodal:                                  # pretrained towers are created AFTER the random init so it cannot overwrite them
             if cfg.vision_encoder:
@@ -871,6 +891,12 @@ class MoETransformer(nn.Module):
                 self._used.add('audio_embed')
                 e = self.audio_embed(codes[m] + self._cb_offsets).sum(1).to(x.dtype)
                 x = x.masked_scatter(m.unsqueeze(-1), e)
+        ic = media.get('image_codes')
+        if ic is not None and self.cfg.image_gen:
+            m = ic >= 0
+            if bool(m.any()):
+                self._used.add('image_embed')
+                x = x.masked_scatter(m.unsqueeze(-1), self.image_embed(ic[m]).to(x.dtype))
         return x
 
     def hidden(self, ids, media=None):
@@ -918,6 +944,14 @@ class MoETransformer(nn.Module):
                 ace = F.cross_entropy(al.reshape(-1, K), at[tm].reshape(-1))
                 total = total + self.cfg.audio_loss_coef * ace
                 parts['audio_ce'] = ace.detach()
+        it = media.get('image_targets') if (media and self.cfg.image_gen) else None
+        if it is not None:
+            im = it != -100
+            if bool(im.any()):
+                self._used.add('image_head')
+                ice = F.cross_entropy(self.image_head(x[im]).float(), it[im])
+                total = total + self.cfg.image_loss_coef * ice
+                parts['image_ce'] = ice.detach()
         if getattr(self, '_touch_all', False) and self.cfg.multimodal and self.training:
             total = total + self._touch_unused(x)
         return logits, total, parts
@@ -935,6 +969,11 @@ class MoETransformer(nn.Module):
             extra = extra + self.audio_embed(self._cb_offsets.unsqueeze(0)).float().sum() * 0
         if 'audio_head' not in used:
             extra = extra + self.audio_head(x[:1, :1]).float().sum() * 0
+        if c.image_gen:
+            if 'image_embed' not in used:
+                extra = extra + self.image_embed.weight[:1].float().sum() * 0
+            if 'image_head' not in used:
+                extra = extra + self.image_head(x[:1, :1]).float().sum() * 0
         return extra
 
     @torch.no_grad()
@@ -959,6 +998,48 @@ class MoETransformer(nn.Module):
             ids = torch.cat([ids, torch.full((B, 1), sp['audio_out'], dtype=ids.dtype, device=ids.device)], 1)
             codes = torch.cat([codes, nxt.unsqueeze(1)], 1)
         return torch.stack(frames, 1) if frames else torch.zeros(B, 0, C, dtype=torch.long, device=ids.device)
+
+    @torch.no_grad()
+    def draw(self, ids, cfg_scale=1.0, temperature=1.0, top_k=0, uncond_ids=None, generator=None, media=None):
+        """Write an image: ids must end with the <image_out> marker (prompt text before it). Returns image codes [B, image_grid^2] (raster order, row by row)
+        for the image codec to turn into pixels. Samples with `temperature` and `top_k` (temperature <= 0: greedy, which tends to make flat images).
+        cfg_scale > 1 is classifier-free guidance: logits = uncond + scale * (cond - uncond), where uncond is the same position with the prompt removed
+        (`uncond_ids`, default just the marker); it only helps if the training data had some examples with the prompt left out (see mm_data 'drop_prompt').
+        Recomputes the whole sequence for every token: slow, fine for tests and small images."""
+        if not self.cfg.image_gen:
+            raise ValueError('this model was not built with image_gen')
+        self.eval()
+        sp, B, n = self.cfg.special, ids.shape[0], self.cfg.image_out_tokens
+        if int(ids[0, -1]) != sp['image_out']:
+            raise ValueError('ids must end with the <image_out> marker')
+        if ids.shape[1] + n + 1 > self.cfg.max_seq_len:
+            raise ValueError('prompt + %d image tokens exceed max_seq_len %d' % (n, self.cfg.max_seq_len))
+        uids = uncond_ids if uncond_ids is not None else ids[:, -1:]
+        codes_hist = []
+        def logits_for(seq, hist):
+            ic = torch.full(seq.shape, -1, dtype=torch.long, device=seq.device)
+            if hist:
+                ic[:, seq.shape[1] - len(hist):] = torch.stack(hist, 1)
+            x, _, _ = self.hidden(seq, dict(media or {}, image_codes=ic) if hist else media)
+            return self.image_head(x[:, -1]).float()
+        seq_c, seq_u = ids, uids
+        for _ in range(n):
+            lg = logits_for(seq_c, codes_hist)
+            if cfg_scale != 1.0:
+                lu = logits_for(seq_u, codes_hist)
+                lg = lu + cfg_scale * (lg - lu)
+            if temperature <= 0:
+                nxt = lg.argmax(-1)
+            else:
+                lg = lg / temperature
+                if top_k:
+                    kth = lg.topk(min(top_k, lg.shape[-1]), -1).values[:, -1:]
+                    lg = lg.masked_fill(lg < kth, float('-inf'))
+                nxt = torch.multinomial(lg.softmax(-1), 1, generator=generator)[:, 0]
+            codes_hist.append(nxt)
+            mark = torch.full((B, 1), sp['image_out'], dtype=ids.dtype, device=ids.device)
+            seq_c, seq_u = torch.cat([seq_c, mark], 1), torch.cat([seq_u, mark], 1)
+        return torch.stack(codes_hist, 1)
 
     def expert_params(self):
         return [p for n, p in self.named_parameters() if '.experts.' in n]
