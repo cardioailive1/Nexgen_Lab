@@ -100,4 +100,35 @@ assert.ok(S([{ speaker: 'Alex', text: 'a', attachments: [{ kind: 'image', text: 
   assert.ok(rules('Prove that the sum of two even numbers is even.', 'Obviously the sum is even, hence done.', MP).includes('skipped_justification'));
   assert.ok(rules('What is the capital of France?', 'I can\'t help with that.', P('safety_guardrails')).includes('possible_over_refusal'));
 }
+// Axiom target and system prompt mix
+{
+  const axProfiles = { chat: { systemPrompt: 'You are NexGen, a helpful, precise AI assistant.' } };
+  const many = Array.from({ length: 400 }, (_, i) => ({ id: 'x' + i, profileKey: 'chat', messages: ok('Question number ' + i + '?', 'Answer number ' + i + ' with enough words to pass the length check.') }));
+  const ax = bp.preprocess(many, axProfiles, { valFraction: 0, target: 'axiom', promptMix: { exact: 50, generic: 30, none: 20 } });
+  const bv = ax.stats.byVariant;
+  assert.strictEqual(bv.exact + bv.generic + bv.none, 400);
+  assert.ok(Math.abs(bv.exact - 200) < 40 && Math.abs(bv.generic - 120) < 36 && Math.abs(bv.none - 80) < 32, JSON.stringify(bv));
+  for (const row of ax.train) {
+    if (row.prompt_variant === 'exact') assert.strictEqual(row.system, 'You are Axiom, a helpful, precise AI assistant.');
+    else if (row.prompt_variant === 'generic') assert.strictEqual(row.system, 'You are Axiom, an AI assistant built by Corverxis Technologies.');
+    else assert.strictEqual(row.system, undefined);
+  }
+  assert.ok(ax.train.every(r => !/NexGen/.test(r.system || '')));
+  assert.strictEqual(ax.stats.target, 'axiom');
+  assert.ok(bp.plan(ax.stats, {}).stage && bp.plan(ax.stats, {}).stage.current === 2 && /no Axiom supervised fine-tuning script/.test(bp.plan(ax.stats, {}).stage.note));
+  assert.strictEqual(bp.plan(bp.preprocess(many, axProfiles, {}).stats, {}).stage, null);
+  // same seed, same mix on a rebuild; a different seed changes it
+  const again = bp.preprocess(many, axProfiles, { valFraction: 0, target: 'axiom', promptMix: { exact: 50, generic: 30, none: 20 } });
+  assert.deepStrictEqual(again.train.map(r => r.prompt_variant), ax.train.map(r => r.prompt_variant));
+  assert.notDeepStrictEqual(bp.preprocess(many, axProfiles, { valFraction: 0, seed: 'other', promptMix: { exact: 50, generic: 30, none: 20 } }).train.map(r => r.prompt_variant), ax.train.map(r => r.prompt_variant));
+  // default: every example carries its exact prompt, as before
+  const def = bp.preprocess(many.slice(0, 20), axProfiles, { valFraction: 0 });
+  assert.ok(def.train.every(r => r.prompt_variant === 'exact' && r.system === axProfiles.chat.systemPrompt));
+  // mix cleanup and identity warning
+  assert.deepStrictEqual(bp.normalizeMix({ exact: 1, generic: 1, none: 2 }), { exact: 25, generic: 25, none: 50 });
+  assert.deepStrictEqual(bp.normalizeMix({}), { exact: 100, generic: 0, none: 0 });
+  assert.deepStrictEqual(bp.normalizeMix({ exact: -5, generic: 'x', none: 10 }), { exact: 0, generic: 0, none: 100 });
+  const leak = bp.preprocess([{ id: 'l1', profileKey: 'chat', messages: ok('Who are you?', 'I am NexGen, an assistant built by Corverxis Technologies for you.') }], axProfiles, { valFraction: 0, target: 'axiom' });
+  assert.strictEqual(leak.stats.identityMentions, 1);
+}
 console.log('behavior pipeline tests passed');
