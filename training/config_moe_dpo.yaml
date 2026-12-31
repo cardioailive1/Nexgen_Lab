@@ -1,0 +1,17 @@
+# Axiom stage 4: preference and safety tuning (DPO) on approved pairs from the Behavior Lab. Starts from a FINISHED sft checkpoint.
+# STATUS: tested on CPU with a tiny model only.
+#   python prepare_dpo.py --input axiom-preferences-axiom.jsonl --pretrain-data data/moe_proof --out data/axiom_dpo
+#   python dpo_moe.py --config config_moe_dpo.yaml
+init_from: checkpoints/moe-proof-sft
+data_dir: data/axiom_dpo
+output_dir: checkpoints/moe-proof-dpo
+micro_batch_size: 2        # each pair is two sequences
+grad_accum: 8
+epochs: 1                  # 1-2 epochs; more makes the model drift from the reference
+lr: 0.000005
+beta: 0.1                  # how strongly to stay near the starting model (higher = closer)
+weight_decay: 0.0
+grad_clip: 1.0
+log_every: 5
+save_every: 100
+seed: 1

@@ -24,6 +24,7 @@ import yaml
 
 from moe_model import MoEConfig, MoETransformer, count_params, sync_gradients, shard_dense_weights, clip_global_grad_norm
 from mm_data import collate
+import stages
 
 
 def load_config(path):
@@ -128,12 +129,12 @@ def _local(x):
     return x
 
 
-def save_ckpt(out, step, model, opt, rank, cfg, mc):
+def save_ckpt(out, step, model, opt, rank, cfg, mc, stage_meta=None):
     d = Path(out) / f'step_{step}'
     d.mkdir(parents=True, exist_ok=True)
     torch.save({'model': _local(model.state_dict()), 'opt': _local(opt.state_dict()), 'step': step}, d / f'rank{rank}.pt')
     if rank == 0:
-        json.dump({'step': step, 'model': mc.to_dict(), 'train': {k: v for k, v in cfg.items() if k != 'model'}}, open(d / 'meta.json', 'w'), indent=2)
+        json.dump({'step': step, 'model': mc.to_dict(), 'train': {k: v for k, v in cfg.items() if k != 'model'}, **(stage_meta or {})}, open(d / 'meta.json', 'w'), indent=2)
         (Path(out) / 'latest').write_text(str(step))
 
 
@@ -143,17 +144,22 @@ def v_shape(p, v):
 
 
 @torch.no_grad()
-def load_ckpt(ck, model, opt, device):
-    """Put saved local pieces back; for FSDP-sharded weights and Adam state the pieces are re-wrapped as DTensors."""
+def load_weights(ck, model):
+    """Put saved local weight pieces back (shapes must match exactly; a mismatch is reported by name)."""
     own = dict(model.named_parameters())
+    state = model.state_dict()
     for k, v in ck['model'].items():
         t = own.get(k)
-        if t is None:
-            model.state_dict()[k].copy_(v)               # buffers
-        elif hasattr(t, 'to_local'):
-            t.to_local().copy_(v)
-        else:
-            t.data.copy_(v)
+        dst = state[k] if t is None else (t.to_local() if hasattr(t, 'to_local') else t.data)
+        if tuple(dst.shape) != tuple(v.shape):
+            raise SystemExit(f'checkpoint weight {k} has shape {tuple(v.shape)} but the model has {tuple(dst.shape)}: the model block of the config must match the checkpoint it starts from.')
+        dst.copy_(v)
+
+
+@torch.no_grad()
+def load_ckpt(ck, model, opt, device):
+    """Put saved local pieces back; for FSDP-sharded weights and Adam state the pieces are re-wrapped as DTensors."""
+    load_weights(ck, model)
     sd = ck['opt']
     params = [p for g in opt.param_groups for p in g['params']]
     for i, st in sd['state'].items():
@@ -172,6 +178,8 @@ def main():
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--allow-spec-only', action='store_true', help='start a config marked spec_only (you must have the cluster)')
+    ap.add_argument('--min-base-tokens', type=int, default=stages.DEFAULT_MIN_BASE_TOKENS, help='mid-training needs a pretrained base that saw at least this many tokens')
+    ap.add_argument('--allow-weak-base', action='store_true', help='skip the minimum-token check on the base (pipeline tests only)')
     ap.add_argument('--device', default=None)
     ap.add_argument('--plan-gpus', type=int, default=0, help='with --dry-run: print the memory estimate as if this many GPUs were used')
     a = ap.parse_args()
@@ -228,6 +236,13 @@ def main():
                          'Run the proof config first, or pass --allow-spec-only if you really have the hardware.')
     if a.dry_run:
         return
+    stage = str(cfg.get('stage', 'pretrain'))
+    if stage not in ('pretrain', 'midtrain'):
+        raise SystemExit(f'train_moe_scratch.py runs the "pretrain" and "midtrain" stages; "{stage}" has its own script (sft_moe.py, dpo_moe.py).')
+    init_from = cfg.get('init_from')
+    if stage == 'pretrain' and init_from:
+        raise SystemExit('init_from is for stage: midtrain. Pretraining starts from scratch.')
+    parent_dir, parent_meta = stages.check_parent(stage, init_from, a.min_base_tokens, a.allow_weak_base)
 
     device = a.device or ('cuda' if torch.cuda.is_available() else 'cpu')
     if world > 1:
@@ -250,7 +265,17 @@ def main():
                             lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') and not shard_dense, foreach=False if shard_dense else None)
     out = cfg['output_dir']
     step0 = 0
-    if a.resume and (Path(out) / 'latest').exists():
+    resuming = a.resume and (Path(out) / 'latest').exists()
+    if parent_dir is not None and not resuming:               # mid-training: the pretrained weights, a fresh optimiser and a fresh schedule
+        ck0 = torch.load(parent_dir / f'rank{rank}.pt', map_location=device)
+        missing = set(model.state_dict()) - set(ck0['model'])
+        if missing:
+            raise SystemExit(f'the model block does not match the checkpoint it starts from: {len(missing)} weights are missing, e.g. {sorted(missing)[0]}.')
+        load_weights(ck0, model)
+        del ck0
+        if rank == 0:
+            print(f'mid-training from {parent_dir} ({int(parent_meta["tokens"]):,} tokens seen): weights loaded, optimiser and schedule start fresh')
+    if resuming:
         s = int((Path(out) / 'latest').read_text())
         ck = torch.load(Path(out) / f'step_{s}' / f'rank{rank}.pt', map_location=device)
         load_ckpt(ck, model, opt, device); step0 = ck['step']
@@ -270,6 +295,10 @@ def main():
     Path(out).mkdir(parents=True, exist_ok=True)
     logf = open(Path(out) / 'train_log.jsonl', 'a') if rank == 0 else None
     t0, tok_seen = time.time(), 0
+    tokens_step = micro_bs * accum * seq_len * world
+
+    def stage_meta(step):
+        return stages.child_meta(stage, parent_dir, parent_meta, step, cfg['max_steps'], step * tokens_step)
 
     def reduce_mean(x):
         t = torch.tensor([float(x)], device=device)
@@ -321,8 +350,8 @@ def main():
             if rank == 0:
                 print(json.dumps({'step': step + 1, 'val_ce': round(v, 4), 'val_ppl': round(math.exp(min(v, 20)), 2)}))
         if save_every and (step + 1) % save_every == 0:
-            save_ckpt(out, step + 1, model, opt, rank, cfg, mc)
-    save_ckpt(out, cfg['max_steps'], model, opt, rank, cfg, mc)
+            save_ckpt(out, step + 1, model, opt, rank, cfg, mc, stage_meta(step + 1))
+    save_ckpt(out, cfg['max_steps'], model, opt, rank, cfg, mc, stage_meta(cfg['max_steps']))
     if rank == 0:
         print(f'done. checkpoints in {out}/')
     if world > 1:

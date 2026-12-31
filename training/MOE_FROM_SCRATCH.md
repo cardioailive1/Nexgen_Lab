@@ -165,3 +165,6 @@ Status: **plan only. No data has been downloaded or processed.** The plan is in 
 - Fetching: `python fetch_corpus.py plan|run|status` downloads the text sources on a pod (quota per source, licence gate, record per file, resumable). **Untested against the real servers**: repo ids and file patterns come from memory and the tool stops with a message if a pattern matches nothing. It does not clean or deduplicate, and images, speech, code, maths and Dolma are fetched by hand.
 - Tests: `python -m unittest test_data_plan test_fetch_corpus` (CPU, uses a local mirror). The Lab card numbers are checked against the YAML by that test.
 - Open: share-alike licences (lawyer), own data (owner consent), the voice, a 128k-vocab tokenizer trained on the mix, and a small trial build before the full corpus.
+
+## After pretraining
+The later stages (mid-training, supervised fine-tuning, preference tuning), the chat tokens that must be reserved before pretraining, and the stage guard are in AXIOM_STAGES.md.

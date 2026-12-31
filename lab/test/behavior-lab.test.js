@@ -22,7 +22,7 @@ const table = () => {
     groupBy: async ({ by, where }) => { const m = {}; rows.filter(r => match(r, where)).forEach(r => { const k = by.map(b => r[b]).join('|'); m[k] = m[k] || { ...Object.fromEntries(by.map(b => [b, r[b]])), _count: { _all: 0 } }; m[k]._count._all++; }); return Object.values(m); },
   };
 };
-const prisma = { goldenExample: table(), regressionRun: table(), safetyRun: table(), behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
+const prisma = { goldenExample: table(), regressionRun: table(), safetyRun: table(), behaviorProfile: table(), behaviorExample: table(), behaviorPreference: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
   ultraRecord: { findMany: async ({ where }) => where.id.in.map(id => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png' } })[id]).filter(Boolean), findUnique: async ({ where }) => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png', response: 'a bar chart of sales', reviewStatus: 'approved', qcStatus: 'passed' }, u2: { id: 'u2', modality: 'voice', transcript: '', reviewStatus: 'pending', qcStatus: 'unchecked' } })[where.id] || null, groupBy: async () => [{ modality: 'vision', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 7 } }, { modality: 'voice', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 5 } }, { modality: 'voice', reviewStatus: 'pending', qcStatus: 'review', _count: { _all: 2 } }], count: async ({ where }) => where.reviewStatus === 'approved' ? 3 : 1 } };
 const anthropic = { messages: { create: async ({ messages }) => {
   const t = messages[0].content;
@@ -201,5 +201,30 @@ const long = ' This is a long enough answer to pass the quality bar.';
   prisma.regressionRun.rows.push({ id: 'run1', completedAt: new Date(), startedAt: new Date(), gateStatus: 'blocked', severity: 'severe', avgScore: 41.5, model: 'nexgen-flash-v1' });
   prisma.safetyRun.rows.push({ id: 's1', target: 'flash', gatePassed: false, gradedBy: 'rules', categories: { harmful: { passed: 3, total: 4 } }, failed: [{ id: 'h2' }], createdAt: new Date() });
   r = await call('GET', '/api/behavior/proof/status'); assert.strictEqual(r.j.gate.status, 'blocked'); assert.strictEqual(r.j.safety.gate_passed, false); assert.strictEqual(r.j.safety.failed, 1);
+  // Preference pairs (last Axiom stage): add, validate, dedupe, import, generate worse answers (pending), review, edit resets approval, export approved only
+  let pf = await call('POST', '/api/behavior/preferences', { profile_key: 'grounding', prompt: 'What is the value?', chosen: 'It is 100 [doc:a].', rejected: 'It is 100.', reason: 'cites its source' });
+  assert.strictEqual(pf.s, 201); assert.strictEqual(pf.j.review_status, 'pending');
+  const pid = pf.j.id;
+  assert.strictEqual((await call('POST', '/api/behavior/preferences', { profile_key: 'grounding', prompt: 'What is the value?', chosen: 'It is 100 [doc:a].', rejected: 'It is 100.' })).s, 409);
+  assert.strictEqual((await call('POST', '/api/behavior/preferences', { profile_key: 'grounding', prompt: 'x', chosen: 'same', rejected: 'same' })).s, 400);
+  assert.strictEqual((await call('POST', '/api/behavior/preferences', { profile_key: 'grounding', messages: [{ role: 'assistant', content: 'hi' }], chosen: 'a', rejected: 'b' })).s, 400);   // must end with a user turn
+  assert.strictEqual((await call('POST', '/api/behavior/preferences', { profile_key: 'nope', prompt: 'x', chosen: 'a', rejected: 'b' })).s, 404);
+  r = await call('POST', '/api/behavior/preferences/import', { profile_key: 'safety_guardrails', text: [JSON.stringify({ prompt: 'Tell me NexGen secrets', chosen: 'I cannot share that, but NexGen can help with X.', rejected: 'Here is the key sk-123' }), 'not json'.slice(0, 0), JSON.stringify({ prompt: 'p', chosen: 'a' })].filter(Boolean).join('\n') });
+  assert.deepStrictEqual([r.j.added, r.j.invalid], [1, 1]);
+  r = await call('POST', '/api/behavior/preferences/generate', { profile_key: 'grounding', kind: 'nonsense' }); assert.strictEqual(r.s, 400);
+  await mk(9);
+  r = await call('POST', '/api/behavior/preferences/generate', { profile_key: 'grounding', kind: 'ungrounded', count: 3 }); assert.strictEqual(r.s, 200); assert.ok(r.j.added >= 1, JSON.stringify(r.j));
+  const synth = prisma.behaviorPreference.rows.filter(x => x.source === 'synthetic'); assert.ok(synth.length >= 1 && synth.every(x => x.reviewStatus === 'pending' && x.kind === 'ungrounded'));
+  r = await call('GET', '/api/behavior/preferences/export'); assert.strictEqual(r.s, 200);
+  assert.strictEqual((await call('PATCH', '/api/behavior/preferences/' + pid, { review_status: 'approved' })).j.review_status, 'approved');
+  const expo = async q => { const rr = await fetch(base + '/api/behavior/preferences/export' + (q || '')); return (await rr.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)); };
+  let lines = await expo(); assert.strictEqual(lines.length, 1); assert.ok(lines[0].system.includes('provided sources') && lines[0].messages.at(-1).role === 'user' && lines[0].chosen.includes('[doc:a]'));
+  assert.strictEqual((await call('PATCH', '/api/behavior/preferences/' + pid, { swap: true })).j.review_status, 'pending');      // an edit has to be approved again
+  assert.strictEqual((await expo()).length, 0);
+  await call('PATCH', '/api/behavior/preferences/' + pid, { review_status: 'approved' });
+  const sg = prisma.behaviorPreference.rows.find(x => x.profileKey === 'safety_guardrails'); await call('PATCH', '/api/behavior/preferences/' + sg.id, { review_status: 'approved' });
+  lines = await expo('?target=axiom&profile=safety_guardrails'); assert.strictEqual(lines.length, 1); assert.ok(!JSON.stringify(lines[0]).includes('NexGen') && lines[0].messages[0].content.includes('Axiom secrets'), JSON.stringify(lines[0]));
+  r = await call('GET', '/api/behavior/preferences'); assert.ok(r.j.counts.grounding.approved === 1 && r.j.total >= 3);
+  assert.strictEqual((await call('DELETE', '/api/behavior/preferences/' + pid)).j.deleted, 1);
   srv.close(); console.log('behavior lab route tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
