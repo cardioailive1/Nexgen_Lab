@@ -92,6 +92,9 @@ class MoEConfig:
     activation_checkpointing: bool = False   # recompute each layer in the backward pass: much less activation memory, about 30% more compute
     expert_impl: str = 'loop'                # 'loop': one matmul per expert; 'batched': all local experts in three batched matmuls (padded);
                                              # 'grouped': torch._grouped_mm, no padding (bf16/fp16, sizes multiple of 8; otherwise falls back to 'loop')
+    head_fp8_real: bool = False              # REAL FP8 in the output head(s) (lm_head, audio_head, or the tied embedding used as the head). Off by default: the head sets the final logits
+    tower_fp8_real: bool = False             # REAL FP8 in the from-scratch vision/audio towers (encoder blocks, patch and proj layers); pretrained towers stay as they are
+    router_fp8_real: bool = False            # REAL FP8 in the router. Off by default: a rounding change can flip which experts run (fp8_check.py and the tests count how often)
     attn_fp8_real: bool = False              # REAL FP8 matmuls in the attention projections q/k/v/o (the dense layers of this model); same hardware rules as expert_fp8_real
     fp8_scaling: str = 'dynamic'             # 'dynamic': scale from the current tensor; 'delayed': scale from the last fp8_history maxima (see fp8_linear.DelayedScale)
     fp8_history: int = 16
@@ -376,7 +379,8 @@ class Experts(nn.Module):
 
     def __init__(self, n_local, d, f, fp8=False, fp8_real=False, scaling='dynamic', history=16):
         super().__init__()
-        self.n_local, self.d, self.fp8, self.fp8_real = n_local, d, fp8, fp8_real
+        self.n_local, self.d, self.f, self.fp8, self.fp8_real = n_local, d, f, fp8, fp8_real
+        self.stored = False
         self.scaler = None
         if fp8_real and scaling == 'delayed':
             from fp8_linear import DelayedScale
@@ -385,7 +389,31 @@ class Experts(nn.Module):
         self.w3 = nn.Parameter(torch.empty(n_local, d, f))   # up
         self.w2 = nn.Parameter(torch.empty(n_local, f, d))   # down
 
+    def store_fp8(self):
+        """Keep the expert matrices as FP8 bytes (fp8_store.py): frozen weights, inference only. The per-expert paths dequantise one expert at a time."""
+        from fp8_store import quantize_rows
+        for n in ('w1', 'w3', 'w2'):
+            q, s = quantize_rows(getattr(self, n).data)
+            delattr(self, n)
+            self.register_buffer(n + '_q', q); self.register_buffer(n + '_s', s)
+        self.stored = True
+
+    def _w(self, name, e, dtype):
+        """The matrix of expert `e`; from FP8 storage this dequantises just that expert."""
+        if self.stored:
+            from fp8_store import dequantize_rows
+            return dequantize_rows(getattr(self, name + '_q')[e], getattr(self, name + '_s')[e], dtype)
+        return getattr(self, name)[e].to(dtype)
+
+    def _weights_of(self, e, dtype):
+        """One expert's three matrices, in `dtype`, with the FP8 emulation applied if it is on (one scale per matrix, as in `_weights`)."""
+        ws = tuple(self._w(n, e, dtype) for n in ('w1', 'w3', 'w2'))
+        return tuple(fp8_roundtrip(w) for w in ws) if self.fp8 else ws
+
     def _weights(self, dtype):
+        if self.stored:
+            from fp8_store import dequantize_rows
+            return tuple(dequantize_rows(getattr(self, n + '_q'), getattr(self, n + '_s'), dtype) for n in ('w1', 'w3', 'w2'))
         w1, w3, w2 = self.w1.to(dtype), self.w3.to(dtype), self.w2.to(dtype)
         if self.fp8:
             w1, w3, w2 = (fp8_roundtrip(w, dims=(1, 2)) for w in (w1, w3, w2))      # one scale per expert matrix
@@ -395,19 +423,19 @@ class Experts(nn.Module):
         return fp8_roundtrip(t) if self.fp8 else t
 
     def _grouped_ok(self, xs):
-        return (hasattr(torch, '_grouped_mm') and xs.dtype in (torch.bfloat16, torch.float16) and self.d % 8 == 0 and self.w1.shape[2] % 8 == 0)
+        return (hasattr(torch, '_grouped_mm') and xs.dtype in (torch.bfloat16, torch.float16) and self.d % 8 == 0 and self.f % 8 == 0)
 
     def _real_fp8(self, xs, counts):
         from fp8_linear import check_fp8, fp8_matmul
-        check_fp8(self.d, self.w1.shape[2], xs.device)
+        check_fp8(self.d, self.f, xs.device)
         outs, start = [], 0
         for e, c in enumerate(counts):
             if c == 0:
                 continue
             xe = xs[start:start + c]
             start += c
-            h = F.silu(fp8_matmul(xe, self.w1[e].to(xe.dtype), self.scaler, 3 * e)) * fp8_matmul(xe, self.w3[e].to(xe.dtype), self.scaler, 3 * e + 1)
-            outs.append(fp8_matmul(h, self.w2[e].to(xe.dtype), self.scaler, 3 * e + 2))
+            h = F.silu(fp8_matmul(xe, self._w('w1', e, xe.dtype), self.scaler, 3 * e)) * fp8_matmul(xe, self._w('w3', e, xe.dtype), self.scaler, 3 * e + 1)
+            outs.append(fp8_matmul(h, self._w('w2', e, xe.dtype), self.scaler, 3 * e + 2))
         return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
 
     def forward(self, xs, counts, impl='loop'):
@@ -418,14 +446,14 @@ class Experts(nn.Module):
         if impl == 'grouped' and xs.shape[0] > 0 and self._grouped_ok(xs):
             return self._grouped(xs, counts)
         outs, start = [], 0
-        w1, w3, w2 = self._weights(xs.dtype)
         for e, c in enumerate(counts):
             if c == 0:
                 continue
             xe = self._q(xs[start:start + c])
             start += c
-            h = F.silu(xe @ w1[e]) * (xe @ w3[e])
-            outs.append(self._q(h) @ w2[e])
+            w1, w3, w2 = (self._weights_of(e, xs.dtype))
+            h = F.silu(xe @ w1) * (xe @ w3)
+            outs.append(self._q(h) @ w2)
         return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
 
     def _grouped(self, xs, counts):
@@ -456,11 +484,12 @@ class Experts(nn.Module):
 class EncBlock(nn.Module):
     """A plain (non-causal) transformer block for the eyes and ears: attention + 4x MLP, no biases."""
 
-    def __init__(self, dim, heads, eps):
+    def __init__(self, dim, heads, eps, cfg=None):
         super().__init__()
+        lin = (lambda i, o: make_linear(cfg, i, o, 'tower')) if cfg is not None else (lambda i, o: nn.Linear(i, o, bias=False))
         self.h, self.n1, self.n2 = heads, RMSNorm(dim, eps), RMSNorm(dim, eps)
-        self.qkv, self.o = nn.Linear(dim, 3 * dim, bias=False), nn.Linear(dim, dim, bias=False)
-        self.fc1, self.fc2 = nn.Linear(dim, 4 * dim, bias=False), nn.Linear(4 * dim, dim, bias=False)
+        self.qkv, self.o = lin(dim, 3 * dim), lin(dim, dim)
+        self.fc1, self.fc2 = lin(dim, 4 * dim), lin(4 * dim, dim)
 
     def forward(self, x):
         B, T, D = x.shape
@@ -477,10 +506,10 @@ class VisionEncoder(nn.Module):
         p, vd = cfg.patch_size, cfg.vision_dim
         assert cfg.image_size % p == 0, 'image_size must be a multiple of patch_size'
         self.p = p
-        self.patch = nn.Linear(3 * p * p, vd, bias=False)
+        self.patch = make_linear(cfg, 3 * p * p, vd, 'tower')
         self.pos = nn.Parameter(torch.zeros(cfg.image_tokens, vd))
-        self.blocks = nn.ModuleList([EncBlock(vd, cfg.vision_heads, cfg.rms_eps) for _ in range(cfg.vision_layers)])
-        self.norm, self.proj = RMSNorm(vd, cfg.rms_eps), nn.Linear(vd, cfg.d_model, bias=False)
+        self.blocks = nn.ModuleList([EncBlock(vd, cfg.vision_heads, cfg.rms_eps, cfg) for _ in range(cfg.vision_layers)])
+        self.norm, self.proj = RMSNorm(vd, cfg.rms_eps), make_linear(cfg, vd, cfg.d_model, 'tower')
 
     def forward(self, img):
         N, C, H, W = img.shape
@@ -506,7 +535,7 @@ class PretrainedVision(nn.Module):
             raise ValueError(f'{src} has image_size={hc.image_size}, patch_size={hc.patch_size}, hidden_size={hc.hidden_size}; the config says '
                              f'{cfg.image_size}, {cfg.patch_size}, {cfg.vision_dim} (vision_dim is the tower hidden size). Make them match.')
         self.tower, self.mean, self.std = tower, cfg.vision_mean, cfg.vision_std
-        self.proj = nn.Linear(hc.hidden_size, cfg.d_model, bias=False)
+        self.proj = make_linear(cfg, hc.hidden_size, cfg.d_model, 'tower')
         if cfg.vision_freeze:
             for p in self.tower.parameters():
                 p.requires_grad_(False)
@@ -534,7 +563,7 @@ class PretrainedAudio(nn.Module):
         if (hc.num_mel_bins, hc.d_model) != (cfg.n_mels, cfg.audio_dim):
             raise ValueError(f'{src} has {hc.num_mel_bins} mel bins and hidden size {hc.d_model}; the config says n_mels={cfg.n_mels}, audio_dim={cfg.audio_dim}. Make them match.')
         self.tower, self.pool = enc, cfg.audio_pool
-        self.proj = nn.Linear(hc.d_model, cfg.d_model, bias=False)
+        self.proj = make_linear(cfg, hc.d_model, cfg.d_model, 'tower')
         if cfg.audio_freeze:
             for p in self.tower.parameters():
                 p.requires_grad_(False)
@@ -566,8 +595,8 @@ class AudioEncoder(nn.Module):
         ad = cfg.audio_dim
         self.conv1 = nn.Conv1d(cfg.n_mels, ad, 3, stride=2, padding=1, bias=False)
         self.conv2 = nn.Conv1d(ad, ad, 3, stride=2, padding=1, bias=False)
-        self.blocks = nn.ModuleList([EncBlock(ad, cfg.audio_heads, cfg.rms_eps) for _ in range(cfg.audio_layers)])
-        self.norm, self.proj = RMSNorm(ad, cfg.rms_eps), nn.Linear(ad, cfg.d_model, bias=False)
+        self.blocks = nn.ModuleList([EncBlock(ad, cfg.audio_heads, cfg.rms_eps, cfg) for _ in range(cfg.audio_layers)])
+        self.norm, self.proj = RMSNorm(ad, cfg.rms_eps), make_linear(cfg, ad, cfg.d_model, 'tower')
 
     def forward(self, mel):
         x = F.gelu(self.conv2(F.gelu(self.conv1(mel)))).transpose(1, 2)
@@ -634,7 +663,7 @@ class MoELayer(nn.Module):
         self.cfg, self.E, self.k = cfg, cfg.n_experts, cfg.top_k
         self.ep_size, self.ep_rank, self.ep_group = ep_size, ep_rank, ep_group
         self.e_local = cfg.n_experts // ep_size
-        self.router = nn.Linear(cfg.d_model, cfg.n_experts, bias=False)
+        self.router = make_linear(cfg, cfg.d_model, cfg.n_experts, 'router')
         self.experts = Experts(self.e_local, cfg.d_model, cfg.expert_dim, fp8=cfg.expert_fp8, fp8_real=cfg.expert_fp8_real, scaling=cfg.fp8_scaling, history=cfg.fp8_history)
         self.last_load = None       # tokens per expert in the last forward (this rank's routing), for monitoring
 
@@ -713,7 +742,7 @@ class MoETransformer(nn.Module):
         self.blocks = nn.ModuleList([Block(cfg, ep_size, ep_rank, ep_group, i) for i in range(lo, hi)])
         last = hi == cfg.n_layers
         self.norm = RMSNorm(cfg.d_model, cfg.rms_eps) if last else None
-        self.lm_head = None if (cfg.tie_embeddings or not last) else nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
+        self.lm_head = None if (cfg.tie_embeddings or not last) else make_linear(cfg, cfg.d_model, cfg.vocab_size, 'head')
         self.ep_size, self.ep_rank = ep_size, ep_rank
         self._rope = {}
         if cfg.multimodal:
@@ -721,7 +750,7 @@ class MoETransformer(nn.Module):
             self.vision = None if cfg.vision_encoder else VisionEncoder(cfg)
             self.audio_in = None if cfg.audio_encoder else AudioEncoder(cfg)
             self.audio_embed = nn.Embedding(C * K, cfg.d_model)                      # one table, codebook c uses rows c*K .. c*K+K-1
-            self.audio_head = nn.Linear(cfg.d_model, C * K, bias=False)               # one K-way head per codebook, side by side
+            self.audio_head = make_linear(cfg, cfg.d_model, C * K, 'head')               # one K-way head per codebook, side by side
             self.register_buffer('_cb_offsets', torch.arange(C) * K, persistent=False)
         self.apply(self._init)
         if cfg.multimodal:                                  # pretrained towers are created AFTER the random init so it cannot overwrite them
@@ -803,12 +832,20 @@ class MoETransformer(nn.Module):
             aux, z = aux + a, z + zz
         return self.norm(x), aux, z
 
+    def _logits(self, x):
+        if self.lm_head is not None:
+            return self.lm_head(x)
+        if self.cfg.head_fp8_real:                                    # tied embedding as the head, multiplied in FP8
+            from fp8_linear import fp8_matmul
+            return fp8_matmul(x.reshape(-1, x.shape[-1]), self.embed.weight.t().to(x.dtype)).reshape(*x.shape[:-1], -1)
+        return F.linear(x, self.embed.weight)
+
     def forward(self, ids, targets=None, media=None):
         """ids [B,T] text ids with placeholders; targets [B,T] next-token ids (-100 = no loss);
         media (optional dict): images [N,3,H,W], mels [N,n_mels,frames], audio_codes [B,T,C] (-1 where the position is not a speech
         frame), audio_targets [B,T,C] (-100 where the next position is not a speech frame)."""
         x, aux, z = self.hidden(ids, media)
-        logits = F.linear(x, self.embed.weight) if self.lm_head is None else self.lm_head(x)
+        logits = self._logits(x)
         if targets is None:
             return logits
         if bool((targets != -100).any()):
@@ -862,7 +899,7 @@ class MoETransformer(nn.Module):
             h = x[:, -1]
             nxt = self.audio_head(h).view(B, C, self.cfg.audio_codebook_size).argmax(-1)     # next frame's codes
             if stop_at_end and B == 1:
-                lg = F.linear(h, self.embed.weight) if self.lm_head is None else self.lm_head(h)
+                lg = self._logits(h)
                 if int(lg.argmax(-1)) == sp['audio_end']:                  # the model chose to stop talking
                     break
             frames.append(nxt)

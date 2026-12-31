@@ -128,16 +128,16 @@ class Fp8Linear(torch.nn.Linear):
         return y.reshape(*shp[:-1], self.out_features)
 
 
-def make_linear(cfg, i, o):
-    """The projection layer for attention: FP8 if the config asks for it, a normal nn.Linear otherwise."""
-    if getattr(cfg, 'attn_fp8_real', False):
+def make_linear(cfg, i, o, part='attn'):
+    """A projection layer: FP8 if the config switch for this `part` ('attn', 'head', 'tower', 'router') is on, a normal nn.Linear otherwise."""
+    if getattr(cfg, part + '_fp8_real', False):
         return Fp8Linear(i, o, cfg.fp8_scaling, cfg.fp8_history)
     return torch.nn.Linear(i, o, bias=False)
 
 
 def check_model_fp8(mc, device):
     """Called by the training scripts at start: refuse clearly if the enabled FP8 features cannot run on this device or with these sizes."""
-    if not (mc.expert_fp8_real or mc.attn_fp8_real):
+    if not (mc.expert_fp8_real or mc.attn_fp8_real or mc.head_fp8_real or mc.tower_fp8_real or mc.router_fp8_real):
         return
     dims = []
     if mc.expert_fp8_real:
@@ -149,6 +149,18 @@ def check_model_fp8(mc, device):
             dims += [('kv_lora_rank', mc.kv_lora_rank), ('mla_rope_dim', mc.mla_rope_dim), ('n_heads*(head_dim+mla_rope_dim)', mc.n_heads * (hd + mc.mla_rope_dim))]
         else:
             dims += [('n_kv_heads*head_dim', mc.n_kv_heads * hd)]
+    if mc.head_fp8_real:
+        dims += [('d_model', mc.d_model), ('vocab_size', mc.vocab_size)]
+        if mc.multimodal:
+            dims += [('audio_codebooks*audio_codebook_size', mc.audio_codebooks * mc.audio_codebook_size)]
+    if mc.router_fp8_real:
+        dims += [('d_model', mc.d_model), ('n_experts', mc.n_experts)]
+    if mc.tower_fp8_real and mc.multimodal:
+        p = mc.patch_size
+        if not mc.vision_encoder:
+            dims += [('3*patch_size^2', 3 * p * p), ('vision_dim', mc.vision_dim), ('d_model', mc.d_model)]
+        if not mc.audio_encoder:
+            dims += [('audio_dim', mc.audio_dim), ('d_model', mc.d_model)]
     bad = sorted({'%s=%d' % (n, v) for n, v in dims if v % 16})
     if not fp8_available(device):
         check_fp8(16, 16, device)                                      # raises the standard "needs compute capability 8.9" message

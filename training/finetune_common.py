@@ -31,6 +31,8 @@ def setup(device_arg=None):
 def load_parent(parent_dir, parent_meta, world, rank, device, seed=1, trainable=True):
     """Model with the parent's own config and weights. The parent must have been written by the same number of processes."""
     mc = MoEConfig.from_dict(parent_meta['model'])
+    from fp8_linear import check_model_fp8
+    check_model_fp8(mc, device)                                       # the FP8 switches come from the parent's config: refuse clearly if this device cannot run them
     if mc.n_experts % world:
         raise SystemExit(f'n_experts ({mc.n_experts}) must divide evenly by the number of processes ({world}).')
     f = Path(parent_dir) / f'rank{rank}.pt'
@@ -53,8 +55,14 @@ def load_parent(parent_dir, parent_meta, world, rank, device, seed=1, trainable=
 def make_optimizer(model, cfg, device):
     decay = [p for p in model.parameters() if p.dim() >= 2 and p.requires_grad]
     nodecay = [p for p in model.parameters() if p.dim() < 2 and p.requires_grad]
-    return torch.optim.AdamW([{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.0)}, {'params': nodecay, 'weight_decay': 0.0}],
-                             lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') or None)
+    groups = [{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.0)}, {'params': nodecay, 'weight_decay': 0.0}]
+    kind = cfg.get('optimizer', 'adamw')
+    if kind == 'adamw_fp8':                                            # EXPERIMENTAL: Adam moments stored in FP8, see fp8_optim.py
+        from fp8_optim import Fp8AdamW
+        return Fp8AdamW(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), seed=int(cfg.get('seed', 1)) + 31 * int(os.environ.get('RANK', 0)))
+    if kind != 'adamw':
+        raise SystemExit("optimizer must be 'adamw' or 'adamw_fp8'")
+    return torch.optim.AdamW(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') or None)
 
 
 def pad_batch(rows, pad_id, device):
