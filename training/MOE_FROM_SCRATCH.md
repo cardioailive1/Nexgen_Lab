@@ -105,8 +105,10 @@ Not measured yet: multi-GPU runs (expert parallelism and FSDP over NCCL), the mu
 - **Most of a real run.** One A100 has run the text-only proof model for 30 steps with every speed switch (table above). Still untried on GPUs: several GPUs at once (NCCL, expert parallelism, FSDP), the multimodal config, real data and long runs. `GPU_RUNBOOK.md` is the order to try things in.
 - **Pretrained encoder weights.** Real Mimi weights HAVE been checked (22 Dec 2026, RunPod pod, `check_codec.py`): a 20 s speech clip gave 250 frames x 8 codes, decoded to 20 s of clear audio, loudness correlation 0.99. The SigLIP/Whisper wrappers have only run with tiny random towers. How well the MODEL speaks is still unknown: it has not been trained on a GPU.
 - **The corpus.** About 10T tokens of cleaned, licensed text, images and speech for the target; the tokeniser is the easy part.
-- **Context parallelism** (one very long sequence split across GPUs). Train short first, then continue with a larger `rope_theta` and longer `seq_len`.
-- **Fused expert kernels, a KV cache for generation, FP8, pipeline parallelism, fault-tolerant checkpoints, images at native resolution** (images are squashed to a square), **audio from video files**.
+- **Context parallelism on a GPU cluster.** It is wired into the loop (`cp_size`) and CPU-tested; never run on GPUs. Train short first, then continue with a larger `rope_theta` and longer `seq_len` (mid-training, see AXIOM_STAGES.md).
+- **Fault tolerance is written, not proven on a cluster:** atomic checkpoints with a COMPLETE marker, resume from the newest complete one, `keep_checkpoints`, clean stop on SIGTERM, skipping non-finite steps, `run_with_restart.sh` (CPU-tested). It cannot resume on a different number of GPUs.
+- **Still missing:** fused expert kernels, a KV cache for generation, FP8, pipeline parallelism, images at native resolution (images are squashed to a square), audio from video files.
+- **The order to climb in, with pass/fail gates at every rung:** SCALE_LADDER.md.
 
 ## Honest size of the target design (planner estimates)
 
