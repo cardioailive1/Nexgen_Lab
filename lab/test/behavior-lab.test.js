@@ -22,7 +22,7 @@ const table = () => {
     groupBy: async ({ by, where }) => { const m = {}; rows.filter(r => match(r, where)).forEach(r => { const k = by.map(b => r[b]).join('|'); m[k] = m[k] || { ...Object.fromEntries(by.map(b => [b, r[b]])), _count: { _all: 0 } }; m[k]._count._all++; }); return Object.values(m); },
   };
 };
-const prisma = { goldenExample: table(), regressionRun: table(), safetyRun: table(), behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
+const prisma = { goldenExample: table(), regressionRun: table(), regressionResult: table(), safetyRun: table(), behaviorProfile: table(), behaviorExample: table(), behaviorDataset: table(), job: table(), record: table(), behaviorPlan: table(),
   ultraRecord: { findMany: async ({ where }) => where.id.in.map(id => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png' } })[id]).filter(Boolean), findUnique: async ({ where }) => ({ u1: { id: 'u1', modality: 'vision', storageKey: 'u1.png', originalName: 'chart.png', response: 'a bar chart of sales', reviewStatus: 'approved', qcStatus: 'passed' }, u2: { id: 'u2', modality: 'voice', transcript: '', reviewStatus: 'pending', qcStatus: 'unchecked' } })[where.id] || null, groupBy: async () => [{ modality: 'vision', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 7 } }, { modality: 'voice', reviewStatus: 'approved', qcStatus: 'passed', _count: { _all: 5 } }, { modality: 'voice', reviewStatus: 'pending', qcStatus: 'review', _count: { _all: 2 } }], count: async ({ where }) => where.reviewStatus === 'approved' ? 3 : 1 } };
 const anthropic = { messages: { create: async ({ messages }) => {
   const t = messages[0].content;
@@ -103,6 +103,11 @@ const long = ' This is a long enough answer to pass the quality bar.';
   assert.strictEqual(job.datasetFormat, 'jsonl'); assert.strictEqual(job.domainsIncluded[0], 'behavior:' + ds); assert.strictEqual(job.recordCount, 2);
   assert.strictEqual((await call('POST', `/api/behavior/datasets/${ds}/train`, { tier: 'flash' })).s, 409);
   assert.strictEqual((await call('DELETE', `/api/behavior/datasets/${ds}`)).s, 409);
+  // Axiom target: generic prompt, Axiom identity, no LoRA job
+  r = await call('POST', '/api/behavior/preprocess', { options: { val_fraction: 0, target: 'axiom', prompt_mix: { exact: 0, generic: 100, none: 0 } } });
+  assert.strictEqual(r.s, 200); assert.strictEqual(r.j.sample[0].system, 'You are Axiom, an AI assistant built by Corverxis Technologies.'); assert.strictEqual(r.j.stats.byVariant.generic, 2); assert.ok(r.j.plan.stage && r.j.plan.stage.order.length === 4);
+  r = await call('POST', '/api/behavior/datasets', { name: 'axiom', options: { val_fraction: 0, target: 'axiom' } }); assert.strictEqual(r.s, 201); assert.strictEqual(r.j.options.target, 'axiom');
+  r = await call('POST', `/api/behavior/datasets/${r.j.id}/train`, { tier: 'flash' }); assert.strictEqual(r.s, 400); assert.ok(/Axiom/.test(r.j.error));
 
   // profile CRUD
   assert.strictEqual((await call('POST', '/api/behavior/profiles', { key: 'Bad Key', name: 'x', system_prompt: 'y' })).s, 400);
@@ -198,6 +203,14 @@ const long = ' This is a long enough answer to pass the quality bar.';
   r = await call('GET', '/api/behavior/examples?profile=grounding&review=held_out'); assert.strictEqual(r.j.total, 3);
   r = await call('POST', '/api/behavior/proof/release', { key: 'grounding' }); assert.strictEqual(r.j.released, 3); assert.strictEqual(prisma.goldenExample.rows.length, 0);
   assert.strictEqual(prisma.behaviorExample.rows.filter(e => e.profileKey === 'grounding' && e.reviewStatus === 'approved').length, 6);
+  r = await call('POST', '/api/behavior/proof/holdout', { key: 'grounding', count: 2, variants: true }); assert.strictEqual(r.j.held_out, 2); assert.strictEqual(r.j.tests_per_example, 3);
+  assert.deepStrictEqual(prisma.goldenExample.rows.map(g => g.tags[2]).sort(), ['prompt:exact', 'prompt:exact', 'prompt:generic', 'prompt:generic', 'prompt:none', 'prompt:none']);
+  assert.ok(prisma.goldenExample.rows.filter(g => g.tags[2] === 'prompt:none').every(g => g.systemPrompt === '') && prisma.goldenExample.rows.filter(g => g.tags[2] === 'prompt:generic').every(g => /Corverxis/.test(g.systemPrompt)));
+  prisma.regressionRun.rows.push({ id: 'run2', completedAt: new Date(), startedAt: new Date(Date.now() + 1000), gateStatus: 'passed', severity: 'none', avgScore: 80, model: 'm' });
+  prisma.goldenExample.rows.forEach((g, i) => prisma.regressionResult.rows.push({ id: 'rr' + i, runId: 'run2', goldenExampleId: g.id, score: g.tags[2] === 'prompt:none' ? 40 : 90 }));
+  r = await call('GET', '/api/behavior/proof/status'); assert.deepStrictEqual(r.j.variant_scores, { exact: { avg_score: 90, tests: 2 }, generic: { avg_score: 90, tests: 2 }, none: { avg_score: 40, tests: 2 } });
+  await call('POST', '/api/behavior/proof/release', { key: 'grounding' }); assert.strictEqual(prisma.goldenExample.rows.length, 0);
+  prisma.regressionRun.rows.length = 0; prisma.regressionResult.rows.length = 0;
   prisma.regressionRun.rows.push({ id: 'run1', completedAt: new Date(), startedAt: new Date(), gateStatus: 'blocked', severity: 'severe', avgScore: 41.5, model: 'nexgen-flash-v1' });
   prisma.safetyRun.rows.push({ id: 's1', target: 'flash', gatePassed: false, gradedBy: 'rules', categories: { harmful: { passed: 3, total: 4 } }, failed: [{ id: 'h2' }], createdAt: new Date() });
   r = await call('GET', '/api/behavior/proof/status'); assert.strictEqual(r.j.gate.status, 'blocked'); assert.strictEqual(r.j.safety.gate_passed, false); assert.strictEqual(r.j.safety.failed, 1);
