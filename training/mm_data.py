@@ -6,6 +6,8 @@ An example is an ordered list of segments:
   {'kind': 'video',     'frames': [uint8 [3, H, W], ...]}  a clip as frames in time order: each frame is read like an image (the model sees them one after another)
   {'kind': 'audio_in',  'mel': float32 [n_mels, frames]}   one speech clip heard by the model (becomes audio_tokens(frames) placeholders)
   {'kind': 'audio_out', 'codes': int64 [frames, C], 'loss': bool}   speech the model says, as codec codes (<audio_out>, frames, </audio_out>)
+  {'kind': 'image_out', 'codes': int64 [image_grid^2] (or [grid, grid]), 'loss': bool}   a picture the model draws, as image-codec codes in raster order
+                                                    (<image_out>, one position per code, </image_out>); needs image_gen. Put the text prompt BEFORE it.
 
 `build_example` turns that into token ids, next-token targets and the media tensors; `collate` pads a list of examples into one batch.
 """
@@ -19,8 +21,8 @@ from moe_model import MoEConfig
 
 def build_example(segments, cfg: MoEConfig) -> dict:
     sp = cfg.special
-    ids, kind, loss = [], [], []                  # kind: 't' text, 'i' image, 'a' audio_in, 'f' speech frame
-    images, mels, frame_codes = [], [], {}
+    ids, kind, loss = [], [], []                  # kind: 't' text, 'i' image, 'a' audio_in, 'f' speech frame, 'g' drawn-image token
+    images, mels, frame_codes, draw_codes = [], [], {}, {}
     expanded = []
     for seg in segments:
         if seg['kind'] == 'video':
@@ -33,7 +35,7 @@ def build_example(segments, cfg: MoEConfig) -> dict:
         k = seg['kind']
         if k == 'text':
             for t in seg['ids']:
-                if t >= sp['image']:
+                if t >= min(sp.values()):
                     raise ValueError('text id collides with the reserved media ids')
             ids += list(seg['ids']); kind += ['t'] * len(seg['ids']); loss += [bool(seg.get('loss'))] * len(seg['ids'])
         elif k == 'image':
@@ -52,12 +54,25 @@ def build_example(segments, cfg: MoEConfig) -> dict:
                 frame_codes[len(ids)] = row
                 ids.append(sp['audio_out']); kind.append('f'); loss.append(lf)                   # placeholder id; its input is the code frame
             ids.append(sp['audio_end']); kind.append('t'); loss.append(lf)                       # end marker
+        elif k == 'image_out':
+            if not cfg.image_gen:
+                raise ValueError('an image_out segment needs image_gen: true in the model config')
+            codes = np.asarray(seg['codes'], dtype=np.int64).reshape(-1)
+            if len(codes) != cfg.image_out_tokens or codes.max() >= cfg.image_codebook_size or codes.min() < 0:
+                raise ValueError(f'image codes must be {cfg.image_out_tokens} values (a {cfg.image_grid} x {cfg.image_grid} grid) below {cfg.image_codebook_size}')
+            lf = bool(seg.get('loss', True))
+            ids.append(sp['image_out']); kind.append('t'); loss.append(lf)                       # start marker (a text-vocabulary token)
+            for c in codes:
+                draw_codes[len(ids)] = int(c)
+                ids.append(sp['image_out']); kind.append('g'); loss.append(lf)                   # placeholder id; its input is the image code
+            ids.append(sp['image_end']); kind.append('t'); loss.append(lf)                       # end marker
         else:
             raise ValueError('unknown segment kind ' + str(k))
     T, C = len(ids), cfg.audio_codebooks
     targets = [-100] * T
     atargets = np.full((T, C), -100, dtype=np.int64)
     acodes = np.full((T, C), -1, dtype=np.int64)
+    icodes, itargets = np.full(T, -1, dtype=np.int64), np.full(T, -100, dtype=np.int64)
     for p in range(T - 1):
         q = p + 1
         if loss[q] and kind[q] == 't':
@@ -65,9 +80,14 @@ def build_example(segments, cfg: MoEConfig) -> dict:
         elif loss[q] and kind[q] == 'f':
             atargets[p] = frame_codes[q]
             targets[p] = ids[q]                     # the text head learns 'another speech frame follows' (id <audio_out>); the end marker says 'stop'
+        elif loss[q] and kind[q] == 'g':
+            itargets[p] = draw_codes[q]
+            targets[p] = ids[q]                     # likewise: id <image_out> = 'another image token follows', </image_out> = 'the picture is done'
     for p, row in frame_codes.items():
         acodes[p] = row
-    return {'ids': np.asarray(ids, dtype=np.int64), 'targets': np.asarray(targets, dtype=np.int64), 'audio_codes': acodes, 'audio_targets': atargets,
+    for p, c in draw_codes.items():
+        icodes[p] = c
+    return {'ids': np.asarray(ids, dtype=np.int64), 'targets': np.asarray(targets, dtype=np.int64), 'audio_codes': acodes, 'audio_targets': atargets, 'image_codes': icodes, 'image_targets': itargets,
             'images': images, 'mels': mels}
 
 
@@ -76,9 +96,12 @@ def collate(examples, cfg: MoEConfig, device='cpu'):
     B, C = len(examples), cfg.audio_codebooks
     ids = np.zeros((B, T), dtype=np.int64); tg = np.full((B, T), -100, dtype=np.int64)
     ac = np.full((B, T, C), -1, dtype=np.int64); at = np.full((B, T, C), -100, dtype=np.int64)
+    ic = np.full((B, T), -1, dtype=np.int64); it = np.full((B, T), -100, dtype=np.int64)
     for i, e in enumerate(examples):
         n = len(e['ids'])
         ids[i, :n], tg[i, :n], ac[i, :n], at[i, :n] = e['ids'], e['targets'], e['audio_codes'], e['audio_targets']
+        if 'image_codes' in e:                              # examples saved before image generation existed do not have these
+            ic[i, :n], it[i, :n] = e['image_codes'], e['image_targets']
     media = {}
     imgs = [a for e in examples for a in e['images']]
     mels = [m for e in examples for m in e['mels']]
@@ -92,4 +115,7 @@ def collate(examples, cfg: MoEConfig, device='cpu'):
     if (ac[..., 0] >= 0).any():
         media['audio_codes'] = torch.from_numpy(ac).to(device)
         media['audio_targets'] = torch.from_numpy(at).to(device)
+    if (ic >= 0).any():
+        media['image_codes'] = torch.from_numpy(ic).to(device)
+        media['image_targets'] = torch.from_numpy(it).to(device)
     return torch.from_numpy(ids).to(device), torch.from_numpy(tg).to(device), media

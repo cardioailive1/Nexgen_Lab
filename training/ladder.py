@@ -46,7 +46,7 @@ RUNGS = [
 ]
 BY = {r['name']: r for r in RUNGS}
 CPU_TESTS = ['test_moe_model', 'test_moe_scale', 'test_train_moe_scratch', 'test_fault_tolerance', 'test_stages_pipeline', 'test_long_context_attention',
-             'test_moe_multimodal', 'test_moe_pretrained', 'test_prepare_sharded', 'test_pipeline_moe', 'test_train_pipeline', 'test_expert_kernels', 'test_fp8_linear', 'test_fp8_full', 'test_fp8_rest', 'test_kv_cache', 'test_fp8_kernels', 'test_fp8_towers', 'test_fp8_master', 'test_clean_corpus', 'test_ladder']
+             'test_moe_multimodal', 'test_moe_pretrained', 'test_prepare_sharded', 'test_pipeline_moe', 'test_train_pipeline', 'test_expert_kernels', 'test_fp8_linear', 'test_fp8_full', 'test_fp8_rest', 'test_kv_cache', 'test_fp8_kernels', 'test_fp8_towers', 'test_fp8_master', 'test_image_gen', 'test_clean_corpus', 'test_ladder']
 
 
 def read_log(out):

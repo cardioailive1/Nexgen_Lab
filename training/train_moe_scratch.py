@@ -124,6 +124,10 @@ class MMExamples:
         for k_data, k_model in (('image_size', 'image_size'), ('patch_size', 'patch_size'), ('n_mels', 'n_mels'), ('audio_codebooks', 'audio_codebooks'), ('audio_codebook_size', 'audio_codebook_size')):
             if meta[k_data] != getattr(mc, k_model):
                 raise SystemExit(f'{d}/meta.json has {k_data}={meta[k_data]} but the model has {getattr(mc, k_model)}. Make them match.')
+        if mc.image_gen or meta.get('image_gen'):
+            for k in ('image_gen', 'image_grid', 'image_codebook_size'):
+                if meta.get(k, False if k == 'image_gen' else None) != getattr(mc, k):
+                    raise SystemExit(f'{d}/meta.json has {k}={meta.get(k)} but the model has {getattr(mc, k)}. Make them match (prepare_multimodal.py --image-pairs sets them).')
         p = Path(d) / f'{split}.pt'
         self.items = torch.load(p, weights_only=False) if p.exists() else []
         if not self.items:
@@ -303,6 +307,8 @@ def main():
         if mc.multimodal:
             print(f"  eyes (vision) {c['vision'] / 1e6:.1f}M, ears (audio in) {c['audio_in'] / 1e6:.1f}M, voice (audio out) {c['audio_out'] / 1e6:.1f}M parameters; "
                   f"{mc.image_tokens} tokens per image, {mc.audio_codebooks} audio codes per speech frame")
+            if mc.image_gen:
+                print(f"  drawing (image out) {c['image_out'] / 1e6:.2f}M parameters; {mc.image_out_tokens} image codes of {mc.image_codebook_size} values per picture")
         print(f"switches: activation_checkpointing={mc.activation_checkpointing}, expert_impl={mc.expert_impl}, expert_fp8_real={mc.expert_fp8_real}, expert_fp8_emulated={mc.expert_fp8}, shard_dense={shard_dense}")
         print(f"each of {world} GPU(s) holds {mem['held_params'] / 1e9:.3f}B parameters; rough memory {mem['states_gb']:.1f} GB for weights, gradients and Adam "
               f"+ about {mem['activations_gb']:.1f} GB activations (estimate)")
@@ -442,7 +448,7 @@ def main():
         for gp in opt.param_groups:
             gp['lr'] = lr_at(step, cfg)
         acc = {'ce': 0.0, 'aux': 0.0, 'z': 0.0}
-        a_sum, a_n = 0.0, 0
+        a_sum, a_n, i_sum, i_n = 0.0, 0, 0.0, 0
         for _ in range(accum):
             x, y, media = train.batch(micro_bs, device)
             x, y = piece(x, y)
@@ -453,6 +459,8 @@ def main():
                 acc[k] += float(parts[k]) / accum
             if 'audio_ce' in parts:                       # only batches that contain speech to be spoken have a speech loss
                 a_sum, a_n = a_sum + float(parts['audio_ce']), a_n + 1
+            if 'image_ce' in parts:                       # likewise for drawing: only batches with a picture to draw
+                i_sum, i_n = i_sum + float(parts['image_ce']), i_n + 1
             tok_seen += x.numel() * world
         sync_gradients(model, world, dense_sharded=shard_dense)
         gn = clip_global_grad_norm(model, cfg.get('grad_clip', 1.0), world)
@@ -468,7 +476,7 @@ def main():
             bad_run = 0
             opt.step(); opt.zero_grad(set_to_none=True)
         if (step + 1) % log_every == 0 or step + 1 == cfg['max_steps']:
-            row = {'step': step + 1, 'ce': round(reduce_mean(acc['ce']), 4), **({'audio_ce': speech_loss(a_sum, a_n)} if mc.multimodal else {}), 'aux': round(reduce_mean(acc['aux']), 4), 'z': round(reduce_mean(acc['z']), 4),
+            row = {'step': step + 1, 'ce': round(reduce_mean(acc['ce']), 4), **({'audio_ce': speech_loss(a_sum, a_n)} if mc.multimodal else {}), **({'image_ce': speech_loss(i_sum, i_n)} if mc.image_gen else {}), 'aux': round(reduce_mean(acc['aux']), 4), 'z': round(reduce_mean(acc['z']), 4),
                    'lr': round(opt.param_groups[0]['lr'], 7), 'grad_norm': round(float(gn), 3),
                    'busiest_expert_x': round(max(model.load_stats()), 2), 'tokens_per_s': int(tok_seen / max(1e-9, time.time() - t0)), 'skipped_steps': skipped,
                    **({'max_mem_gb': round(torch.cuda.max_memory_allocated() / 1e9, 2)} if device.startswith('cuda') else {})}

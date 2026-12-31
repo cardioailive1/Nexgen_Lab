@@ -11,6 +11,9 @@ Inputs
                    spoken reply as audio-codec codes, shape [frames, codebooks]. Make the codes with encode_speech_pairs.py
                    (Mimi codec by default, CC-BY 4.0, 8 x 2048 codes; or any codec you have checked the licence of) and match
                    audio_codebooks / audio_codebook_size in the config. Without this input the model hears and sees but is not taught to speak.
+  --image-pairs    optional .jsonl of {"prompt": "what to draw", "codes": "path/to/codes.npy"} where the .npy holds the picture as image-codec codes (image_grid^2 values
+                   in raster order). Make them with encode_image_pairs.py and match --image-grid / --image-codebook-size. This teaches the model to DRAW (image_gen).
+                   --image-prompt-drop P leaves the prompt out of that fraction of the examples, which is what makes classifier-free guidance work when drawing.
 Output: <out>/train.pt, <out>/val.pt (lists of examples), <out>/meta.json. Proof scale: everything is held in memory.
 Only data you have the right to train on belongs here; the Behavior Lab only exports examples you approved.
 """
@@ -95,7 +98,8 @@ def load_video(path, size, fps, max_frames):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--export'); ap.add_argument('--text'); ap.add_argument('--speech-pairs')
+    ap.add_argument('--export'); ap.add_argument('--text'); ap.add_argument('--speech-pairs'); ap.add_argument('--image-pairs')
+    ap.add_argument('--image-grid', type=int, default=16); ap.add_argument('--image-codebook-size', type=int, default=1024); ap.add_argument('--image-prompt-drop', type=float, default=0.1)
     ap.add_argument('--out', required=True); ap.add_argument('--tokenizer', default='byte')
     ap.add_argument('--image-size', type=int, default=64); ap.add_argument('--patch-size', type=int, default=8)
     ap.add_argument('--n-mels', type=int, default=80); ap.add_argument('--audio-frames', type=int, default=400)
@@ -103,14 +107,15 @@ def main():
     ap.add_argument('--video-fps', type=float, default=1.0); ap.add_argument('--max-video-frames', type=int, default=8)
     ap.add_argument('--max-len', type=int, default=1024); ap.add_argument('--val-fraction', type=float, default=0.05); ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
-    if not (a.export or a.text or a.speech_pairs):
-        raise SystemExit('Give at least one of --export, --text, --speech-pairs.')
+    if not (a.export or a.text or a.speech_pairs or a.image_pairs):
+        raise SystemExit('Give at least one of --export, --text, --speech-pairs, --image-pairs.')
 
     text_vocab, enc = make_encoder(a.tokenizer)
-    cfg = MoEConfig(vocab_size=text_vocab + 4, multimodal=True, image_size=a.image_size, patch_size=a.patch_size, n_mels=a.n_mels,
+    n_res = 6 if a.image_pairs else 4                          # reserved ids: the four media ids, plus <image_out> and </image_out> when the model draws
+    cfg = MoEConfig(vocab_size=text_vocab + n_res, multimodal=True, image_gen=bool(a.image_pairs), image_grid=a.image_grid, image_codebook_size=a.image_codebook_size, image_size=a.image_size, patch_size=a.patch_size, n_mels=a.n_mels,
                     audio_codebooks=a.audio_codebooks, audio_codebook_size=a.audio_codebook_size, d_model=64, n_heads=4, n_kv_heads=2, n_experts=2, top_k=1, expert_dim=8)
     eos = enc('')[-1]                                         # the end-of-document token the tokenizer adds
-    stats = {'examples': 0, 'images': 0, 'videos': 0, 'video_frames': 0, 'clips': 0, 'speech_replies': 0, 'text_only': 0, 'too_long': 0, 'skipped': 0}
+    stats = {'examples': 0, 'images': 0, 'videos': 0, 'video_frames': 0, 'clips': 0, 'speech_replies': 0, 'drawings': 0, 'drawings_promptless': 0, 'text_only': 0, 'too_long': 0, 'skipped': 0}
     examples = []
 
     def add(segs):
@@ -164,17 +169,31 @@ def main():
             codes = np.load(base / r['codes'])
             add([{'kind': 'text', 'ids': enc('user:')[:-1] + enc(r['prompt'])[:-1], 'loss': False}, {'kind': 'text', 'ids': enc('assistant:')[:-1], 'loss': False},
                  {'kind': 'audio_out', 'codes': codes, 'loss': True}]); stats['speech_replies'] += 1
+    if a.image_pairs:
+        base, rng = Path(a.image_pairs).parent, random.Random(a.seed + 1)
+        for line in Path(a.image_pairs).read_text(encoding='utf-8').splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            codes = np.load(base / r['codes'])
+            out_seg = {'kind': 'image_out', 'codes': codes, 'loss': True}
+            if rng.random() < a.image_prompt_drop:         # no prompt at all: the 'unconditional' picture that classifier-free guidance steers away from
+                add([out_seg]); stats['drawings_promptless'] += 1
+            else:
+                add([{'kind': 'text', 'ids': enc('user:')[:-1] + enc(r['prompt'])[:-1], 'loss': False}, {'kind': 'text', 'ids': enc('assistant:')[:-1], 'loss': False}, out_seg])
+            stats['drawings'] += 1
     if not examples:
         raise SystemExit('No usable examples. ' + json.dumps(stats))
     random.Random(a.seed).shuffle(examples)
     nv = max(1, int(len(examples) * a.val_fraction)) if len(examples) > 1 else 0
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     torch.save(examples[nv:] or examples, out / 'train.pt'); torch.save(examples[:nv], out / 'val.pt')
-    meta = {'multimodal': True, 'vocab_size': text_vocab + 4, 'text_vocab': text_vocab, 'tokenizer': a.tokenizer, 'image_size': a.image_size, 'patch_size': a.patch_size,
+    meta = {'multimodal': True, 'vocab_size': text_vocab + n_res, 'text_vocab': text_vocab, 'tokenizer': a.tokenizer, 'image_size': a.image_size, 'patch_size': a.patch_size,
             'n_mels': a.n_mels, 'audio_frames': a.audio_frames, 'audio_codebooks': a.audio_codebooks, 'audio_codebook_size': a.audio_codebook_size,
+            'image_gen': bool(a.image_pairs), 'image_grid': a.image_grid, 'image_codebook_size': a.image_codebook_size,
             'max_len': a.max_len, 'counts': stats, 'train': len(examples) - nv, 'val': nv}
     json.dump(meta, open(out / 'meta.json', 'w'), indent=2)
-    print(json.dumps(stats)); print(f'wrote {out}/ ({len(examples) - nv} train, {nv} val); model vocab_size {text_vocab + 4}')
+    print(json.dumps(stats)); print(f'wrote {out}/ ({len(examples) - nv} train, {nv} val); model vocab_size {text_vocab + n_res}')
 
 
 if __name__ == '__main__':
