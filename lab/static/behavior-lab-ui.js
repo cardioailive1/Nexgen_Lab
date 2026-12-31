@@ -378,7 +378,7 @@
     const dot = c => dc('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:50%;background:' + c + ';margin-right:8px;flex:none' });
     const gate = (c, t, tag) => dc('div', { style: 'display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)' }, dot(c), dc('span', { style: 'flex:1' }, t), dc('span', { style: mono + 'font-size:10px;font-weight:700;color:' + c }, tag));
     const axiom = card(row(dc('div', { className: 'card-label' }, 'OUR MODEL: AXIOM SERIES, TRAINED FROM SCRATCH · AXIOM CORE'), pill('DESIGN CHOSEN · NOT TRAINED', 'var(--amber,#FFC85C)')),
-      dc('div', { style: mono + 'font-size:11px;color:var(--text2);margin:2px 0 6px' }, 'Series: Axiom Seed (1B, the proof model, trained on a toy task) · Axiom Core (103B, the size chosen to train) · Axiom Apex (702B, design only) · Axiom Zenith (1.8T, design only)'),
+      dc('div', { style: mono + 'font-size:11px;color:var(--text2);margin:2px 0 6px' }, 'Series: Axiom Seed (1B, the proof model, trained on a toy task) · Axiom Core (103B, the size chosen to train) · Axiom Apex (702B, design only) · Axiom Zenith (1.8T, in development, not trained)'),
       hint('The size chosen on 22 Dec 2026: a multimodal sparse Mixture-of-Experts model (text, pictures, speech in, speech out) trained from scratch. Only the 1B proof model has been trained so far, on a toy task. The full config is training/config_moe_100b.yaml.'),
       dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:8px 0' },
         stat('Total parameters', S.human(ap.total), AX.experts + ' experts per layer, ' + AX.topK + ' used per token', G),
