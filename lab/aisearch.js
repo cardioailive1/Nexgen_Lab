@@ -73,7 +73,7 @@ function llmsTxt(origin, plans) {
     '- NexGen Study: https://nexgenaistudy.com/',
     '- NexGenLife: https://nexgenailife.com/',
     '- NexGenLegal: https://nexgenailegal.com/',
-    '- NexGen Finance: https://nexgen-finance.onrender.com/',
+    '- NexGen Finance: https://nexgenaifinance.com/',
     '',
     '## Pages',
     `- [Home](${origin}/): what Corverxis does`,
