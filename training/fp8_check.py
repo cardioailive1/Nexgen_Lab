@@ -38,7 +38,7 @@ def train(fp8_real, dev, steps=60, **kw):
     """60 steps of a small model. fp8_real=True turns on experts + attention FP8 (dynamic scaling unless kw says otherwise); kw: fp8_scaling, optimizer ('adamw'|'fp8')."""
     torch.manual_seed(3)
     optname = kw.pop('optimizer', 'adamw')
-    cfg = MoEConfig(vocab_size=256, d_model=64, n_layers=2, n_heads=4, n_kv_heads=2, n_experts=4, top_k=2, expert_dim=64, max_seq_len=64,
+    cfg = MoEConfig(vocab_size=256, d_model=64, n_layers=2, n_heads=4, n_kv_heads=2, n_experts=16, top_k=2, expert_dim=64, max_seq_len=64,
                     expert_fp8_real=fp8_real, attn_fp8_real=fp8_real, **kw)
     m = MoETransformer(cfg).to(dev)
     opt = torch.optim.AdamW(m.parameters(), lr=3e-3) if optname == 'adamw' else Fp8AdamW(m.parameters(), lr=3e-3, seed=1)
@@ -101,6 +101,21 @@ def main():
     xa = torch.randn(a.rows, a.d_model, device=dev, dtype=torch.bfloat16)
     res['relative_error']['attention_projection'] = rel(f(xa), lin(xa))
     res['checks']['attention_error_under_10pct'] = res['relative_error']['attention_projection'] < 0.10
+    # head, router and FP8 weight storage on the real device
+    hd = torch.nn.Linear(a.d_model, 32000, bias=False).to(dev).bfloat16(); hf = Fp8Linear(a.d_model, 32000).to(dev).bfloat16(); hf.weight.data.copy_(hd.weight.data)
+    res['relative_error']['output_head'] = rel(hf(xa[:2048]), hd(xa[:2048]))
+    rt = torch.nn.Linear(a.d_model, 256, bias=False).to(dev).bfloat16(); rf = Fp8Linear(a.d_model, 256).to(dev).bfloat16(); rf.weight.data.copy_(rt.weight.data)
+    t1 = torch.topk(rt(xa[:2048]).float(), 8, dim=-1).indices.sort(-1).values; t2 = torch.topk(rf(xa[:2048]).float(), 8, dim=-1).indices.sort(-1).values
+    res['router_changed_expert_sets'] = float((t1 != t2).any(-1).float().mean())
+    res['checks']['head_error_under_10pct'] = res['relative_error']['output_head'] < 0.10
+    from fp8_store import StoredLinear
+    sl = StoredLinear(lin.float())
+    res['relative_error']['fp8_stored_weight'] = rel(sl(xa.float()), lin.float()(xa.float()))
+    res['checks']['stored_weight_error_under_5pct'] = res['relative_error']['fp8_stored_weight'] < 0.05
+    for kw in (dict(head_fp8_real=True), dict(router_fp8_real=True), dict(head_fp8_real=True, router_fp8_real=True)):
+        r_ = train(True, dev, **kw)
+        res['training']['all_plus_' + '_'.join(k.replace('_fp8_real', '') for k in kw)] = [r_[0], r_[-1]]
+        res['checks']['trains_with_' + '_'.join(k.replace('_fp8_real', '') for k in kw)] = ok(r_)
     # FP8 optimizer state: memory on the real device
     pm = torch.nn.Parameter(torch.randn(4096, 4096, device=dev)); o8 = Fp8AdamW([pm], lr=1e-3); pm.grad = torch.randn_like(pm); o8.step()
     held, full = o8.state_bytes()
