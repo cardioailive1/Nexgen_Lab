@@ -378,7 +378,7 @@
     const dot = c => dc('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:50%;background:' + c + ';margin-right:8px;flex:none' });
     const gate = (c, t, tag) => dc('div', { style: 'display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)' }, dot(c), dc('span', { style: 'flex:1' }, t), dc('span', { style: mono + 'font-size:10px;font-weight:700;color:' + c }, tag));
     const axiom = card(row(dc('div', { className: 'card-label' }, 'OUR MODEL: AXIOM SERIES, TRAINED FROM SCRATCH · AXIOM CORE'), pill('DESIGN CHOSEN · NOT TRAINED', 'var(--amber,#FFC85C)')),
-      dc('div', { style: mono + 'font-size:11px;color:var(--text2);margin:2px 0 6px' }, 'Series: Axiom Seed (1B, the proof model, trained on a toy task) · Axiom Core (103B, the size chosen to train) · Axiom Apex (702B, design only)'),
+      dc('div', { style: mono + 'font-size:11px;color:var(--text2);margin:2px 0 6px' }, 'Series: Axiom Seed (1B, the proof model, trained on a toy task) · Axiom Core (103B, the size chosen to train) · Axiom Apex (702B, design only) · Axiom Zenith (1.8T, in development, not trained)'),
       hint('The size chosen on 22 Dec 2026: a multimodal sparse Mixture-of-Experts model (text, pictures, speech in, speech out) trained from scratch. Only the 1B proof model has been trained so far, on a toy task. The full config is training/config_moe_100b.yaml.'),
       dc('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin:8px 0' },
         stat('Total parameters', S.human(ap.total), AX.experts + ' experts per layer, ' + AX.topK + ' used per token', G),
@@ -527,7 +527,7 @@
             ['Today', 'LoRA fine-tuning of Flash (9B), Pro (27B) and Ultra (30B MoE) on a single RunPod GPU; serving them with vLLM; extended thinking up to 16,000 tokens; 8,192-token context by default.', 'var(--green,#4FD6A5)'],
             ['Within reach', 'Multi-GPU / multi-node LoRA or full fine-tuning of a larger open model (for example a 235B MoE) on RunPod Instant Clusters, using FSDP or DeepSpeed. Choose "Large open MoE" above to see the size of that job.', 'var(--amber,#FFC85C)'],
             ['Within reach', 'Longer context (128K to 1M tokens) by serving a long-context open checkpoint with YaRN scaling and fp8 KV cache, and training on long documents. Set the context above to see the cache cost per conversation.', 'var(--amber,#FFC85C)'],
-            ['Out of reach', 'Pretraining a 1.8T model from scratch or serving a 10M-token context: select "Planned NexGen" with Pretrain or Serve to see the memory, GPU count, years and cost.', 'var(--red,#FF8A8A)'],
+            ['Out of reach', 'Pretraining Axiom Zenith (1.8T) from scratch or serving a 10M-token context: select "Planned NexGen" with Pretrain or Serve to see the memory, GPU count, years and cost.', 'var(--red,#FF8A8A)'],
           ].map(([t, d, c]) => dc('div', { style: 'display:flex;gap:12px;align-items:flex-start' }, dc('div', { style: 'min-width:110px' }, pill(t.toUpperCase(), c)), dc('div', { style: 'font-size:13px;color:var(--text2);line-height:1.6' }, d))))));
   }
 

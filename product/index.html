@@ -361,7 +361,7 @@ footer a:hover{color:var(--accent)}
     </div>
     <div class="panel" id="m2">
       <div class="scratch"><span class="badge b-proof">Corverxis proprietary</span><p>Axiom models are not fine-tunes. We design the architecture, build the training data and run pre-training ourselves, starting from random weights, with no open-weight model underneath.</p></div>
-      <div class="grid g3">
+      <div class="grid g2">
         <article class="card"><div class="top"><span class="badge b-proof">Proof</span><span class="tier">AX-1B</span></div>
           <h3>Axiom Seed</h3><p>About 1B parameters. A multimodal sparse MoE that reads pictures, hears sound and speaks in codec codes. Trained on synthetic data on one A100 only to prove the code.</p>
           <dl class="kv"><dt>Pictures</dt><dd>40 / 40 correct</dd><dt>Tones</dt><dd>40 / 40 correct</dd><dt>Speech</dt><dd>16 / 16 windows</dd></dl>
@@ -371,6 +371,9 @@ footer a:hover{color:var(--accent)}
           <dl class="kv"><dt>Data plan</dt><dd>Written</dd><dt>Data downloaded</dt><dd>None yet</dd><dt>Training</dt><dd>Not started</dd></dl></article>
         <article class="card"><div class="top"><span class="badge b-design">Design</span><span class="tier">AX-700B</span></div>
           <h3>Axiom Apex</h3><p>About 702B. 96 layers, 512 experts, 8 active per token. Configuration and code exist; nothing has been trained.</p>
+          <dl class="kv"><dt>Code</dt><dd>Written, tested at 1B</dd><dt>Training</dt><dd>Not started</dd></dl></article>
+        <article class="card"><div class="top"><span class="badge b-design">In development</span><span class="tier">AX-1.8T</span></div>
+          <h3>Axiom Zenith</h3><p>About 1.8T total, 47.5B active. 96 layers, 512 experts, 8 active per token. In development: the architecture, training code and data plan are written and tested at 1B. No compute is committed to it yet and it has not been trained.</p>
           <dl class="kv"><dt>Code</dt><dd>Written, tested at 1B</dd><dt>Training</dt><dd>Not started</dd></dl></article>
       </div>
       <p class="note">Any Axiom model will have to pass the same safety suite before it serves anyone.</p>
@@ -428,11 +431,11 @@ footer a:hover{color:var(--accent)}
 <section id="engineering">
   <div class="wrap">
     <span class="eyebrow reveal">Engineering</span>
-    <h2 class="title reveal">The 1.8 trillion parameter <em>design.</em></h2>
-    <p class="lead reveal">Our featured engineering target is a sparse mixture-of-experts model at 1.8 trillion parameters. It is a design, not a trained model: no compute is committed to it, and this page reports no result for it.</p>
+    <h2 class="title reveal">Axiom Zenith: the 1.8 trillion parameter <em>model in development.</em></h2>
+    <p class="lead reveal">Our featured engineering target, Axiom Zenith, is a sparse mixture-of-experts model at 1.8 trillion parameters. It is in development, not a trained model: the design, code and data plan exist, no compute is committed to it yet, and this page reports no result for it.</p>
     <div class="eng">
       <div class="feature reveal">
-        <span class="badge b-design">Design target · not trained</span>
+        <span class="badge b-design">In development · not trained</span>
         <div class="big" style="margin-top:14px">1.8T</div>
         <p style="color:var(--muted);margin-top:6px">512 experts per layer, 8 active per token, about 47B active parameters. Only the experts a token needs run, so cost follows active size, not total size.</p>
         <div class="meter" id="meter" aria-label="Illustration: 8 of 512 experts fire per token"></div>
@@ -566,7 +569,7 @@ footer a:hover{color:var(--accent)}
       <div class="ti reveal"><div class="dot d1"><i></i></div><div><h4>Axiom Seed, 1B proof <span class="badge b-proof">Proof</span></h4><p>Our from-scratch multimodal MoE proved on one GPU with synthetic data: pictures, tones and four spoken replies.</p></div></div>
       <div class="ti reveal"><div class="dot d2"><i></i></div><div><h4>NexGen Ultra hosting and Axiom Core data plan <span class="badge b-soon">In progress</span></h4><p>Ultra's endpoint is the next to switch on. For Axiom Core, the 110B-token data plan and licence checks are written; downloading and cleaning come before any training.</p></div></div>
       <div class="ti reveal"><div class="dot"><i></i></div><div><h4>Axiom Core at 103B <span class="badge b-design">Design</span></h4><p>Needs a multi-GPU test, a measured speed and a safety gate before training begins.</p></div></div>
-      <div class="ti reveal"><div class="dot"><i></i></div><div><h4>Axiom Apex at 702B, and the 1.8T design <span class="badge b-design">Design</span></h4><p>Engineering targets. No dates are promised.</p></div></div>
+      <div class="ti reveal"><div class="dot"><i></i></div><div><h4>Axiom Apex at 702B (design) and Axiom Zenith at 1.8T <span class="badge b-design">In development</span></h4><p>Engineering targets. No dates are promised.</p></div></div>
     </div>
   </div>
 </section>
@@ -578,11 +581,11 @@ footer a:hover{color:var(--accent)}
     <h2 class="title reveal">Straight answers.</h2>
     <div class="faq" id="faq-list">
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Can NexGen models look up case law?</button><div><p>Yes, on paid plans. The case-law connector uses CourtListener to search opinions, dockets, filings and oral arguments, check citations and read cases, and it links the source for each case. It does not include PACER data, judge data, alerts, bulk analysis or memos, and oral arguments have no transcripts. NexGen connects to CourtListener for you, so you do not need your own account. It is research help, not legal advice.</p></div></div>
-      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Which models has Corverxis trained?</button><div><p>NexGen Flash, Pro and Ultra are fine-tunes of open-weight base models. Flash and Pro are available in the Console, and Ultra hosting is coming soon. Axiom Seed, our 1B proof model, is trained on demo data only. Axiom Core and Axiom Apex are designs that have not been trained yet.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Which models has Corverxis trained?</button><div><p>NexGen Flash, Pro and Ultra are fine-tunes of open-weight base models. Flash and Pro are available in the Console, and Ultra hosting is coming soon. Axiom Seed, our 1B proof model, is trained on demo data only. Axiom Core and Axiom Apex are designs that have not been trained yet. Axiom Zenith (1.8T) is in development and has not been trained yet.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">What is NexGen Pro?</button><div><p>NexGen Pro is a fine-tuned model tier from Corverxis Technologies, available in the Console and through the API. It is the stronger of the two hosted tiers, next to NexGen Flash.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">What is the status of Axiom Core?</button><div><p>Axiom Core is a design with 102.8B total and 5.3B active parameters, planned to train on 110B tokens. It has not been trained yet.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">How much does it cost?</button><div><p>Free is $0. Pro is $20 per month, or $18 per month billed annually. Max is $100 per month. Ultra is $200 per month. See the pricing page for usage and limits.</p></div></div>
-      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Is NexGen a 1.8 trillion parameter model?</button><div><p>No. The 1.8T sparse model is an engineering design and has not been trained. The tiers you can use are fine-tuned open-weight models of 9B and 27B parameters, with a 30B sparse model (about 3B active) on the way.</p></div></div>
+      <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Is NexGen a 1.8 trillion parameter model?</button><div><p>No. Axiom Zenith, our 1.8T sparse model, is in development and has not been trained. The tiers you can use are fine-tuned open-weight models of 9B and 27B parameters, with a 30B sparse model (about 3B active) on the way.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">What is the difference between NexGen and Axiom?</button><div><p>NexGen Flash, Pro and Ultra are fine-tunes of open-weight base models that other labs trained. Axiom is trained from scratch by us: our own architecture, our own training run, no borrowed weights. Only the 1B proof exists so far.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Where are the benchmark scores?</button><div><p>We have not published any. We would rather show none than show scores we cannot back with a source. They will appear here with the test, date and method once measured.</p></div></div>
       <div class="q reveal" data-open="false"><button type="button" aria-expanded="false">Is my data used to train your models?</button><div><p>Not without the data owner's written consent. Organizations can also mask personal data and choose how long conversations are kept.</p></div></div>
