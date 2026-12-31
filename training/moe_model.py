@@ -92,6 +92,10 @@ class MoEConfig:
     activation_checkpointing: bool = False   # recompute each layer in the backward pass: much less activation memory, about 30% more compute
     expert_impl: str = 'loop'                # 'loop': one matmul per expert; 'batched': all local experts in three batched matmuls (padded);
                                              # 'grouped': torch._grouped_mm, no padding (bf16/fp16, sizes multiple of 8; otherwise falls back to 'loop')
+    attn_fp8_real: bool = False              # REAL FP8 matmuls in the attention projections q/k/v/o (the dense layers of this model); same hardware rules as expert_fp8_real
+    fp8_scaling: str = 'dynamic'             # 'dynamic': scale from the current tensor; 'delayed': scale from the last fp8_history maxima (see fp8_linear.DelayedScale)
+    fp8_history: int = 16
+    fp8_a2a: bool = False                    # send the expert-parallel all-to-all payloads as FP8 (E4M3 forward, E5M2 backward, one scale per row): half the bytes of bf16
     expert_fp8_real: bool = False            # REAL FP8 matmuls in the experts (torch._scaled_mm, fp8_linear.py): needs an H100-class GPU, sizes multiple of 16. GPU path untested
     expert_fp8: bool = False                 # EMULATED FP8 (E4M3) in the expert matmuls: values are rounded to FP8 and back so the numerics can be studied; NOT faster
 
@@ -101,6 +105,8 @@ class MoEConfig:
         assert self.n_heads % self.n_kv_heads == 0, 'n_heads must be a multiple of n_kv_heads'
         assert 1 <= self.top_k <= self.n_experts, 'top_k must be between 1 and n_experts'
         assert self.expert_impl in ('loop', 'batched', 'grouped'), "expert_impl must be 'loop', 'batched' or 'grouped'"
+        assert self.fp8_scaling in ('dynamic', 'delayed'), "fp8_scaling must be 'dynamic' or 'delayed'"
+        assert self.fp8_history >= 1
         assert not (self.expert_fp8 and self.expert_fp8_real), 'use expert_fp8 (emulation) or expert_fp8_real, not both'
         assert self.attn_window >= 0 and self.global_every >= 1, 'attn_window must be >= 0 and global_every >= 1'
         assert self.attn_type in ('gqa', 'mla'), "attn_type must be 'gqa' or 'mla'"
@@ -262,6 +268,9 @@ def blocked_local_attention(q, k, v, window):
     return y.view(B, nb, H, W, dv).permute(0, 2, 1, 3, 4).reshape(B, H, nb * W, dv)[:, :, :T]
 
 
+from fp8_linear import make_linear
+
+
 class Attention(nn.Module):
     """Grouped-query attention ('gqa') or compressed-KV attention ('mla'), global or sliding-window, on a whole sequence or on one
     shard of it (context parallelism: see MoETransformer.set_context_parallel)."""
@@ -276,17 +285,17 @@ class Attention(nn.Module):
         d = cfg.d_model
         if self.mla:
             self.r, self.dr = cfg.kv_lora_rank, cfg.mla_rope_dim
-            self.q = nn.Linear(d, self.h * (self.hd + self.dr), bias=False)
-            self.dkv = nn.Linear(d, self.r, bias=False)           # the latent that is cached
+            self.q = make_linear(cfg, d, self.h * (self.hd + self.dr))
+            self.dkv = make_linear(cfg, d, self.r)           # the latent that is cached
             self.kvn = RMSNorm(self.r, cfg.rms_eps)
-            self.kr = nn.Linear(d, self.dr, bias=False)           # one rope key shared by all heads, also cached
-            self.uk = nn.Linear(self.r, self.h * self.hd, bias=False)
-            self.uv = nn.Linear(self.r, self.h * self.hd, bias=False)
+            self.kr = make_linear(cfg, d, self.dr)           # one rope key shared by all heads, also cached
+            self.uk = make_linear(cfg, self.r, self.h * self.hd)
+            self.uv = make_linear(cfg, self.r, self.h * self.hd)
         else:
-            self.q = nn.Linear(d, self.h * self.hd, bias=False)
-            self.k = nn.Linear(d, self.kv * self.hd, bias=False)
-            self.v = nn.Linear(d, self.kv * self.hd, bias=False)
-        self.o = nn.Linear(self.h * self.hd, d, bias=False)
+            self.q = make_linear(cfg, d, self.h * self.hd)
+            self.k = make_linear(cfg, d, self.kv * self.hd)
+            self.v = make_linear(cfg, d, self.kv * self.hd)
+        self.o = make_linear(cfg, self.h * self.hd, d)
 
     def _gather(self, t, dim):
         """Every rank's piece of a tensor, joined along `dim` in rank order. Gradients flow back to the rank that made each piece."""
@@ -365,9 +374,13 @@ def fp8_roundtrip(t, dims=None):
 class Experts(nn.Module):
     """The experts this rank owns, stored as stacked matrices. Input rows must be sorted by local expert id."""
 
-    def __init__(self, n_local, d, f, fp8=False, fp8_real=False):
+    def __init__(self, n_local, d, f, fp8=False, fp8_real=False, scaling='dynamic', history=16):
         super().__init__()
         self.n_local, self.d, self.fp8, self.fp8_real = n_local, d, fp8, fp8_real
+        self.scaler = None
+        if fp8_real and scaling == 'delayed':
+            from fp8_linear import DelayedScale
+            self.scaler = DelayedScale(3 * n_local, history)                # one history per expert and matrix (w1, w3, w2)
         self.w1 = nn.Parameter(torch.empty(n_local, d, f))   # gate
         self.w3 = nn.Parameter(torch.empty(n_local, d, f))   # up
         self.w2 = nn.Parameter(torch.empty(n_local, f, d))   # down
@@ -393,8 +406,8 @@ class Experts(nn.Module):
                 continue
             xe = xs[start:start + c]
             start += c
-            h = F.silu(fp8_matmul(xe, self.w1[e].to(xe.dtype))) * fp8_matmul(xe, self.w3[e].to(xe.dtype))
-            outs.append(fp8_matmul(h, self.w2[e].to(xe.dtype)))
+            h = F.silu(fp8_matmul(xe, self.w1[e].to(xe.dtype), self.scaler, 3 * e)) * fp8_matmul(xe, self.w3[e].to(xe.dtype), self.scaler, 3 * e + 1)
+            outs.append(fp8_matmul(h, self.w2[e].to(xe.dtype), self.scaler, 3 * e + 2))
         return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
 
     def forward(self, xs, counts, impl='loop'):
@@ -570,22 +583,48 @@ def _exchange(x, out_splits, in_splits, group):
     return out
 
 
+def _pack_fp8(x, dtype):
+    """Rows of x as bytes: d FP8 values followed by the row's float32 scale (4 bytes), so one all-to-all carries both. One scale per row."""
+    from fp8_linear import MAX
+    xf = x.float()
+    amax = xf.abs().amax(dim=1, keepdim=True).clamp(min=1e-12)
+    q = (xf * (MAX[dtype] / amax)).clamp(-MAX[dtype], MAX[dtype]).to(dtype).view(torch.uint8)
+    scale = (amax / MAX[dtype]).contiguous().view(torch.uint8)                  # (rows, 4)
+    return torch.cat([q, scale], dim=1)
+
+
+def _unpack_fp8(b, dtype, out_dtype):
+    q = b[:, :-4].contiguous().view(dtype).float()
+    return (q * b[:, -4:].contiguous().view(torch.float32)).to(out_dtype)
+
+
+def _exchange_fp8(x, out_splits, in_splits, group, dtype):
+    """The same all-to-all with the payload sent as FP8 bytes (about half the bytes of bf16, a quarter of float32). The rounding is the FP8 rounding error,
+    in the forward activations (E4M3) and in the gradients (E5M2). Whether it saves TIME depends on the network; the bytes are exactly (d + 4) per row."""
+    got = _exchange(_pack_fp8(x, dtype), out_splits, in_splits, group)
+    return _unpack_fp8(got, dtype, x.dtype)
+
+
 class _AllToAll(torch.autograd.Function):
     """All-to-all along dim 0 with uneven splits. Written out (not the torch.distributed.nn helper, which is deprecated)
-    so it works across torch versions. The backward pass is the same exchange with the splits swapped."""
+    so it works across torch versions. The backward pass is the same exchange with the splits swapped. With fp8=True the payload travels as FP8."""
 
     @staticmethod
-    def forward(ctx, x, out_splits, in_splits, group):
-        ctx.out_splits, ctx.in_splits, ctx.group = out_splits, in_splits, group
+    def forward(ctx, x, out_splits, in_splits, group, fp8=False):
+        ctx.out_splits, ctx.in_splits, ctx.group, ctx.fp8 = out_splits, in_splits, group, fp8
+        if fp8:
+            return _exchange_fp8(x, out_splits, in_splits, group, torch.float8_e4m3fn)
         return _exchange(x, out_splits, in_splits, group)
 
     @staticmethod
     def backward(ctx, g):
-        return _exchange(g, ctx.in_splits, ctx.out_splits, ctx.group), None, None, None
+        if ctx.fp8:
+            return _exchange_fp8(g, ctx.in_splits, ctx.out_splits, ctx.group, torch.float8_e5m2), None, None, None, None
+        return _exchange(g, ctx.in_splits, ctx.out_splits, ctx.group), None, None, None, None
 
 
-def _a2a(x, out_splits, in_splits, group):
-    return _AllToAll.apply(x, out_splits, in_splits, group)
+def _a2a(x, out_splits, in_splits, group, fp8=False):
+    return _AllToAll.apply(x, out_splits, in_splits, group, fp8)
 
 
 class MoELayer(nn.Module):
@@ -596,7 +635,7 @@ class MoELayer(nn.Module):
         self.ep_size, self.ep_rank, self.ep_group = ep_size, ep_rank, ep_group
         self.e_local = cfg.n_experts // ep_size
         self.router = nn.Linear(cfg.d_model, cfg.n_experts, bias=False)
-        self.experts = Experts(self.e_local, cfg.d_model, cfg.expert_dim, fp8=cfg.expert_fp8, fp8_real=cfg.expert_fp8_real)
+        self.experts = Experts(self.e_local, cfg.d_model, cfg.expert_dim, fp8=cfg.expert_fp8, fp8_real=cfg.expert_fp8_real, scaling=cfg.fp8_scaling, history=cfg.fp8_history)
         self.last_load = None       # tokens per expert in the last forward (this rank's routing), for monitoring
 
     def forward(self, x):
@@ -635,7 +674,7 @@ class MoELayer(nn.Module):
         send_l, recv_l = send.tolist(), recv.tolist()
         local_e = (s_e - dest * self.e_local).to(torch.int64)
         recv_e = _exchange(local_e, recv_l, send_l, g)
-        rx = _a2a(xs, recv_l, send_l, g)
+        rx = _a2a(xs, recv_l, send_l, g, self.cfg.fp8_a2a)
         lo = torch.argsort(recv_e, stable=True)                       # group received rows by local expert
         ys_sorted = self.experts(rx[lo], torch.bincount(recv_e, minlength=self.e_local).tolist(), self.cfg.expert_impl)
         if torch.is_grad_enabled() and not ys_sorted.requires_grad:
@@ -644,7 +683,7 @@ class MoELayer(nn.Module):
             ys_sorted = ys_sorted + (rx.sum() + next(self.experts.parameters()).sum()) * 0.0
         inv = torch.empty_like(lo)
         inv[lo] = torch.arange(lo.numel(), device=lo.device)
-        return _a2a(ys_sorted[inv], send_l, recv_l, g)                # back to the rows' original order on the sender
+        return _a2a(ys_sorted[inv], send_l, recv_l, g, self.cfg.fp8_a2a)                # back to the rows' original order on the sender
 
 
 class Block(nn.Module):

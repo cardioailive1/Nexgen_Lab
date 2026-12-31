@@ -328,9 +328,12 @@ def main():
             torch.cuda.set_device(local)
             device = f'cuda:{local}'
         dist.init_process_group('nccl' if device.startswith('cuda') else 'gloo')
-    if mc.expert_fp8_real:
-        from fp8_linear import check_fp8
-        check_fp8(mc.d_model, mc.expert_dim, device)                 # refuse at the start, not at step 1
+    from fp8_linear import check_model_fp8
+    check_model_fp8(mc, device)                                      # refuse at the start, not at step 1
+    if mc.fp8_scaling == 'delayed' and (mc.expert_fp8_real or mc.attn_fp8_real) and shard_dense:
+        raise SystemExit('fp8_scaling: delayed cannot be combined with shard_dense: the scale histories of replicated layers would differ between ranks.')
+    if cfg.get('optimizer', 'adamw') == 'adamw_fp8' and shard_dense:
+        raise SystemExit('optimizer: adamw_fp8 does not support shard_dense (FSDP weights).')
     torch.manual_seed(int(cfg.get('seed', 1)))                       # same init on every rank for the replicated weights
     model = MoETransformer(mc, ep_size=world, ep_rank=rank, ep_group=dist.group.WORLD if world > 1 else None)
     # experts must differ across ranks, so re-seed just the expert weights per rank
@@ -346,8 +349,15 @@ def main():
         shard_dense_weights(model)
     decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and p.requires_grad]            # frozen pretrained towers are not optimised
     nodecay = [p for n, p in model.named_parameters() if p.dim() < 2 and p.requires_grad]
-    opt = torch.optim.AdamW([{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.1)}, {'params': nodecay, 'weight_decay': 0.0}],
-                            lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') and not shard_dense, foreach=False if shard_dense else None)
+    if cfg.get('optimizer', 'adamw') not in ('adamw', 'adamw_fp8'):
+        raise SystemExit("optimizer must be 'adamw' or 'adamw_fp8'")
+    groups = [{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.1)}, {'params': nodecay, 'weight_decay': 0.0}]
+    if cfg.get('optimizer', 'adamw') == 'adamw_fp8':                  # EXPERIMENTAL: moments stored in FP8, see fp8_optim.py
+        from fp8_optim import Fp8AdamW
+        opt = Fp8AdamW(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), seed=int(cfg.get('seed', 1)) + 31 * rank)
+    else:
+            opt = torch.optim.AdamW(groups,
+                                lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') and not shard_dense, foreach=False if shard_dense else None)
     out = cfg['output_dir']
     step0 = 0
     resume_dir, resume_step = find_resume(out, world) if a.resume else (None, 0)
