@@ -20,12 +20,13 @@ E4M3_MAX = 448.0
 BLOCK = 128
 
 
-def stochastic_round_e4m3(x):
+def stochastic_round_e4m3(x, gen=None):
     """x (float32, already scaled into [-448, 448]) rounded to a value E4M3 can store, rounding up or down at random so that E[result] = x. Returns uint8 bits."""
     ax = x.abs()
     e = torch.floor(torch.log2(ax.clamp(min=2.0 ** -9))).clamp(min=-6)          # E4M3: 3 mantissa bits, smallest normal exponent -6 (subnormals share its spacing)
     step = torch.exp2(e - 3)
-    r = torch.floor(ax / step + torch.rand_like(ax)) * step
+    noise = torch.rand(ax.shape, device=ax.device, generator=gen) if gen is not None else torch.rand_like(ax)
+    r = torch.floor(ax / step + noise) * step
     r = r.clamp(max=E4M3_MAX)
     return (r * x.sign()).to(torch.float8_e4m3fn).view(torch.uint8)
 
@@ -39,10 +40,10 @@ def _blocks(t):
     return f.view(-1, BLOCK), n
 
 
-def quantize_blocks(t):
+def quantize_blocks(t, gen=None):
     b, n = _blocks(t)
     scale = (b.abs().amax(dim=1, keepdim=True) / E4M3_MAX).clamp(min=1e-30)
-    return stochastic_round_e4m3(b / scale), scale.squeeze(1)
+    return stochastic_round_e4m3(b / scale, gen), scale.squeeze(1)
 
 
 def dequantize_blocks(q, scale, n, shape):
@@ -50,10 +51,47 @@ def dequantize_blocks(q, scale, n, shape):
 
 
 class Fp8AdamW(torch.optim.Optimizer):
-    def __init__(self, params, lr=1e-3, betas=(0.9, 0.95), eps=1e-8, weight_decay=0.0, seed=None):
+    def __init__(self, params, lr=1e-3, betas=(0.9, 0.95), eps=1e-8, weight_decay=0.0, seed=None, shared_seed=12345):
         super().__init__(params, dict(lr=lr, betas=betas, eps=eps, weight_decay=weight_decay))
         if seed is not None:
             torch.manual_seed(seed)
+        self.rank_local = set()             # ids of params that exist on one rank only (experts); everything else is replicated and must round identically on every rank
+        self.shared_seed = shared_seed
+        self._shared_gen = {}
+
+    def set_rank_local(self, params):
+        """Tell the optimizer which params live on a single rank (the experts). The other (replicated) params draw their stochastic-rounding noise from a
+        generator seeded the same on every rank, so the replicas stay identical; rank-local ones use the per-rank global seed."""
+        self.rank_local = {id(p) for p in params}
+
+    def _gen(self, p):
+        if id(p) in self.rank_local:
+            return None
+        key = str(p.device)
+        if key not in self._shared_gen:
+            self._shared_gen[key] = torch.Generator(device=p.device).manual_seed(self.shared_seed)
+        return self._shared_gen[key]
+
+    def _direction(self, p, grad, group, b1, b2):
+        """Advance p's FP8 Adam moments with `grad`; returns the float32 Adam update direction."""
+        gen = self._gen(p)
+        st = self.state[p]
+        if not st:
+            z = torch.zeros(p.shape, device=p.device)
+            st['step'] = 0
+            st['m_q'], st['m_s'] = quantize_blocks(z)
+            st['v_q'], st['v_s'] = quantize_blocks(z)
+        st['step'] += 1
+        t = st['step']
+        g = grad.float()
+        m = dequantize_blocks(st['m_q'], st['m_s'], p.numel(), p.shape)
+        v = dequantize_blocks(st['v_q'], st['v_s'], p.numel(), p.shape)
+        m = b1 * m + (1 - b1) * g
+        v = b2 * v + (1 - b2) * g * g
+        st['m_q'], st['m_s'] = quantize_blocks(m, gen)
+        st['v_q'], st['v_s'] = quantize_blocks(v, gen)
+        # the update uses the exact float32 values just computed (the stored copy is the rounded one)
+        return (m / (1 - b1 ** t)) / ((v / (1 - b2 ** t)).sqrt() + group['eps'])
 
     @torch.no_grad()
     def step(self, closure=None):
@@ -70,23 +108,7 @@ class Fp8AdamW(torch.optim.Optimizer):
                     raise RuntimeError('Fp8AdamW does not support FSDP/DTensor weights (shard_dense); use optimizer: adamw')
                 if p.grad.is_sparse:
                     raise RuntimeError('Fp8AdamW does not support sparse gradients')
-                st = self.state[p]
-                if not st:
-                    z = torch.zeros(p.shape, device=p.device)
-                    st['step'] = 0
-                    st['m_q'], st['m_s'] = quantize_blocks(z)
-                    st['v_q'], st['v_s'] = quantize_blocks(z)
-                st['step'] += 1
-                t = st['step']
-                g = p.grad.float()
-                m = dequantize_blocks(st['m_q'], st['m_s'], p.numel(), p.shape)
-                v = dequantize_blocks(st['v_q'], st['v_s'], p.numel(), p.shape)
-                m = b1 * m + (1 - b1) * g
-                v = b2 * v + (1 - b2) * g * g
-                st['m_q'], st['m_s'] = quantize_blocks(m)
-                st['v_q'], st['v_s'] = quantize_blocks(v)
-                # the update uses the exact float32 values just computed (the stored copy is the rounded one)
-                upd = (m / (1 - b1 ** t)) / ((v / (1 - b2 ** t)).sqrt() + group['eps'])
+                upd = self._direction(p, p.grad, group, b1, b2)
                 if group['weight_decay']:
                     p.mul_(1 - group['lr'] * group['weight_decay'])
                 p.add_((-group['lr'] * upd).to(p.dtype))

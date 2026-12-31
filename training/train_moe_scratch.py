@@ -330,6 +330,10 @@ def main():
         dist.init_process_group('nccl' if device.startswith('cuda') else 'gloo')
     from fp8_linear import check_model_fp8
     check_model_fp8(mc, device)                                      # refuse at the start, not at step 1
+    import fp8_kernels
+    fp8_kernels.USE = bool(mc.fused_fp8_kernels)
+    if fp8_kernels.USE and not fp8_kernels.available(device):
+        print('WARNING: fused_fp8_kernels is on but triton/CUDA is not available here: the plain torch path runs instead')
     if mc.fp8_scaling == 'delayed' and (mc.expert_fp8_real or mc.attn_fp8_real) and shard_dense:
         raise SystemExit('fp8_scaling: delayed cannot be combined with shard_dense: the scale histories of replicated layers would differ between ranks.')
     if cfg.get('optimizer', 'adamw') == 'adamw_fp8' and shard_dense:
@@ -345,6 +349,15 @@ def main():
         model.set_context_parallel(groups[rank // cp])
     cp_rank, dp_index = rank % cp, rank // cp
     model.to(device)
+    if mc.fp8_master_weights:                                        # EXPERIMENTAL: FP8 trainable master weights, see fp8_master.py
+        if cfg.get('optimizer', 'adamw') != 'adamw_fp8':
+            raise SystemExit('fp8_master_weights needs optimizer: adamw_fp8 (it steps the FP8 weights with stochastic rounding).')
+        if mc.expert_impl != 'loop':
+            raise SystemExit('fp8_master_weights works with expert_impl: loop only.')
+        if shard_dense:
+            raise SystemExit('fp8_master_weights does not support shard_dense.')
+        from fp8_master import convert_to_master
+        convert_to_master(model)
     if shard_dense:
         shard_dense_weights(model)
     decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and p.requires_grad]            # frozen pretrained towers are not optimised
@@ -354,7 +367,9 @@ def main():
     groups = [{'params': decay, 'weight_decay': cfg.get('weight_decay', 0.1)}, {'params': nodecay, 'weight_decay': 0.0}]
     if cfg.get('optimizer', 'adamw') == 'adamw_fp8':                  # EXPERIMENTAL: moments stored in FP8, see fp8_optim.py
         from fp8_optim import Fp8AdamW
-        opt = Fp8AdamW(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), seed=int(cfg.get('seed', 1)) + 31 * rank)
+        from fp8_master import Fp8MasterAdamW
+        opt = (Fp8MasterAdamW if mc.fp8_master_weights else Fp8AdamW)(groups, lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), seed=int(cfg.get('seed', 1)) + 31 * rank)
+        opt.set_rank_local(model.expert_params())
     else:
             opt = torch.optim.AdamW(groups,
                                 lr=cfg['lr'], betas=tuple(cfg.get('betas', (0.9, 0.95))), fused=device.startswith('cuda') and not shard_dense, foreach=False if shard_dense else None)

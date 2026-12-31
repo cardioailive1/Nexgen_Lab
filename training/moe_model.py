@@ -58,6 +58,7 @@ class MoEConfig:
     # sequence. No new parameters, so checkpoints trained either way load into either setting; but a model should be trained with the setting it will use.
     attn_window: int = 0
     global_every: int = 6
+    kv_cache_fp8: bool = False   # generate_cached stores the KV cache as FP8 (E4M3) bytes with a scale per row (kv_cache.py)
     kv_cache_bytes: int = 2      # bytes per cached number: 2 = bf16, 1 = fp8 (planning only; used by kv_cache_gb)
     attn_impl: str = 'auto'      # how a windowed layer is computed: 'auto' | 'sdpa' (full mask, O(T^2) memory) | 'blocked' (O(T x window) memory, plain PyTorch) | 'flash' (flash-attn's window option; GPU, needs the flash_attn package)
     # ── compressed-KV attention (MLA, as in DeepSeek-V2/V3). 'gqa' = the normal grouped-query attention. 'mla' caches one small latent per token
@@ -93,11 +94,14 @@ class MoEConfig:
     expert_impl: str = 'loop'                # 'loop': one matmul per expert; 'batched': all local experts in three batched matmuls (padded);
                                              # 'grouped': torch._grouped_mm, no padding (bf16/fp16, sizes multiple of 8; otherwise falls back to 'loop')
     head_fp8_real: bool = False              # REAL FP8 in the output head(s) (lm_head, audio_head, or the tied embedding used as the head). Off by default: the head sets the final logits
+    fp8_master_weights: bool = False         # EXPERIMENTAL: train FP8 weights directly (Fp8Linear layers + experts), stochastic-rounded updates (fp8_master.py); needs optimizer adamw_fp8
+    tower_fp8_pretrained: str = ''           # '' | 'store' | 'compute': freeze the PRETRAINED vision/audio tower's linear layers into FP8 (fp8_store.fp8_pretrained_tower); needs vision_freeze/audio_freeze
     tower_fp8_real: bool = False             # REAL FP8 in the from-scratch vision/audio towers (encoder blocks, patch and proj layers); pretrained towers stay as they are
     router_fp8_real: bool = False            # REAL FP8 in the router. Off by default: a rounding change can flip which experts run (fp8_check.py and the tests count how often)
     attn_fp8_real: bool = False              # REAL FP8 matmuls in the attention projections q/k/v/o (the dense layers of this model); same hardware rules as expert_fp8_real
     fp8_scaling: str = 'dynamic'             # 'dynamic': scale from the current tensor; 'delayed': scale from the last fp8_history maxima (see fp8_linear.DelayedScale)
     fp8_history: int = 16
+    fused_fp8_kernels: bool = False          # Triton kernels for FP8 pack/quantise/SwiGLU (fp8_kernels.py); needs CUDA + triton, else the torch path runs. Untested on a GPU
     fp8_a2a: bool = False                    # send the expert-parallel all-to-all payloads as FP8 (E4M3 forward, E5M2 backward, one scale per row): half the bytes of bf16
     expert_fp8_real: bool = False            # REAL FP8 matmuls in the experts (torch._scaled_mm, fp8_linear.py): needs an H100-class GPU, sizes multiple of 16. GPU path untested
     expert_fp8: bool = False                 # EMULATED FP8 (E4M3) in the expert matmuls: values are rounded to FP8 and back so the numerics can be studied; NOT faster
@@ -358,6 +362,38 @@ class Attention(nn.Module):
             y = F.scaled_dot_product_attention(q, k, v, is_causal=True)    # a window longer than the text is the same as global
         return self.o(y.transpose(1, 2).reshape(B, T, self.h * self.hd))
 
+    def forward_cached(self, x, cos, sin, cache, pos0):
+        """Inference only: attention for the T new tokens at positions pos0 .. pos0+T-1, reading and extending `cache` (kv_cache.LayerCache).
+        cos/sin are the rope tables for those positions."""
+        B, T, _ = x.shape
+        n = pos0 + T
+        if self.mla:
+            q = self.q(x).view(B, T, self.h, self.hd + self.dr).transpose(1, 2)
+            q_n, q_r = q[..., :self.hd], apply_rope(q[..., self.hd:], cos, sin)
+            c = self.kvn(self.dkv(x)).unsqueeze(1)                                     # [B,1,T,r]
+            kr = apply_rope(self.kr(x).view(B, T, 1, self.dr).transpose(1, 2), cos, sin)   # [B,1,T,dr]
+            cache.a.write(pos0, c); cache.b.write(pos0, kr)
+            ca, kra = cache.a.read(n, x.dtype).squeeze(1), cache.b.read(n, x.dtype)       # [B,n,r], [B,1,n,dr]
+            k_n = self.uk(ca).view(B, n, self.h, self.hd).transpose(1, 2)
+            v = self.uv(ca).view(B, n, self.h, self.hd).transpose(1, 2)
+            q, k = torch.cat([q_n, q_r], -1), torch.cat([k_n, kra.expand(-1, self.h, -1, -1)], -1)
+        else:
+            q = self.q(x).view(B, T, self.h, self.hd).transpose(1, 2)
+            k = self.k(x).view(B, T, self.kv, self.hd).transpose(1, 2)
+            v = self.v(x).view(B, T, self.kv, self.hd).transpose(1, 2)
+            q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+            cache.a.write(pos0, k); cache.b.write(pos0, v)
+            k, v = cache.a.read(n, x.dtype), cache.b.read(n, x.dtype)
+            if self.kv != self.h:
+                rep = self.h // self.kv
+                k, v = k.repeat_interleave(rep, dim=1), v.repeat_interleave(rep, dim=1)
+        qp, kp = pos0 + torch.arange(T, device=x.device), torch.arange(n, device=x.device)
+        allow = qp[:, None] >= kp[None, :]
+        if self.window:
+            allow &= (qp[:, None] - kp[None, :]) < self.window
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=allow)
+        return self.o(y.transpose(1, 2).reshape(B, T, self.h * self.hd))
+
 
 FP8_E4M3_MAX = 448.0
 
@@ -400,6 +436,9 @@ class Experts(nn.Module):
 
     def _w(self, name, e, dtype):
         """The matrix of expert `e`; from FP8 storage this dequantises just that expert."""
+        if getattr(self, 'master', False):                                 # FP8 master weights (fp8_master.py): the gradient goes to <name>.grad[e]
+            from fp8_master import sink_weight
+            return sink_weight(self, name, e, dtype)
         if self.stored:
             from fp8_store import dequantize_rows
             return dequantize_rows(getattr(self, name + '_q')[e], getattr(self, name + '_s')[e], dtype)
@@ -427,6 +466,7 @@ class Experts(nn.Module):
 
     def _real_fp8(self, xs, counts):
         from fp8_linear import check_fp8, fp8_matmul
+        import fp8_kernels
         check_fp8(self.d, self.f, xs.device)
         outs, start = [], 0
         for e, c in enumerate(counts):
@@ -434,11 +474,16 @@ class Experts(nn.Module):
                 continue
             xe = xs[start:start + c]
             start += c
-            h = F.silu(fp8_matmul(xe, self._w('w1', e, xe.dtype), self.scaler, 3 * e)) * fp8_matmul(xe, self._w('w3', e, xe.dtype), self.scaler, 3 * e + 1)
-            outs.append(fp8_matmul(h, self._w('w2', e, xe.dtype), self.scaler, 3 * e + 2))
+            a, b = fp8_matmul(xe, self._w('w1', e, xe.dtype), self.scaler, 3 * e), fp8_matmul(xe, self._w('w3', e, xe.dtype), self.scaler, 3 * e + 1)
+            if fp8_kernels.available(xe.device):                           # SwiGLU + quantise in one kernel, then the down matmul
+                outs.append(fp8_kernels.SwigluDown.apply(a, b, self._w('w2', e, xe.dtype), self.scaler, 3 * e + 2, None))
+            else:
+                outs.append(fp8_matmul(F.silu(a) * b, self._w('w2', e, xe.dtype), self.scaler, 3 * e + 2))
         return torch.cat(outs, 0) if outs else xs.new_zeros(0, self.d)
 
     def forward(self, xs, counts, impl='loop'):
+        if getattr(self, 'master', False) and impl != 'loop':
+            raise ValueError("FP8 master weights work with expert_impl: loop only (got %r)" % impl)
         if self.fp8_real:                                                  # never a silent fallback: if it cannot run, it says so
             return self._real_fp8(xs, counts)
         if impl == 'batched' and xs.shape[0] > 0:
@@ -539,6 +584,9 @@ class PretrainedVision(nn.Module):
         if cfg.vision_freeze:
             for p in self.tower.parameters():
                 p.requires_grad_(False)
+        if cfg.tower_fp8_pretrained:
+            from fp8_store import fp8_pretrained_tower
+            self.fp8_stats = fp8_pretrained_tower(self.tower, cfg.tower_fp8_pretrained)
 
     def forward(self, img):
         x = (img - self.mean) / self.std
@@ -567,6 +615,9 @@ class PretrainedAudio(nn.Module):
         if cfg.audio_freeze:
             for p in self.tower.parameters():
                 p.requires_grad_(False)
+        if cfg.tower_fp8_pretrained:
+            from fp8_store import fp8_pretrained_tower
+            self.fp8_stats = fp8_pretrained_tower(self.tower, cfg.tower_fp8_pretrained)
 
     def forward(self, mel):
         if all(not p.requires_grad for p in self.tower.parameters()):
@@ -613,13 +664,10 @@ def _exchange(x, out_splits, in_splits, group):
 
 
 def _pack_fp8(x, dtype):
-    """Rows of x as bytes: d FP8 values followed by the row's float32 scale (4 bytes), so one all-to-all carries both. One scale per row."""
-    from fp8_linear import MAX
-    xf = x.float()
-    amax = xf.abs().amax(dim=1, keepdim=True).clamp(min=1e-12)
-    q = (xf * (MAX[dtype] / amax)).clamp(-MAX[dtype], MAX[dtype]).to(dtype).view(torch.uint8)
-    scale = (amax / MAX[dtype]).contiguous().view(torch.uint8)                  # (rows, 4)
-    return torch.cat([q, scale], dim=1)
+    """Rows of x as bytes: d FP8 values followed by the row's float32 scale (4 bytes), so one all-to-all carries both. One scale per row.
+    With fused_fp8_kernels (and CUDA + triton) one kernel does the pass."""
+    import fp8_kernels
+    return fp8_kernels.pack_rows(x, dtype, fused=None)
 
 
 def _unpack_fp8(b, dtype, out_dtype):
@@ -726,6 +774,11 @@ class Block(nn.Module):
         x = x + self.attn(self.n1(x), cos, sin)
         y, aux, z = self.moe(self.n2(x))
         return x + y, aux, z
+
+    def forward_cached(self, x, cos, sin, cache, pos0):
+        x = x + self.attn.forward_cached(self.n1(x), cos, sin, cache, pos0)
+        y, _, _ = self.moe(self.n2(x))
+        return x + y
 
 
 class MoETransformer(nn.Module):
@@ -929,6 +982,36 @@ class MoETransformer(nn.Module):
             nxt = logits.argmax(-1, keepdim=True) if temperature <= 0 else torch.multinomial((logits / temperature).softmax(-1), 1)
             ids = torch.cat([ids, nxt], 1)
         return ids
+
+    @torch.no_grad()
+    def generate_cached(self, ids, n_new, temperature=0.0, kv_fp8=None, cache_dtype=None):
+        """Same result as `generate` (greedy: identical tokens in fp32) but with a KV cache: the prompt is processed once, then one token per step.
+        kv_fp8 (default cfg.kv_cache_fp8) stores the cache as FP8. Text ids only; single process (no expert/context parallelism); prompt + n_new must fit in
+        max_seq_len. Afterwards `self.last_kv_bytes` is the bytes the cache used. Returns the ids with the new tokens appended."""
+        from kv_cache import LayerCache
+        if self.ep_size > 1 or getattr(self, 'cp_size', 1) > 1 or self.layer_range != (0, self.cfg.n_layers):
+            raise ValueError('generate_cached runs on one process with the whole model (no expert/context/pipeline parallelism)')
+        if ids.shape[1] + n_new > self.cfg.max_seq_len:
+            raise ValueError('prompt (%d) + n_new (%d) exceeds max_seq_len (%d); the cache has no room, and it does not re-crop' % (ids.shape[1], n_new, self.cfg.max_seq_len))
+        self.eval()
+        fp8 = self.cfg.kv_cache_fp8 if kv_fp8 is None else kv_fp8
+        B, T0 = ids.shape
+        dt = cache_dtype or self.embed.weight.dtype
+        caches = [LayerCache(self.cfg, B, self.cfg.max_seq_len, fp8, dt, ids.device) for _ in self.blocks]
+        cos_all, sin_all = self._tables(self.cfg.max_seq_len, ids.device)
+        cur, pos = ids, 0
+        for step in range(n_new):
+            new = cur[:, pos:]                                                  # the prompt on the first step, then the one new token
+            x = self.embed(new)
+            cos, sin = cos_all[pos:pos + new.shape[1]], sin_all[pos:pos + new.shape[1]]
+            for b, c in zip(self.blocks, caches):
+                x = b.forward_cached(x, cos, sin, c, pos)
+            logits = self._logits(self.norm(x[:, -1:]))[:, -1]
+            nxt = logits.argmax(-1, keepdim=True) if temperature <= 0 else torch.multinomial((logits / temperature).softmax(-1), 1)
+            pos += new.shape[1]
+            cur = torch.cat([cur, nxt], 1)
+        self.last_kv_bytes = sum(c.nbytes(pos) for c in caches)
+        return cur
 
     def load_full_state(self, full: dict):
         """Load a single-process model's state_dict into this (possibly expert-parallel) model by slicing the experts."""
