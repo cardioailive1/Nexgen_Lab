@@ -1645,6 +1645,27 @@ model BehaviorExample {
   @@map("behavior_examples")
 }
 
+// Preference pairs for the last Axiom stage (preference and safety tuning): the same question with a better and a worse answer.
+model BehaviorPreference {
+  id           String   @id @default(cuid())
+  profileKey   String   @map("profile_key")
+  messages     Json                                             // the conversation up to the last user turn (the behavior's system prompt is added on export)
+  chosen       String   @db.Text
+  rejected     String   @db.Text
+  reason       String?  @db.Text
+  kind         String?                                          // what is wrong with the rejected answer (ungrounded, overconfident, ...)
+  source       String   @default("manual")                      // manual | import | synthetic
+  contentHash  String   @map("content_hash")
+  reviewStatus String   @default("pending") @map("review_status") // pending | approved | rejected
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([profileKey, reviewStatus])
+  @@index([contentHash])
+  @@map("behavior_preferences")
+}
+
 model BehaviorDataset {
   id          String   @id @default(cuid())
   name        String

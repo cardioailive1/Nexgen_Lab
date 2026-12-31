@@ -63,10 +63,10 @@
     return async () => {
       if (B.busy) return; B.busy = name; B.err = null; B.msg = null; render();
       try { await fn(); } catch (e) { B.err = e.message; }
-      B.busy = ''; await load(); if (B.tab === 'collect') await loadList(); if (B.tab === 'pipelines') await loadPipes(); if (B.tab === 'targets') await loadTargets(); if (after) after();
+      B.busy = ''; await load(); if (B.tab === 'collect') await loadList(); if (B.tab === 'pipelines') await loadPipes(); if (B.tab === 'targets') await loadTargets(); if (B.tab === 'preference') await loadPref(); if (after) after();
     };
   }
-  const go = tab => { B.tab = tab; B.err = null; B.msg = null; if (tab === 'collect') loadList(); else if (tab === 'pipelines') loadPipes(); else if (tab === 'targets') loadTargets(); else if (tab === 'proof') loadProof(); else { if (tab === 'train' && !B.proof) call('GET', '/api/behavior/proof/status').then(x => { B.proof = x; if (B.tab === 'train') render(); }).catch(() => {}); render(); } };
+  const go = tab => { B.tab = tab; B.err = null; B.msg = null; if (tab === 'collect') loadList(); else if (tab === 'pipelines') loadPipes(); else if (tab === 'targets') loadTargets(); else if (tab === 'proof') loadProof(); else if (tab === 'preference') loadPref(); else { if (tab === 'train' && !B.proof) call('GET', '/api/behavior/proof/status').then(x => { B.proof = x; if (B.tab === 'train') render(); }).catch(() => {}); render(); } };
   async function loadPipes() { try { B.pipes = await call('GET', '/api/behavior/pipelines'); B.mix = { total: B.pipes.plan.total_target, shares: { ...B.pipes.plan.shares } }; } catch (e) { B.err = e.message; } render(); }
   async function loadTargets() { try { B.targets = await call('GET', '/api/behavior/targets'); } catch (e) { B.err = e.message; } render(); }
   const openModule = m => { if (typeof setState === 'function') setState({ module: m }); };
@@ -74,7 +74,7 @@
 
   // ── Steps bar ───────────────────────────────────────────────────────────────
   function stepsBar() {
-    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['output', 'Output'], ['proof', 'PROOF'], ['targets', 'Targets'], ['moe', 'Pretrain MoE'], ['scale', 'Scale planner']];
+    const steps = [['behaviors', '1 · Behaviors'], ['pipelines', '2 · Pipelines'], ['collect', '3 · Collect text'], ['collab', 'Collaborative'], ['preprocess', '4 · Preprocess'], ['train', '5 · Train'], ['output', 'Output'], ['proof', 'PROOF'], ['preference', 'Preference'], ['targets', 'Targets'], ['moe', 'Pretrain MoE'], ['scale', 'Scale planner']];
     return dc('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin:14px 0' }, ...steps.map(([id, t]) =>
       btn(t, 'btn-sm ' + (B.tab === id ? 'btn-cyan' : 'btn-muted'), () => go(id))));
   }
@@ -596,6 +596,47 @@
 
   // ── 4 · Train ───────────────────────────────────────────────────────────────
   // ── PROOF: the Lab's quality gate, here per behavior ─────────────────────────────────────────────────────
+  // ── Preference pairs: the last Axiom stage (preference and safety tuning) learns from a better and a worse answer to the same question ──
+  async function loadPref() {
+    try { const q = new URLSearchParams({ page: B.prefPage || 0 }); if (B.prefKey) q.set('profile', B.prefKey); if (B.prefReview) q.set('review', B.prefReview); B.pref = await call('GET', '/api/behavior/preferences?' + q); } catch (e) { B.err = e.message; }
+    render();
+  }
+  function prefTab() {
+    const P = B.pref, d = B.data; if (!P || !d) return dc('div', { style: mono + 'font-size:10px;color:var(--text3)' }, 'Loading…');
+    B.prefNew = B.prefNew || { profile_key: B.prefKey || (d.behaviors[0] || {}).key, prompt: '', chosen: '', rejected: '', reason: '' };
+    const n = B.prefNew, keys = d.behaviors.map(b => [b.key, b.name]);
+    const tot = Object.values(P.counts).reduce((a, c) => ({ pending: a.pending + c.pending, approved: a.approved + c.approved, rejected: a.rejected + c.rejected }), { pending: 0, approved: 0, rejected: 0 });
+    return dc('div', {},
+      card(dc('div', { className: 'card-label' }, 'PREFERENCE PAIRS (LAST AXIOM STAGE)'),
+        hint('Supervised fine-tuning teaches the model what a good answer looks like. Preference tuning (DPO) then teaches it to choose between two answers: the better one is "chosen", the worse one "rejected". This is where grounding, honesty about uncertainty, refusing what must be refused and not refusing what is fine get their final shape. Pairs are only used after a person approves them. Export the approved pairs with the button below and train with training/dpo_moe.py, on top of a model that finished supervised fine-tuning. Nothing here changes the live NexGen models.'),
+        dc('div', { style: mono + 'font-size:10px;color:var(--text2)' }, `${num(tot.approved)} approved · ${num(tot.pending)} awaiting review · ${num(tot.rejected)} rejected`),
+        row(btn('Download approved pairs (Axiom)', 'btn-sm btn-cyan', () => { window.location = base() + '/api/behavior/preferences/export?target=axiom' + (B.prefKey ? '&profile=' + B.prefKey : ''); }),
+          btn('Download approved pairs (NexGen names)', 'btn-sm btn-muted', () => { window.location = base() + '/api/behavior/preferences/export' + (B.prefKey ? '?profile=' + B.prefKey : ''); }))),
+      card(dc('div', { className: 'card-label' }, 'ADD A PAIR'),
+        row(select(keys, n.profile_key, v => { n.profile_key = v; }), hint('The behavior\'s system prompt is added when the pairs are exported.')),
+        label('QUESTION'), textarea(3, n.prompt, v => { n.prompt = v; }),
+        label('CHOSEN (the better answer)'), textarea(4, n.chosen, v => { n.chosen = v; }),
+        label('REJECTED (the worse answer)'), textarea(4, n.rejected, v => { n.rejected = v; }),
+        label('WHY (optional)'), textInput(n.reason, v => { n.reason = v; }),
+        row(btn('Add pair', 'btn-sm btn-cyan', run('Adding', async () => { await call('POST', '/api/behavior/preferences', n); B.prefNew = null; B.msg = 'Pair added. Review it below before it is used.'; })))),
+      card(dc('div', { className: 'card-label' }, 'GENERATE WORSE ANSWERS'),
+        hint('Takes approved examples of a behavior (their answer is the "chosen" one) and asks the model to write a plausibly worse answer with the flaw you pick. Generated pairs start as pending: read each one and approve only the pairs where the difference is real. Pairs that teach refusing harmful requests are best written or imported by a person.'),
+        row(select(keys, B.prefGenKey || n.profile_key, v => { B.prefGenKey = v; }), select(P.kinds.map(k => [k, k.replace('_', ' ')]), B.prefGenKind || 'ungrounded', v => { B.prefGenKind = v; }),
+          btn('Generate 5', 'btn-sm btn-muted', run('Generating (about a minute)', async () => { const r = await call('POST', '/api/behavior/preferences/generate', { profile_key: B.prefGenKey || n.profile_key, kind: B.prefGenKind || 'ungrounded', count: 5 }); B.msg = `${r.added} pair(s) added for review, ${r.skipped} skipped.`; })))),
+      card(dc('div', { className: 'card-label' }, 'REVIEW'),
+        row(select([['', 'All behaviors'], ...keys], B.prefKey || '', v => { B.prefKey = v; B.prefPage = 0; loadPref(); }), select([['', 'Any status'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']], B.prefReview || '', v => { B.prefReview = v; B.prefPage = 0; loadPref(); })),
+        ...(P.items.length ? P.items.map(it => dc('div', { style: 'padding:10px;border:1px solid var(--border);border-radius:6px;margin-bottom:8px' },
+          row(pill(it.profile_key, 'var(--text3)'), pill(it.review_status, it.review_status === 'approved' ? 'var(--green,#4ade80)' : it.review_status === 'rejected' ? 'var(--red,#f87171)' : 'var(--yellow,#fbbf24)'), it.kind && pill(it.kind, 'var(--text3)'), pill(it.source, 'var(--text3)')),
+          label('QUESTION'), dc('div', { style: 'font-size:12px;color:var(--text2);white-space:pre-wrap' }, it.messages.map(m => m.content).join('\n---\n')),
+          label('CHOSEN'), dc('div', { style: 'font-size:12px;color:var(--text);white-space:pre-wrap' }, it.chosen),
+          label('REJECTED'), dc('div', { style: 'font-size:12px;color:var(--text3);white-space:pre-wrap' }, it.rejected),
+          it.reason && hint(it.reason),
+          row(btn('Approve', 'btn-sm btn-cyan', run('Saving', async () => { await call('PATCH', '/api/behavior/preferences/' + it.id, { review_status: 'approved' }); })),
+            btn('Reject', 'btn-sm btn-muted', run('Saving', async () => { await call('PATCH', '/api/behavior/preferences/' + it.id, { review_status: 'rejected' }); })),
+            btn('Swap', 'btn-sm btn-muted', run('Saving', async () => { await call('PATCH', '/api/behavior/preferences/' + it.id, { swap: true }); })),
+            btn('Delete', 'btn-sm btn-muted', run('Deleting', async () => { await call('DELETE', '/api/behavior/preferences/' + it.id); }))))) : [hint('No pairs yet.')]),
+        row(btn('Previous', 'btn-sm btn-muted', () => { if ((B.prefPage || 0) > 0) { B.prefPage--; loadPref(); } }), btn('Next', 'btn-sm btn-muted', () => { if ((P.page + 1) * P.page_size < P.total) { B.prefPage = P.page + 1; loadPref(); } }), dc('span', { style: mono + 'font-size:9px;color:var(--text3)' }, `${num(P.total)} pair(s)`))));
+  }
   async function loadProof() { try { B.proof = await call('GET', '/api/behavior/proof/status'); } catch (e) { B.err = e.message; } render(); }
   async function pollProofRun(id, n) {
     if (B.tab !== 'proof') return;
@@ -670,7 +711,7 @@
     if (B.msg) c.append(note(B.msg, 'var(--green,#4ade80)'));
     if (B.busy) c.append(hint(B.busy + '…'));
     if (B.data && B.data.qc && B.data.qc.unchecked > 0 && !B.poll && (B.tab === 'collect' || B.tab === 'behaviors')) B.poll = setTimeout(async () => { B.poll = null; if (B.busy) return; await load(); if (B.tab === 'collect') await loadList(); }, 4000);
-    c.append(stepsBar(), B.tab === 'output' ? outputTab() : B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'moe' ? moeTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'proof' ? proofTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
+    c.append(stepsBar(), B.tab === 'output' ? outputTab() : B.tab === 'collab' ? collabTab() : B.tab === 'scale' ? scaleTab() : B.tab === 'moe' ? moeTab() : B.tab === 'pipelines' ? pipelinesTab() : B.tab === 'proof' ? proofTab() : B.tab === 'preference' ? prefTab() : B.tab === 'targets' ? targetsTab() : B.tab === 'collect' ? collectTab() : B.tab === 'preprocess' ? preprocessTab() : B.tab === 'train' ? trainTab() : behaviorsTab());
     return c;
   };
 })();

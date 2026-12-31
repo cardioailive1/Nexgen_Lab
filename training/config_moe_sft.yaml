@@ -1,0 +1,18 @@
+# Axiom stage 3: supervised fine-tuning on Behavior Lab data. Starts from a FINISHED pretrained or mid-trained checkpoint (the model block is read from it).
+# STATUS: tested on CPU with a tiny model only.
+#   python prepare_sft.py --input axiom_train.jsonl --pretrain-data data/moe_proof --out data/axiom_sft --max-len 2048
+#   python sft_moe.py --config config_moe_sft.yaml            (several GPUs: torchrun with the SAME number of processes as the checkpoint)
+init_from: checkpoints/moe-proof-mid          # or checkpoints/moe-proof-text (skipping mid-training)
+data_dir: data/axiom_sft
+output_dir: checkpoints/moe-proof-sft
+micro_batch_size: 4
+grad_accum: 4
+epochs: 2                  # SFT overfits quickly: 1-3 epochs
+lr: 0.00002                # about 10x lower than pretraining's peak
+min_lr_ratio: 0.1
+weight_decay: 0.0
+grad_clip: 1.0
+log_every: 10
+eval_every: 50
+save_every: 100
+seed: 1

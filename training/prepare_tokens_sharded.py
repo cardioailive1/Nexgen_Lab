@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from prepare_tokens import make_encoder, doc_from_line
+from prepare_tokens import make_encoder, doc_from_line, tokenizer_meta
 
 _ENC = None
 
@@ -77,7 +77,7 @@ def _run_task(job):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--input', required=True, nargs='+'); ap.add_argument('--out', required=True); ap.add_argument('--tokenizer', default='byte')
+    ap.add_argument('--input', required=True, nargs='+'); ap.add_argument('--out', required=True); ap.add_argument('--tokenizer', default='byte'); ap.add_argument('--reserve-chat-tokens', action='store_true', help='add the four Axiom chat tokens to the vocabulary (see AXIOM_STAGES.md)')
     ap.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) - 1)); ap.add_argument('--docs-per-task', type=int, default=20000)
     ap.add_argument('--val-every', type=int, default=50)
     a = ap.parse_args()
@@ -85,6 +85,8 @@ def main():
     if not files:
         raise SystemExit('No input files found.')
     vocab, _ = make_encoder(a.tokenizer)
+    tm = tokenizer_meta(a.tokenizer, vocab, a.reserve_chat_tokens)
+    vocab = tm['vocab_size']
     dtype = np.uint16 if vocab < 65536 else np.uint32
     for d in ('train', 'val', 'done'):
         (Path(a.out) / d).mkdir(parents=True, exist_ok=True)
@@ -102,7 +104,7 @@ def main():
         infos = list(pool.imap(_run_task, jobs))
     shards = {s: [f'{s}/{i["name"]}.bin' for i in infos if i['tokens'].get(s)] for s in ('train', 'val')}
     tokens = {s: sum(i['tokens'].get(s, 0) for i in infos) for s in ('train', 'val')}
-    meta = {'vocab_size': vocab, 'dtype': np.dtype(dtype).name, 'tokenizer': a.tokenizer, 'tokens': tokens, 'shards': shards}
+    meta = {**tm, 'dtype': np.dtype(dtype).name, 'tokens': tokens, 'shards': shards}
     json.dump(meta, open(Path(a.out) / 'meta.json', 'w'), indent=1)
     print(f'train {tokens["train"]:,} tokens in {len(shards["train"])} shards; val {tokens["val"]:,} tokens in {len(shards["val"])} shards; vocab {vocab}')
 

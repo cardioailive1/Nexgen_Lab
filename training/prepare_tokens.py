@@ -58,6 +58,23 @@ def make_encoder(name):
     return len(tok), lambda t: tok.encode(t, add_special_tokens=False) + [eos]
 
 
+def tokenizer_meta(name, base_vocab, reserve_chat_tokens):
+    """The part of meta.json that later stages (supervised fine-tuning, preference tuning, serving) need to rebuild the same encoder.
+    With reserve_chat_tokens the model's vocabulary is the tokenizer's plus the four Axiom chat tokens (axiom_chat.py)."""
+    m = {'tokenizer': name, 'base_vocab': int(base_vocab), 'vocab_size': int(base_vocab)}
+    if name == 'byte':
+        m.update(bos=256, eos=257, pad=258)
+    else:
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained(name)
+        m.update(bos=tok.bos_token_id, eos=tok.eos_token_id, pad=tok.pad_token_id if tok.pad_token_id is not None else (tok.eos_token_id or 0))
+    if reserve_chat_tokens:
+        from axiom_chat import chat_token_map
+        m['chat_tokens'] = chat_token_map(base_vocab)
+        m['vocab_size'] = int(base_vocab) + len(m['chat_tokens'])
+    return m
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--input', required=True, nargs='+')
@@ -65,6 +82,7 @@ def main():
     ap.add_argument('--tokenizer', default='byte')
     ap.add_argument('--val-fraction', type=float, default=0.02)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--reserve-chat-tokens', action='store_true', help='add the four Axiom chat tokens to the vocabulary. Do this for every Axiom pretraining corpus (see AXIOM_STAGES.md)')
     a = ap.parse_args()
 
     vocab, enc = make_encoder(a.tokenizer)
@@ -76,7 +94,10 @@ def main():
     splits = {'val': docs[:n_val], 'train': docs[n_val:] or docs}
     dtype = np.uint16 if vocab < 65536 else np.uint32
     os.makedirs(a.out, exist_ok=True)
-    meta = {'vocab_size': vocab, 'dtype': np.dtype(dtype).name, 'tokenizer': a.tokenizer, 'tokens': {}}
+    tm = tokenizer_meta(a.tokenizer, vocab, a.reserve_chat_tokens)
+    vocab = tm['vocab_size']
+    dtype = np.uint16 if vocab < 65536 else np.uint32
+    meta = {**tm, 'dtype': np.dtype(dtype).name, 'tokens': {}}
     for name, items in splits.items():
         ids = np.fromiter((t for d in items for t in enc(d)), dtype=dtype)
         ids.tofile(os.path.join(a.out, f'{name}.bin'))

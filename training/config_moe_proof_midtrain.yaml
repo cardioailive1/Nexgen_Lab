@@ -1,0 +1,41 @@
+# Axiom Seed (AX-1B) MID-TRAINING (stage 2 of 4): continue the finished pretraining checkpoint on longer sequences and domain text.
+# Starts from the pretrained WEIGHTS (fresh optimiser, fresh schedule), with a longer sequence length and a larger rope_theta so the
+# position scheme stretches to the new length. The `model:` block must match the pretrained checkpoint except rope_theta / max_seq_len / attn_window.
+# STATUS: tested on CPU with a tiny model only. Never run on a GPU.
+#   python train_moe_scratch.py --config config_moe_proof_midtrain.yaml --min-base-tokens 1000000000
+# (the base must have finished pretraining AND seen at least that many tokens; --allow-weak-base skips that for pipeline tests)
+status: runnable
+stage: midtrain
+init_from: checkpoints/moe-proof-text        # the finished pretraining output folder (or one of its step_N folders)
+data_dir: data/moe_proof_long                # long documents + domain text, tokenised WITH --reserve-chat-tokens like the pretraining corpus
+output_dir: checkpoints/moe-proof-mid
+
+model:
+  vocab_size: auto
+  d_model: 768
+  n_layers: 16
+  n_heads: 12
+  n_kv_heads: 4
+  n_experts: 64
+  top_k: 8
+  expert_dim: 384
+  max_seq_len: 8192
+  rope_theta: 500000.0       # was 10000 in pretraining
+  attn_window: 2048
+  global_every: 4
+  aux_loss_coef: 0.01
+  z_loss_coef: 0.001
+
+seq_len: 8192
+micro_batch_size: 1
+grad_accum: 32
+max_steps: 100
+lr: 0.0001                   # lower than pretraining: the weights already know the subject
+min_lr_ratio: 0.1
+warmup_steps: 10
+weight_decay: 0.1
+grad_clip: 1.0
+bf16: true
+log_every: 10
+save_every: 50
+seed: 2

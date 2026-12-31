@@ -11,6 +11,7 @@ const bp = require('./behavior-pipeline');
 const bt = require('./behavior-targets');
 const media = require('./media-output');
 const bweb = require('./behavior-web');
+const registerPreferences = require('./behavior-preferences');
 
 const TRAIN_TIERS = {
   flash: { base: 'Qwen/Qwen3.5-9B-Instruct', gpu: '1x 48GB GPU', loraR: 16, lr: 0.0002 },
@@ -195,6 +196,8 @@ module.exports = function registerBehaviorLab(app, deps) {
 
   // ── Collect ─────────────────────────────────────────────────────────────────
   const profileOr404 = async (key, res) => { const p = await prisma.behaviorProfile.findUnique({ where: { key: String(key || '') } }); if (!p) res.status(404).json({ error: 'Behavior not found.' }); return p; };
+
+  registerPreferences(app, { prisma, read, write, wrap, profileOr404, ask });
 
   app.get('/api/behavior/examples', ...read, wrap(async (req, res) => {
     const where = {};
