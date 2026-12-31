@@ -96,6 +96,9 @@ def main():
             torch.cuda.set_device(local)
             device = f'cuda:{local}'
         dist.init_process_group('nccl' if device.startswith('cuda') else 'gloo')
+    if mc.expert_fp8_real:
+        from fp8_linear import check_fp8
+        check_fp8(mc.d_model, mc.expert_dim, device)                 # refuse at the start, not at step 1
     torch.manual_seed(int(cfg.get('seed', 1)) + 17 * (rank // ep))
     pipe = Pipeline(mc, pp, world, rank, cfg.get('pp_layers'), device)
     model = pipe.model

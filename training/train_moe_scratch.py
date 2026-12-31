@@ -303,7 +303,7 @@ def main():
         if mc.multimodal:
             print(f"  eyes (vision) {c['vision'] / 1e6:.1f}M, ears (audio in) {c['audio_in'] / 1e6:.1f}M, voice (audio out) {c['audio_out'] / 1e6:.1f}M parameters; "
                   f"{mc.image_tokens} tokens per image, {mc.audio_codebooks} audio codes per speech frame")
-        print(f"switches: activation_checkpointing={mc.activation_checkpointing}, expert_impl={mc.expert_impl}, shard_dense={shard_dense}")
+        print(f"switches: activation_checkpointing={mc.activation_checkpointing}, expert_impl={mc.expert_impl}, expert_fp8_real={mc.expert_fp8_real}, expert_fp8_emulated={mc.expert_fp8}, shard_dense={shard_dense}")
         print(f"each of {world} GPU(s) holds {mem['held_params'] / 1e9:.3f}B parameters; rough memory {mem['states_gb']:.1f} GB for weights, gradients and Adam "
               f"+ about {mem['activations_gb']:.1f} GB activations (estimate)")
         tokens_step = micro_bs * accum * seq_len * (world // cp)
@@ -328,6 +328,9 @@ def main():
             torch.cuda.set_device(local)
             device = f'cuda:{local}'
         dist.init_process_group('nccl' if device.startswith('cuda') else 'gloo')
+    if mc.expert_fp8_real:
+        from fp8_linear import check_fp8
+        check_fp8(mc.d_model, mc.expert_dim, device)                 # refuse at the start, not at step 1
     torch.manual_seed(int(cfg.get('seed', 1)))                       # same init on every rank for the replicated weights
     model = MoETransformer(mc, ep_size=world, ep_rank=rank, ep_group=dist.group.WORLD if world > 1 else None)
     # experts must differ across ranks, so re-seed just the expert weights per rank
