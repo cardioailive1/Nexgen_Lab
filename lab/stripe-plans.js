@@ -43,11 +43,11 @@ function register(app, { prisma, stripe, authenticateCustomer, requireOrgMembers
     if (!stripe) return res.status(503).json({ error: 'Payments are not configured on this server.' });
     try {
       const plan = String(req.body.plan || ''), interval = req.body.interval === 'year' ? 'year' : 'month';
-      if (!PAID.includes(plan)) return res.status(400).json({ error: 'Choose Pro, Max or Ultra. Team and Enterprise plans are arranged with sales@corverxis.com.' });
+      if (!PAID.includes(plan)) return res.status(400).json({ error: 'Choose Pro, Max or Ultra. Team and Enterprise plans are arranged with support@corverxis.com.' });
       const price = priceFor(plan, interval);
       if (!price) return res.status(400).json({ error: interval === 'year' ? 'Annual billing is not available for that plan.' : 'That plan is not available for purchase yet.' });
       const o = await prisma.organization.findUnique({ where: { id: req.params.orgId }, select: { plan: true, stripeCustomerId: true, stripeSubscriptionId: true, billingEmail: true } });
-      if (['team', 'enterprise'].includes(o.plan)) return res.status(409).json({ error: 'Your organization is on a Team or Enterprise plan. Contact sales@corverxis.com to change it.' });
+      if (['team', 'enterprise'].includes(o.plan)) return res.status(409).json({ error: 'Your organization is on a Team or Enterprise plan. Contact support@corverxis.com to change it.' });
       if (o.stripeSubscriptionId) return res.status(409).json({ error: 'You already have a subscription. Use Manage billing to change or cancel it.', code: 'use_portal' });
       const org = await prisma.organization.findUnique({ where: { id: req.params.orgId }, select: { createdByUserId: true } });
       const ownerHadTrial = !!(await prisma.organization.findFirst({ where: { createdByUserId: org.createdByUserId, OR: [{ trialStartedAt: { not: null } }, { stripeSubscriptionId: { not: null } }] }, select: { id: true } }));

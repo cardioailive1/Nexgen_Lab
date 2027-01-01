@@ -7122,10 +7122,10 @@ async function sendUpgradeNotice(org, kind, periodKey, trial) {
       <h2 style="margin:0 0 12px">${escHtml(content.headline)}</h2>
       ${content.lines.map(l => `<p style="margin:0 0 10px;line-height:1.5">${escHtml(l)}</p>`).join('')}
       <p style="margin:18px 0"><a href="${url}" style="background:#00A8D6;color:#fff;text-decoration:none;padding:10px 18px;border-radius:6px;display:inline-block">${escHtml(content.cta)}</a></p>
-      <p style="margin:0 0 6px;font-size:13px;color:#4A6C84">Open the Usage tab in the Console to see the plans. To upgrade now, reply to this email or write to sales@corverxis.com.</p>
+      <p style="margin:0 0 6px;font-size:13px;color:#4A6C84">Open the Usage tab in the Console to see the plans. To upgrade now, reply to this email or write to support@corverxis.com.</p>
       <p style="margin:18px 0 0;font-size:12px;color:#7A8FA6">You get this account notice because you are the billing contact for ${escHtml(org.name)} on NexGen by Corverxis Technologies. Turn it off any time under Organization in the Console, or reply "stop".</p></div>`;
-    const text = `${content.headline}\n\n${content.lines.join('\n\n')}\n\n${content.cta}: ${url}\nTo upgrade now, reply to this email or write to sales@corverxis.com.\n\nYou get this notice as the billing contact for ${org.name}. Turn it off under Organization in the Console, or reply "stop".`;
-    const r = await mailer.sendMail({ to, subject: content.subject, html, text, replyTo: 'sales@corverxis.com' });
+    const text = `${content.headline}\n\n${content.lines.join('\n\n')}\n\n${content.cta}: ${url}\nTo upgrade now, reply to this email or write to support@corverxis.com.\n\nYou get this notice as the billing contact for ${org.name}. Turn it off under Organization in the Console, or reply "stop".`;
+    const r = await mailer.sendMail({ to, subject: content.subject, html, text, replyTo: 'support@corverxis.com' });
     if (!r.ok) { await prisma.upgradeNotice.delete({ where:{ id: notice.id } }).catch(() => {}); console.error('[mail] upgrade notice failed:', r.error); return { sent: false }; }
     return { sent: true, to };
   } catch (e) { console.error('[mail] upgrade notice error:', e.message); return { sent: false }; }
