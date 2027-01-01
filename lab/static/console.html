@@ -2744,7 +2744,7 @@ function nxUpgradeCard(u){
   var extra=u.code==='no_credit'?'<button class="mact" onclick="nxGoPlans()">Add credits</button>'
     :u.code==='usage_limit'?'<div style="font-size:11px;color:var(--dim);margin-top:6px">'+(u.resets_at?'Your allowance resets '+ex(new Date(u.resets_at).toLocaleString())+'. ':'')+'You can also add credits and turn on "Use credits when I reach my limit" in the Usage tab.</div>':'';
   return '<div style="margin-top:10px"><div style="font-size:12px;margin-bottom:8px">'+head+(rows?' Upgrade to keep going:':'')+'</div>'
-    +(rows?'<div style="display:flex;gap:10px;flex-wrap:wrap">'+rows+'</div>':'<div style="font-size:12px;color:var(--dim)">Contact sales@corverxis.com for higher limits.</div>')+extra+'</div>';
+    +(rows?'<div style="display:flex;gap:10px;flex-wrap:wrap">'+rows+'</div>':'<div style="font-size:12px;color:var(--dim)">Contact support@corverxis.com for higher limits.</div>')+extra+'</div>';
 }
 // ── Promotional banner for Free users: rotates a few messages, counts down the free trial, and can be dismissed for the day
 // (not once the trial has ended).
@@ -4027,7 +4027,7 @@ function renderOrgView() {
       + ((window._billLoaded === org.id && _receipts.length) ? _receipts.map(function(r){return '<div style="display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid #1B3050"><span>'+new Date(r.created_at).toLocaleDateString()+' &middot; '+ex(r.description)+'</span><span style="color:#22D3A5">+$'+r.amount_usd.toFixed(2)+'</span></div>';}).join('')
           : '<span style="color:#7A9CC4">'+((window._billLoaded === org.id) ? 'No purchases yet.' : 'Loading&hellip;')+'</span>')
     + '</div></div>'
-    + '<div class="os-msg">Subscription checkout, invoices and card management are coming soon. For plan changes or an invoice now, email <a href="mailto:sales@corverxis.com" style="color:#00CFFF">sales@corverxis.com</a>.</div>';
+    + '<div class="os-msg">Subscription checkout, invoices and card management are coming soon. For plan changes or an invoice now, email <a href="mailto:support@corverxis.com" style="color:#00CFFF">support@corverxis.com</a>.</div>';
   if (window._billLoaded !== org.id) { window._billLoaded = org.id; loadCredits().then(function(){ renderOrgView(); }); }
 
   var danger = isOwner
@@ -4664,7 +4664,7 @@ function nxPlansHtml(current){
   return '<div class="key-card" style="margin-bottom:16px"><div style="font-family:var(--mono);font-size:10px;color:var(--muted,#4A6C84);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Plans</div>'
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">'+cards+'</div>'
     +(['pro','max','ultra'].indexOf(cur)>=0?'<div style="margin-top:12px"><button class="key-act-btn" onclick="nxManageBilling()">Manage billing</button> <span style="font-size:11px;color:#7A9CC4">Change card, switch plan, download invoices or cancel. Owner only.</span></div>':'')
-    +'<div style="margin-top:12px;font-size:11px;color:#7A9CC4">Teams of 5&ndash;150 get Team plans (Standard from $20/seat, Premium from $100/seat) and larger organizations can use Enterprise. Email <a href="mailto:sales@corverxis.com" style="color:#00CFFF">sales@corverxis.com</a>. <a href="/pricing" target="_blank" rel="noopener" style="color:#00CFFF">Compare all plans &rarr;</a></div></div>';
+    +'<div style="margin-top:12px;font-size:11px;color:#7A9CC4">Teams of 5&ndash;150 get Team plans (Standard from $20/seat, Premium from $100/seat) and larger organizations can use Enterprise. Email <a href="mailto:support@corverxis.com" style="color:#00CFFF">support@corverxis.com</a>. <a href="/pricing" target="_blank" rel="noopener" style="color:#00CFFF">Compare all plans &rarr;</a></div></div>';
 }
 
 function renderUsageView() {

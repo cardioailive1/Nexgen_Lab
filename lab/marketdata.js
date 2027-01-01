@@ -2,7 +2,7 @@
 // Free, no API key. EDGAR asks every client to identify itself in the User-Agent (set SEC_USER_AGENT on the server).
 'use strict';
 
-const UA = () => process.env.SEC_USER_AGENT || 'Corverxis NexGen Console (admin@corverxis.ai)';
+const UA = () => process.env.SEC_USER_AGENT || 'Corverxis NexGen Console (support@corverxis.com)';
 const TICKERS_URL = 'https://www.sec.gov/files/company_tickers.json';
 const FACTS_URL = cik => `https://data.sec.gov/api/xbrl/companyfacts/CIK${String(cik).padStart(10, '0')}.json`;
 

@@ -99,7 +99,7 @@ function content(stage, org) {
       headline: 'Which NexGen plan fits?',
       blocks: [
         { items: ['Pro, $20 a month: Flash and Pro models, everyday work, agents, memory and API access.', 'Max, $100 a month: 5x the usage of Pro, $100 of API credit included each month, higher rate limits and priority support.', 'Ultra, $200 a month: 10x the usage of Pro with a weekly limit only, $200 of API credit included each month, the highest rate limits and a priority queue.'] },
-        { p: 'Most people start on Pro and move up only if they keep reaching the limit. Team and Enterprise plans are available through sales@corverxis.com.' },
+        { p: 'Most people start on Pro and move up only if they keep reaching the limit. Team and Enterprise plans are available through support@corverxis.com.' },
       ], cta: 'Compare plans' };
     default: return { subject: 'A last note about your NexGen plan', preheader: 'Your Free plan stays as it is. Upgrade whenever it suits you.',
       headline: 'Your Free plan is still here',
@@ -118,10 +118,10 @@ function render(stage, org, { url, unsubUrl }) {
     <div style="display:none;max-height:0;overflow:hidden">${esc(c.preheader)}</div>
     <h2 style="margin:0 0 14px">${esc(c.headline)}</h2>${body}
     <p style="margin:20px 0"><a href="${esc(url)}" style="background:#00A8D6;color:#fff;text-decoration:none;padding:11px 20px;border-radius:6px;display:inline-block">${esc(c.cta)}</a></p>
-    <p style="margin:0 0 6px;font-size:13px;color:#4A6C84">Questions? Reply to this email or write to sales@corverxis.com.</p>
+    <p style="margin:0 0 6px;font-size:13px;color:#4A6C84">Questions? Reply to this email or write to support@corverxis.com.</p>
     <p style="margin:18px 0 0;font-size:12px;color:#7A8FA6">You get this because you are the billing contact for ${esc(org.name)} on NexGen by Corverxis Technologies. <a href="${esc(unsubUrl)}" style="color:#7A8FA6">Unsubscribe from upgrade emails</a>.</p></div>`;
   const text = `${c.headline}\n\n` + c.blocks.map(b => b.p ? b.p : b.items.map(i => '- ' + i).join('\n')).join('\n\n') +
-    `\n\n${c.cta}: ${url}\nQuestions? Reply to this email or write to sales@corverxis.com.\n\nYou get this as the billing contact for ${org.name}. Unsubscribe: ${unsubUrl}`;
+    `\n\n${c.cta}: ${url}\nQuestions? Reply to this email or write to support@corverxis.com.\n\nYou get this as the billing contact for ${org.name}. Unsubscribe: ${unsubUrl}`;
   return { subject: c.subject, html, text };
 }
 
@@ -137,7 +137,7 @@ function register(app, { prisma, mailer, consoleUrl, orgEmailRecipients, authent
     try { row = await prisma.upgradeNotice.create({ data: { organizationId: org.id, kind: stage.kind, periodKey: 'once' } }); }
     catch (e) { if (e.code === 'P2002') return { sent: false, duplicate: true }; throw e; }
     const l = links(org), m = render(stage, org, l);
-    const r = await mailer.sendMail({ to, subject: m.subject, html: m.html, text: m.text, replyTo: 'sales@corverxis.com', headers: headers(l) });
+    const r = await mailer.sendMail({ to, subject: m.subject, html: m.html, text: m.text, replyTo: 'support@corverxis.com', headers: headers(l) });
     if (!r.ok) { await prisma.upgradeNotice.delete({ where: { id: row.id } }).catch(() => {}); console.error('[mail] upsell failed:', r.error); return { sent: false, reason: r.error }; }
     return { sent: true, to };
   }
@@ -203,7 +203,7 @@ function register(app, { prisma, mailer, consoleUrl, orgEmailRecipients, authent
     if (!secret()) return res.status(503).json({ error: 'Set UNSUBSCRIBE_SECRET (or SECRETS_ENCRYPTION_KEY) so unsubscribe links can be signed.' });
     const stage = pick(req.body.plan, req.body.stage);
     const l = links(sampleOrg), m = render(stage, sampleOrg, l);
-    const r = await mailer.sendMail({ to, subject: '[Test] ' + m.subject, html: m.html, text: m.text, replyTo: 'sales@corverxis.com' });
+    const r = await mailer.sendMail({ to, subject: '[Test] ' + m.subject, html: m.html, text: m.text, replyTo: 'support@corverxis.com' });
     r.ok ? res.json({ sent: true }) : res.status(502).json({ error: r.error || 'Could not send.' });
   });
   app.get('/api/upsell/summary', ...staff, async (req, res) => {
