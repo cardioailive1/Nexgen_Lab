@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NexGen Studio</title>
+<style>
+:root{--bg:#0a1628;--card:#10213a;--line:#1f3556;--text:#e8f0fb;--mut:#8fb0d8;--acc:#00cfff;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0}header a{color:var(--mut);text-decoration:none;font-size:13px}header .sp{flex:1}
+nav{display:flex;gap:6px;padding:12px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav button{background:transparent;border:1px solid var(--line);color:var(--mut);padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit}
+nav button.on{background:var(--acc);color:#04121f;border-color:var(--acc);font-weight:600}
+nav button[disabled]{opacity:.45;cursor:not-allowed}
+main{max-width:1100px;margin:0 auto;padding:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px;text-transform:uppercase;letter-spacing:.05em}
+textarea,input[type=text],select,input[type=number]{width:100%;background:#0b1a2f;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:10px;font:inherit}
+textarea{min-height:110px;resize:vertical}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}.row>*{flex:1;min-width:150px}
+.btn{background:var(--acc);color:#04121f;border:0;border-radius:8px;padding:10px 18px;font-weight:600;cursor:pointer;font:inherit;font-weight:600}
+.btn.alt{background:transparent;color:var(--acc);border:1px solid var(--acc)}.btn[disabled]{opacity:.5;cursor:wait}
+.note{font-size:13px;color:var(--mut)}.err{color:var(--bad);font-size:14px;margin-top:10px}.ok{color:var(--ok)}
+.off{border:1px dashed var(--line);border-radius:10px;padding:16px;color:var(--mut)}
+.steps{font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--mut);max-height:150px;overflow:auto;margin-top:10px}
+.report h1,.report h2,.report h3{margin:18px 0 6px}.report p,.report li{color:#d6e3f5}.report a{color:var(--acc)}
+iframe{width:100%;height:560px;border:1px solid var(--line);border-radius:10px;background:#fff}
+img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line);margin-top:10px}
+.slide{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}.slide b{min-width:96px;color:var(--acc);font-weight:600}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>NexGen Studio</h1><span class="note" id="who"></span><span class="sp"></span><a href="/console">← Console</a></header>
+<nav id="tabs"></nav>
+<main>
+<div id="gate" class="card hide"></div>
+
+<section id="t-research" class="hide">
+  <div class="card">
+    <label>Question</label><textarea id="r-q" placeholder="What do you want researched? e.g. How do mixture-of-experts language models compare with dense models for inference cost?"></textarea>
+    <div class="row"><div><label>Depth</label><select id="r-d"><option value="quick">Quick (2 searches)</option><option value="standard" selected>Standard (3 searches)</option><option value="thorough">Thorough (5 searches)</option></select></div><div><button class="btn" id="r-go">Research</button></div></div>
+    <p class="note">Searches the web, reads short excerpts of the top pages, and writes a report where every statement points to a source. It reads excerpts, not whole papers, and it can be wrong: open the sources.</p>
+    <div class="steps hide" id="r-steps"></div><div class="err" id="r-err"></div>
+  </div>
+  <div class="card hide" id="r-out"><div class="row"><button class="btn alt" id="r-dl">Download .md</button><button class="btn alt" id="r-docx">Download Word</button></div><div class="report" id="r-rep"></div></div>
+</section>
+
+<section id="t-website" class="hide">
+  <div class="card">
+    <label id="w-lbl">Describe the website</label><textarea id="w-p" placeholder="e.g. A landing page for a bakery in Brooklyn: hero, menu highlights, opening hours, location, and a contact form."></textarea>
+    <div class="row"><div><button class="btn" id="w-go">Build website</button> <button class="btn alt hide" id="w-new">Start over</button></div></div>
+    <p class="note">Builds one responsive HTML page (single file, no outside libraries). To change it, type what to change and press the button again. Pages over 8,000 characters cannot be edited by the model. The preview runs in a sandbox. This does not publish or host the site.</p>
+    <div class="err" id="w-err"></div>
+  </div>
+  <div class="card hide" id="w-out"><div class="row"><button class="btn alt" id="w-dl">Download .html</button><button class="btn alt" id="w-tab">Open in new tab</button><span class="note" id="w-meta"></span></div><iframe id="w-frame" sandbox="allow-scripts"></iframe></div>
+</section>
+
+<section id="t-slides" class="hide">
+  <div class="card">
+    <label>Topic or your material</label><textarea id="s-p" placeholder="Paste notes or describe the talk. Numbers you give can become charts; the model is told not to invent figures."></textarea>
+    <div class="row"><div><label>Slides</label><input type="number" id="s-n" value="8" min="3" max="20"></div><div><label>Audience</label><input type="text" id="s-a" placeholder="e.g. investors, new hires"></div><div><label>Theme</label><select id="s-t"></select></div></div>
+    <div style="margin-top:12px"><button class="btn" id="s-go">Plan the deck</button></div>
+    <div class="err" id="s-err"></div>
+  </div>
+  <div class="card hide" id="s-out">
+    <p class="note">Edit the deck below if you like (it is JSON: titles, bullets, numbers), then build the PowerPoint file.</p>
+    <div id="s-list"></div>
+    <label>Deck (editable)</label><textarea id="s-json" style="min-height:220px;font:12px ui-monospace,Menlo,monospace"></textarea>
+    <div style="margin-top:12px"><button class="btn" id="s-build">Build .pptx</button></div>
+  </div>
+</section>
+
+<section id="t-image" class="hide">
+  <div class="card">
+    <label>Create an image</label><textarea id="i-p" placeholder="Describe the picture"></textarea>
+    <div class="row"><div><label>Size</label><select id="i-s"><option>1024x1024</option><option>1536x1024</option><option>1024x1536</option><option>512x512</option></select></div><div><button class="btn" id="i-go">Create</button></div></div>
+    <div class="err" id="i-err"></div><div id="i-out"></div>
+  </div>
+  <div class="card">
+    <label>Edit an image</label><input type="file" id="e-f" accept="image/png,image/jpeg,image/webp"><label>What to change</label><textarea id="e-p" style="min-height:70px" placeholder="e.g. Make the sky a sunset, remove the car"></textarea>
+    <div style="margin-top:12px"><button class="btn" id="e-go">Edit</button></div><p class="note">Pictures are shrunk to fit (about 2 MB). Edits need an image-editing model connected to the server.</p>
+    <div class="err" id="e-err"></div><div id="e-out"></div>
+  </div>
+</section>
+
+<section id="t-video" class="hide">
+  <div class="card">
+    <label>Describe the video</label><textarea id="v-p" placeholder="e.g. A drone shot over a coastal town at sunrise"></textarea>
+    <div class="row"><div><label>Length</label><select id="v-l"><option value="3">3 seconds</option><option value="5" selected>5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option></select></div><div><label>Shape</label><select id="v-s"><option value="1280x720">Wide 16:9</option><option value="720x1280">Tall 9:16</option><option value="1024x1024">Square</option><option value="640x360">Small wide</option></select></div><div><button class="btn" id="v-go">Make video</button></div></div>
+    <p class="note">Video models are slow: this can take several minutes. Needs a video model connected to the server.</p>
+    <div class="err" id="v-err"></div><div id="v-out"></div>
+  </div>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  var SURL = 'https://qimznxxpmnwvnumamqfx.supabase.co', SKEY = 'sb_publishable_8ozrgPtY6Vb1RHopk0HNxg_w8aUc5FJ';   // same project as the Console
+  var BACKEND = (function () { try { return (localStorage.getItem('nexgen_backend_url') || 'https://nexgen-frontier-lab.onrender.com').replace(/\/+$/, ''); } catch (e) { return 'https://nexgen-frontier-lab.onrender.com'; } })();
+  var sb = supabase.createClient(SURL, SKEY), S = { org: null, status: null, html: '' };
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+  function token() { return sb.auth.getSession().then(function (r) { return r && r.data && r.data.session ? r.data.session.access_token : null; }); }
+  function api(method, path, body, raw) {
+    return token().then(function (t) {
+      if (!t) throw new Error('Sign in to the Console first, then reload this page.');
+      var h = { Authorization: 'Bearer ' + t, 'x-nexgen-org': S.org.id };
+      if (body) h['Content-Type'] = 'application/json';
+      return fetch(BACKEND + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+        if (raw && r.ok) return r;
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) throw new Error(typeof j.error === 'string' ? j.error : (j.error && j.error.message) || 'Request failed (' + r.status + ')');
+          return j;
+        });
+      });
+    });
+  }
+  var studio = function (p) { return '/api/organizations/' + encodeURIComponent(S.org.id) + '/studio' + p; };
+  function busy(btn, on, label) { btn.disabled = on; if (label) btn.dataset.l = btn.dataset.l || btn.textContent; btn.textContent = on ? label : (btn.dataset.l || btn.textContent); }
+  function save(name, blob) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000); }
+
+  // tiny, safe Markdown: everything is escaped first
+  function md(src) {
+    var out = [], list = false;
+    String(src).split('\n').forEach(function (raw) {
+      var l = esc(raw).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*]+)\*/g, '$1<i>$2</i>').replace(/_([^_]+)_/g, '<i>$1</i>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      var m;
+      if ((m = /^(#{1,3})\s+(.*)$/.exec(l))) { if (list) { out.push('</ul>'); list = false; } out.push('<h' + m[1].length + '>' + m[2] + '</h' + m[1].length + '>'); }
+      else if ((m = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(l))) { if (!list) { out.push('<ul>'); list = true; } out.push('<li>' + m[1] + '</li>'); }
+      else if (!l.trim()) { if (list) { out.push('</ul>'); list = false; } }
+      else { if (list) { out.push('</ul>'); list = false; } out.push('<p>' + l + '</p>'); }
+    });
+    if (list) out.push('</ul>');
+    return out.join('');
+  }
+
+  var TABS = [['research', 'Deep Research', 'research'], ['website', 'Website', 'website'], ['slides', 'Slides', 'slides'], ['image', 'Images', 'image'], ['video', 'Video', 'video']];
+  function showTab(k) {
+    TABS.forEach(function (t) { $('t-' + t[0]).classList.toggle('hide', t[0] !== k); });
+    Array.prototype.forEach.call($('tabs').children, function (b) { b.classList.toggle('on', b.dataset.k === k); });
+    var f = S.status.features, need = { research: f.research, website: f.website, slides: f.slides, image: f.image || f.image_edit, video: f.video }[k];
+    var msg = { research: 'Deep Research needs web search (BRAVE_API_KEY) and a model endpoint set on the server.', website: 'The Website Builder needs a model endpoint set on the server.', slides: 'Slides need a model endpoint set on the server.', image: 'Images need an image model connected to the server (NEXGEN_IMAGE_INFERENCE_URL).', video: 'Video needs a video model connected to the server (NEXGEN_VIDEO_INFERENCE_URL).' }[k];
+    var g = $('gate'); g.classList.toggle('hide', !!need); g.className = need ? 'card hide' : 'card off'; g.textContent = need ? '' : msg + ' Ask your administrator.';
+  }
+
+  // ── Deep Research ──
+  $('r-go').onclick = function () {
+    var b = $('r-go'); $('r-err').textContent = ''; $('r-out').classList.add('hide');
+    busy(b, true, 'Researching…'); var st = $('r-steps'); st.classList.remove('hide'); st.textContent = 'Starting…';
+    api('POST', studio('/research'), { question: $('r-q').value, depth: $('r-d').value }).then(function (j) {
+      return (function poll(n) {
+        return sleep(2500).then(function () { return api('GET', studio('/research/' + j.job_id)); }).then(function (r) {
+          st.textContent = (r.steps || []).join('\n'); st.scrollTop = st.scrollHeight;
+          if (r.status === 'error') throw new Error(r.error || 'Research failed.');
+          if (r.status === 'done') return r;
+          if (n > 240) throw new Error('This is taking too long. Try a quicker depth.');
+          return poll(n + 1);
+        });
+      })(0);
+    }).then(function (r) { S.report = r.report; $('r-rep').innerHTML = md(r.report); $('r-out').classList.remove('hide'); })
+      .catch(function (e) { $('r-err').textContent = e.message; }).then(function () { busy(b, false); });
+  };
+  $('r-dl').onclick = function () { save('research-report.md', new Blob([S.report || ''], { type: 'text/markdown' })); };
+  $('r-docx').onclick = function () {
+    api('POST', '/api/organizations/' + encodeURIComponent(S.org.id) + '/artifacts/export', { format: 'docx', title: 'Research report', content: S.report || '' }, true)
+      .then(function (r) { return r.blob(); }).then(function (b) { save('research-report.docx', b); }).catch(function (e) { $('r-err').textContent = e.message; });
+  };
+
+  // ── Website ──
+  function showSite(html, meta) {
+    S.html = html; $('w-frame').srcdoc = html; $('w-out').classList.remove('hide'); $('w-new').classList.remove('hide');
+    $('w-meta').textContent = meta; $('w-lbl').textContent = 'What should change?'; $('w-p').value = ''; $('w-p').placeholder = 'e.g. Make the header dark blue and add a pricing section';
+    $('w-go').textContent = 'Apply change'; $('w-go').dataset.l = 'Apply change';
+  }
+  $('w-go').onclick = function () {
+    var b = $('w-go'), edit = !!S.html; $('w-err').textContent = '';
+    busy(b, true, edit ? 'Editing…' : 'Building…');
+    api('POST', studio('/site'), edit ? { current_html: S.html, instruction: $('w-p').value } : { prompt: $('w-p').value })
+      .then(function (r) { showSite(r.html, r.chars.toLocaleString() + ' characters' + (r.editable ? '' : ' (too long for the model to edit again)')); })
+      .catch(function (e) { $('w-err').textContent = e.message; }).then(function () { busy(b, false); });
+  };
+  $('w-new').onclick = function () { S.html = ''; $('w-out').classList.add('hide'); $('w-new').classList.add('hide'); $('w-lbl').textContent = 'Describe the website'; $('w-p').placeholder = 'Describe the website'; $('w-go').textContent = 'Build website'; $('w-go').dataset.l = 'Build website'; };
+  $('w-dl').onclick = function () { save('website.html', new Blob([S.html], { type: 'text/html' })); };
+  $('w-tab').onclick = function () { var w = window.open(URL.createObjectURL(new Blob([S.html], { type: 'text/html' })), '_blank'); if (w) w.opener = null; };
+
+  // ── Slides ──
+  $('s-go').onclick = function () {
+    var b = $('s-go'); $('s-err').textContent = ''; busy(b, true, 'Planning…');
+    api('POST', studio('/slides/plan'), { topic: $('s-p').value, count: Number($('s-n').value), audience: $('s-a').value }).then(function (r) {
+      $('s-json').value = JSON.stringify(r.deck, null, 2); $('s-out').classList.remove('hide'); renderDeck(r.deck);
+    }).catch(function (e) { $('s-err').textContent = e.message; }).then(function () { busy(b, false); });
+  };
+  function renderDeck(d) { $('s-list').innerHTML = d.slides.map(function (s, i) { return '<div class="slide"><b>' + (i + 1) + '. ' + esc(s.layout) + '</b><span>' + esc(s.title || s.quote || s.value || '') + '</span></div>'; }).join(''); }
+  $('s-json').oninput = function () { try { renderDeck(JSON.parse($('s-json').value)); $('s-err').textContent = ''; } catch (e) { $('s-err').textContent = 'The deck text is not valid JSON yet.'; } };
+  $('s-build').onclick = function () {
+    var deck; try { deck = JSON.parse($('s-json').value); } catch (e) { $('s-err').textContent = 'The deck text is not valid JSON.'; return; }
+    var b = $('s-build'); busy(b, true, 'Building…');
+    api('POST', studio('/slides/build'), { deck: deck, theme: $('s-t').value }, true).then(function (r) { return r.blob(); })
+      .then(function (bl) { save((deck.title || 'presentation').replace(/[^\w.-]+/g, '-').slice(0, 50) + '.pptx', bl); $('s-err').textContent = ''; })
+      .catch(function (e) { $('s-err').textContent = e.message; }).then(function () { busy(b, false); });
+  };
+
+  // ── Images ──
+  function showImages(box, data) {
+    box.innerHTML = '';
+    data.forEach(function (d) { var i = new Image(); i.className = 'out'; i.alt = 'Generated image'; i.src = 'data:image/png;base64,' + d.b64_json; box.appendChild(i);
+      var a = document.createElement('div'); var bt = document.createElement('button'); bt.className = 'btn alt'; bt.textContent = 'Download'; bt.style.marginTop = '8px';
+      bt.onclick = function () { fetch(i.src).then(function (r) { return r.blob(); }).then(function (b) { save('image.png', b); }); }; a.appendChild(bt); box.appendChild(a); });
+  }
+  $('i-go').onclick = function () {
+    var b = $('i-go'); $('i-err').textContent = ''; busy(b, true, 'Creating…');
+    api('POST', '/v1/images/generations', { prompt: $('i-p').value, size: $('i-s').value }).then(function (r) { showImages($('i-out'), r.data); })
+      .catch(function (e) { $('i-err').textContent = e.message; }).then(function () { busy(b, false); });
+  };
+  function shrink(file) {
+    return new Promise(function (ok, no) {
+      var u = URL.createObjectURL(file), im = new Image();
+      im.onload = function () {
+        var max = 1024, s = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * s); c.height = Math.round(im.height * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', 0.85));
+      };
+      im.onerror = function () { URL.revokeObjectURL(u); no(new Error('That file could not be read as a picture.')); };
+      im.src = u;
+    });
+  }
+  $('e-go').onclick = function () {
+    var f = $('e-f').files[0], b = $('e-go'); $('e-err').textContent = '';
+    if (!f) { $('e-err').textContent = 'Choose a picture first.'; return; }
+    busy(b, true, 'Editing…');
+    shrink(f).then(function (du) { return api('POST', '/v1/images/edits', { prompt: $('e-p').value, image: du }); })
+      .then(function (r) { showImages($('e-out'), r.data); }).catch(function (e) { $('e-err').textContent = e.message; }).then(function () { busy(b, false); });
+  };
+
+  // ── Video ──
+  $('v-go').onclick = function () {
+    var b = $('v-go'), out = $('v-out'); $('v-err').textContent = ''; out.textContent = ''; busy(b, true, 'Working…');
+    api('POST', '/v1/videos/generations', { prompt: $('v-p').value, seconds: Number($('v-l').value), size: $('v-s').value }).then(function (j) {
+      return (function poll(r, n) {
+        if (r.status === 'failed') throw new Error(r.error || 'The video could not be made.');
+        if (r.status === 'completed') return r;
+        if (n > 120) throw new Error('This is taking too long. Try a shorter video.');
+        out.textContent = 'Rendering… ' + (n * 5) + 's';
+        return sleep(5000).then(function () { return api('GET', '/v1/videos/generations/' + encodeURIComponent(r.id)); }).then(function (x) { return poll(x, n + 1); });
+      })(j, 0);
+    }).then(function (r) {
+      var d = r.data && r.data[0]; if (!d) throw new Error('The video model returned no video.');
+      out.textContent = ''; var v = document.createElement('video'); v.className = 'out'; v.controls = true; v.src = d.b64_json ? 'data:video/mp4;base64,' + d.b64_json : d.url; out.appendChild(v);
+    }).catch(function (e) { out.textContent = ''; $('v-err').textContent = e.message; }).then(function () { busy(b, false); });
+  };
+
+  // ── Start ──
+  function start() {
+    token().then(function (t) {
+      if (!t) throw new Error('Sign in to the Console first, then reload this page.');
+      return fetch(BACKEND + '/api/organizations', { headers: { Authorization: 'Bearer ' + t } }).then(function (r) { return r.json(); });
+    }).then(function (j) {
+      var orgs = Array.isArray(j) ? j : (j.organizations || []), id = null; try { id = localStorage.getItem('nexgen_active_org'); } catch (e) {}
+      S.org = orgs.filter(function (o) { return o.id === id; })[0] || orgs[0];
+      if (!S.org) throw new Error('Create an organization in the Console first.');
+      $('who').textContent = S.org.name + ' · ' + S.org.plan;
+      return api('GET', studio('/status'));
+    }).then(function (st) {
+      S.status = st;
+      $('s-t').innerHTML = st.themes.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('');
+      if (S.org.plan === 'free') { var g = $('gate'); g.className = 'card off'; g.textContent = 'Studio is available on paid plans. Upgrade in the Console to use it.'; return; }
+      var nav = $('tabs'); nav.innerHTML = '';
+      TABS.forEach(function (t) { var b = document.createElement('button'); b.textContent = t[1]; b.dataset.k = t[0]; b.onclick = function () { showTab(t[0]); }; nav.appendChild(b); });
+      showTab('research');
+    }).catch(function (e) { var g = $('gate'); g.className = 'card off'; g.textContent = e.message; });
+  }
+  start();
+})();
+</script>
+</body>
+</html>

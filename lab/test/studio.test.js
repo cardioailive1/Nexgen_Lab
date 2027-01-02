@@ -1,0 +1,129 @@
+'use strict';
+// Studio (research, website, slides) and the image-edit / video routes. No network and no express needed.
+// Run: node test/studio.test.js   (slides need pptxgenjs; in a bare sandbox use NODE_PATH=/path/with/pptxgenjs)
+const assert = require('assert');
+const studio = require('../studio'), slides = require('../studio-slides'), media = require('../media-output');
+
+(async () => {
+  // ── parsing helpers
+  assert.strictEqual(studio.extractHtml('Sure!\n```html\n<!doctype html><html><head></head><body><p>x</p></body></html>\n```'), '<!doctype html><html><head></head><body><p>x</p></body></html>');
+  assert.strictEqual(studio.extractHtml('<!doctype html><html><body><p>cut off'), null);          // ran out of tokens
+  assert.strictEqual(studio.extractHtml('I cannot do that'), null);
+  assert.deepStrictEqual(studio.parseJson('here: ```json\n["a","b"]\n```'), ['a', 'b']);
+  assert.strictEqual(studio.parseJson('no json'), null);
+  assert.strictEqual(studio.htmlToText('<style>a{}</style><p>Hi &amp; bye</p><script>x()</script>'), 'Hi & bye');
+
+  // ── research: plan -> search -> read -> notes -> report; bad citations dropped
+  const calls = [];
+  const deps = {
+    chat: async ({ system, messages }) => {
+      calls.push(messages[0].content.length);
+      const m = messages[0].content;
+      if (/Break this into/.test(m)) return '["what is moe", "moe cost"]';
+      if (/QUESTION: what is moe/.test(m)) return '- Experts are sparse [1]\n- Routing picks few [2]';
+      if (/QUESTION: moe cost/.test(m)) return '- Cheaper per token [2]';
+      return 'Summary: MoE is sparse [1][2]. It costs less [2]. A made-up claim [9].\n\n## Detail\nMore [1].';
+    },
+    search: async q => [{ title: 'A', url: 'https://a.example/x', snippet: 's'.repeat(100) }, { title: 'B', url: 'https://b.example/y', snippet: 't'.repeat(100) }, { title: 'bad', url: 'javascript:alert(1)', snippet: 'z'.repeat(100) }],
+    fetchPage: async url => 'page text for ' + url + ' '.repeat(1) + 'w'.repeat(3000),
+  };
+  const steps = [];
+  const r = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, deps, s => steps.push(s));
+  assert.strictEqual(r.sources.length, 2);                                   // the javascript: url never becomes a source; same urls reused across questions
+  assert.ok(!/\[9\]/.test(r.report), 'an invented source id must be removed');
+  assert.ok(/## Sources\n1\. \[A\]\(https:\/\/a\.example\/x\)\n2\. \[B\]/.test(r.report));
+  assert.ok(/Check the sources/.test(r.report));
+  assert.ok(Math.max(...calls) < 12000, 'every model call stays inside the small window: ' + Math.max(...calls));
+  assert.ok(steps.some(s => /Reading/.test(s)) && steps.some(s => /Writing the report/.test(s)));
+  // no sources at all: error, never a made-up report
+  await assert.rejects(() => studio.runResearch({ question: 'anything at all here' }, { ...deps, search: async () => [] }), /No readable web sources/);
+  // search not configured: the 503 surfaces
+  await assert.rejects(() => studio.runResearch({ question: 'anything at all here' }, { ...deps, search: async () => { throw Object.assign(new Error('Web search is not configured on this server.'), { status: 503 }); } }), /not configured/);
+
+  // ── website
+  const good = '<!doctype html><html><head><style>a{}</style></head><body><h1>Hi</h1></body></html>';
+  let n = 0;
+  const html = await studio.buildSite({ prompt: 'a bakery site' }, async () => (++n === 1 ? '<!doctype html><html><body>cut' : good));
+  assert.strictEqual(html, good); assert.strictEqual(n, 2);                  // one retry when the first reply is cut off
+  await assert.rejects(() => studio.buildSite({ prompt: 'x site' }, async () => 'nope'), /did not return a complete page/);
+  const big = '<html><body>' + 'x'.repeat(studio.HTML_EDIT_MAX) + '</body></html>';
+  await assert.rejects(() => studio.buildSite({ current: big, instruction: 'change' }, async () => good), e => e.status === 413);
+  let seen; await studio.buildSite({ current: good, instruction: 'make it blue' }, async ({ messages }) => { seen = messages[0].content; return good; });
+  assert.ok(seen.includes(good) && seen.includes('make it blue'));
+
+  // ── slides
+  const deckOk = { title: 'T', slides: [{ layout: 'title', title: 'T' }, { layout: 'chart', title: 'C', chart: { type: 'bar', labels: ['a', 'b'], values: [1, 2] } }, { layout: 'closing', title: 'Bye' }] };
+  assert.ok(slides.validateDeck(deckOk).deck);
+  assert.match(slides.validateDeck({ slides: [{ layout: 'chart', title: 'x', chart: { labels: ['a', 'b'], values: [1] } }] }).error, /same number/);
+  assert.match(slides.validateDeck({ slides: [{ layout: 'stat', title: 'x' }] }).error, /value/);
+  assert.match(slides.validateDeck({ slides: Array(31).fill({ layout: 'bullets', title: 'x' }) }).error, /limited/);
+  assert.strictEqual(slides.validateDeck({ slides: [{ layout: 'weird', title: 'x', bullets: ['a'] }] }).deck.slides[0].layout, 'bullets');   // unknown layout falls back
+  let dn = 0;
+  const deck = await studio.planSlides({ topic: 'the quarterly review of our company', count: 3 }, async () => (++dn === 1 ? 'sorry, no' : JSON.stringify(deckOk)));
+  assert.strictEqual(deck.slides.length, 3); assert.strictEqual(dn, 2);
+  let built = false;
+  try { require('pptxgenjs'); built = true; } catch (_) { console.log('  (pptxgenjs not installed here: skipping the .pptx build check)'); }
+  if (built) { const buf = await slides.buildDeck(deckOk, 'light'); assert.strictEqual(buf.slice(0, 2).toString(), 'PK'); }
+
+  // ── routes: paid plan, feature gates, rate limit, ownership of research jobs
+  const routes = {};
+  const app = { get: (p, ...h) => (routes['GET ' + p] = h), post: (p, ...h) => (routes['POST ' + p] = h) };
+  let plan = 'pro', rateOk = true, model = true;
+  studio.registerStudio(app, {
+    authenticateCustomer: (q, s, nx) => { q.customerUser = { id: 'u1' }; nx(); }, requireOrgMembership: (q, s, nx) => nx(),
+    getOrg: async id => id === 'o1' ? { id, plan } : null, checkRate: () => rateOk ? { ok: true } : { ok: false, why: 'Too many.', retryAfter: 7 },
+    hasModel: () => model, env: { BRAVE_API_KEY: 'k' },
+    chat: async ({ messages }) => /Break this into/.test(messages[0].content) ? '["q1"]' : /QUESTION: q1/.test(messages[0].content) ? '- fact [1]' : 'Report body [1].',
+    search: async () => [{ title: 'A', url: 'https://a.example/x', snippet: 's'.repeat(100) }], fetchPage: async () => 'p'.repeat(400),
+  });
+  const call = async (key, { orgId = 'o1', body = {}, params = {} } = {}) => {
+    const req = { params: { orgId, ...params }, body, headers: {} }; let out = { code: 200, json: null, headers: {} };
+    const res = { status(c) { out.code = c; return this; }, json(j) { out.json = j; return this; }, setHeader(k, v) { out.headers[k] = v; }, send(b) { out.body = b; return this; } };
+    const chain = routes[key]; let i = 0;
+    await new Promise(resolve => { const nx = () => { const h = chain[i++]; if (!h) return resolve(); Promise.resolve(h(req, res, nx)).then(() => { if (res.done) resolve(); }).catch(e => { out.json = { error: e.message }; resolve(); }); };
+      const origJson = res.json; res.json = function (j) { origJson.call(this, j); res.done = true; resolve(); return this; }; const origSend = res.send; res.send = function (b) { origSend.call(this, b); res.done = true; resolve(); return this; }; nx(); });
+    return out;
+  };
+  const B = '/api/organizations/:orgId/studio';
+  plan = 'free'; assert.strictEqual((await call('POST ' + B + '/site', { body: { prompt: 'a long enough prompt' } })).code, 403);
+  plan = 'pro';
+  assert.strictEqual((await call('POST ' + B + '/site', { orgId: 'nope', body: { prompt: 'a long enough prompt' } })).code, 404);
+  assert.strictEqual((await call('POST ' + B + '/site', { body: { prompt: 'short' } })).code, 400);
+  rateOk = false; const rl = await call('POST ' + B + '/research', { body: { question: 'a proper research question' } }); assert.strictEqual(rl.code, 429); assert.strictEqual(rl.headers['Retry-After'], '7'); rateOk = true;
+  model = false; assert.strictEqual((await call('POST ' + B + '/slides/plan', { body: { topic: 'a topic long enough' } })).code, 503); model = true;
+  assert.strictEqual((await call('POST ' + B + '/research', { body: { question: 'tiny' } })).code, 400);
+  const st = await call('GET ' + B + '/status'); assert.strictEqual(st.json.features.research, true); assert.strictEqual(st.json.features.video, false);
+  const job = await call('POST ' + B + '/research', { body: { question: 'a proper research question', depth: 'quick' } });
+  assert.strictEqual(job.code, 202);
+  let got; for (let i = 0; i < 50; i++) { got = await call('GET ' + B + '/research/:jobId', { params: { jobId: job.json.job_id } }); if (got.json.status !== 'running') break; await new Promise(r => setTimeout(r, 20)); }
+  assert.strictEqual(got.json.status, 'done', JSON.stringify(got.json)); assert.ok(/## Sources/.test(got.json.report));
+  assert.strictEqual((await call('GET ' + B + '/research/:jobId', { orgId: 'o1', params: { jobId: 'missing' } })).code, 404);
+  const bad = await call('POST ' + B + '/slides/build', { body: { deck: { slides: [] } } }); assert.strictEqual(bad.code, 400);
+  if (built) { const ok = await call('POST ' + B + '/slides/build', { body: { deck: deckOk, theme: 'bold' } }); assert.strictEqual(ok.code, 200); assert.match(ok.headers['Content-Disposition'], /T\.pptx/); }
+
+  // ── image edit + video routes (fetch is faked)
+  const mr = {}; const mapp = { post: (p, ...h) => (mr['POST ' + p] = h[h.length - 1]), get: (p, ...h) => (mr['GET ' + p] = h[h.length - 1]) };
+  const env = {}; media.registerMediaOutput(mapp, { requireApiKey: (q, s, nx) => nx(), screen: async t => (/blocked/.test(t) ? { status: 400, error: 'no' } : null), env });
+  const run = async (key, body, params) => { const out = { code: 200 }; await mr[key]({ body, params: params || {} }, { status(c) { out.code = c; return this; }, json(j) { out.json = j; return this; }, set() {}, send() {} }); return out; };
+  const png = 'data:image/png;base64,' + 'A'.repeat(200);
+  assert.strictEqual((await run('POST /v1/images/edits', { prompt: 'x', image: png })).code, 503);
+  assert.strictEqual((await run('POST /v1/videos/generations', { prompt: 'x' })).code, 503);
+  env.NEXGEN_IMAGE_EDIT_INFERENCE_URL = 'https://img.example'; env.NEXGEN_VIDEO_INFERENCE_URL = 'https://vid.example';
+  assert.strictEqual((await run('POST /v1/images/edits', { prompt: 'x', image: 'not base64!!' })).code, 422);
+  assert.strictEqual((await run('POST /v1/images/edits', { prompt: 'x', image: 'A'.repeat(3100000) })).code, 413);
+  assert.strictEqual((await run('POST /v1/images/edits', { prompt: 'blocked words', image: png })).code, 400);
+  const sent = []; global.fetch = async (url, o) => { sent.push([url, o.method, o.body && JSON.parse(o.body)]);
+    const J = j => ({ ok: true, status: 200, json: async () => j });
+    if (/images\/edits/.test(url)) return J({ data: [{ b64_json: 'QUJD', extra: 1 }] });
+    if (/generations\/job1/.test(url)) return J({ status: 'completed', data: [{ url: 'https://cdn.example/v.mp4' }, { url: 'http://insecure/v.mp4' }] });
+    return J({ id: 'job1', status: 'queued' }); };
+  const ed = await run('POST /v1/images/edits', { prompt: 'make it blue', image: png }); assert.deepStrictEqual(ed.json.data, [{ b64_json: 'QUJD' }]);
+  assert.strictEqual(sent[0][0], 'https://img.example/v1/images/edits'); assert.strictEqual(sent[0][2].image, 'A'.repeat(200));   // data: prefix stripped
+  assert.strictEqual((await run('POST /v1/videos/generations', { prompt: 'a boat', seconds: 99 })).code, 422);
+  assert.strictEqual((await run('POST /v1/videos/generations', { prompt: 'a boat', size: '1x1' })).code, 422);
+  const v = await run('POST /v1/videos/generations', { prompt: 'a boat', seconds: 4 }); assert.strictEqual(v.code, 202); assert.deepStrictEqual(v.json, { id: 'job1', status: 'queued' });
+  const pv = await run('GET /v1/videos/generations/:id', null, { id: 'job1' }); assert.deepStrictEqual(JSON.parse(JSON.stringify(pv.json.data)), [{ url: 'https://cdn.example/v.mp4' }]);   // http link dropped
+  assert.strictEqual((await run('GET /v1/videos/generations/:id', null, { id: '../etc' })).code, 422);
+  assert.deepStrictEqual(media.outputModalities(env), ['text', 'video']);
+  console.log('studio: ok');
+})().catch(e => { console.error(e); process.exit(1); });
