@@ -3136,7 +3136,7 @@ studio.registerStudio(app, {
     return text;
   },
   search: async q => { try { return (await agentTools.runWebSearch({ query: q })).results; } catch (e) { throw Object.assign(new Error(e.message), { status: e.status }); } },
-  fetchPage: async url => { const r = await agentTools.safeHttp({ method: 'GET', url, headers: { Accept: 'text/html,text/plain;q=0.9' } }); return /html|text\/plain/i.test(r.type) && r.status === 200 ? studio.htmlToText(r.text) : ''; },
+  fetchPage: async url => { const r = await studio.fetchReadable(url, agentTools.safeHttp); console.log('[studio] page', JSON.stringify({ host: (() => { try { return new URL(url).host; } catch (_) { return '?'; } })(), status: r.status || null, chars: r.text.length, note: r.note || '' })); return r; },
 });
 
 // ── POST /v1/chat/completions — OpenAI-compatible chat ───────────────────────
