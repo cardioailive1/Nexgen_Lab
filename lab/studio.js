@@ -79,6 +79,8 @@ function brandOf(host) {   // "developers.openai.com" -> "openai", "x.example.co
   const p = host.split('.'); if (p.length < 2) return '';
   return (p.length > 2 && /^(co|com|org|ac|gov|net)$/.test(p[p.length - 2]) ? p[p.length - 3] : p[p.length - 2]) || '';
 }
+const VENDOR_ALIAS = { claude: 'anthropic', chatgpt: 'openai', deepmind: 'google', gemini: 'google', llama: 'meta' };
+const vendorOf = host => { const b = brandOf(host); return VENDOR_ALIAS[b] || b; };   // platform.claude.com and anthropic.com are one publisher
 function sourceTier(url, question = '') {
   const host = hostOf(url); if (!host) return 'secondary';
   if (PRIMARY_HOSTS.test(host) || /\.edu(\.[a-z]{2})?$/.test(host) || /(^|\.)gov(\.[a-z]{2})?$/.test(host) || /\.ac\.[a-z]{2}$/.test(host)) return 'primary';
@@ -95,6 +97,12 @@ function sourceTier(url, question = '') {
 // for price and limit questions, always keep the opening, and return the best chunks in page order.
 const isMoneyQuery = q => /\b(price|prices|pricing|cost|costs|charge|limit|limits|rate|rates|tokens?|fee|fees|plan|plans|tier|tiers)\b/i.test(q);
 const STOP = new Set('the and for are was with that this from what which how why does have has not you your can will its their they about into more than when where who whom use used using'.split(' '));
+// A chunk that holds a price table (many $ figures) beats one that mentions a single price.
+function moneyScore(s) {
+  const n = (s.match(/[$\u20ac\u00a3]\s?\d/g) || []).length;
+  if (n) return Math.min(4, 2 + n * 0.5);
+  return /\d\s?(per|\/)\s?(1m|1k|million|thousand|month|mo\b|min)/i.test(s) ? 2 : 0;
+}
 function pickExcerpt(text, query, max) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (t.length <= max) return t;
@@ -104,7 +112,7 @@ function pickExcerpt(text, query, max) {
   const money = isMoneyQuery(query);
   chunks.forEach(c => {
     const low = c.s.toLowerCase();
-    c.k = words.reduce((n, w) => n + (low.includes(w) ? 1 : 0), 0) + (money && /[$\u20ac\u00a3]\s?\d|\d\s?(per|\/)\s?(1m|1k|million|thousand|month|mo\b|min)/i.test(c.s) ? 2 : 0) + (c.i === 0 ? 1.5 : 0);
+    c.k = words.reduce((n, w) => n + (low.includes(w) ? 1 : 0), 0) + (money ? moneyScore(c.s) : 0) + (c.i === 0 ? 1.5 : 0);
   });
   const chosen = []; let used = 0;
   for (const c of [...chunks].sort((a, b) => b.k - a.k || a.i - b.i)) { if (used + c.s.length > max) continue; chosen.push(c); used += c.s.length; if (used >= max - 100) break; }
@@ -160,8 +168,19 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
     const local = [];
     // Read the most trustworthy pages first (stable: search order is kept within a tier).
     const ranked = results.map((r, i) => ({ r, i, k: TIER_RANK[sourceTier(r && r.url, question + ' ' + q)] })).sort((a, b) => a.k - b.k || a.i - b.i).map(x => x.r);
-    for (const r of ranked) {
-      if (local.length >= lim.perQuestion) break;
+    // One official/primary page per publisher first (so a question about several companies reads each company's own page, not three pages of one),
+    // then the rest in rank order. At most one extra page beyond the usual limit, to keep the notes inside the window.
+    const usable = ranked.filter(r => r && /^https?:\/\//i.test(r.url || ''));
+    const firsts = [], brands = new Set();
+    for (const r of usable) {
+      if (TIER_RANK[sourceTier(r.url, question + ' ' + q)] > TIER_RANK.official) continue;
+      const b = vendorOf(hostOf(r.url)); if (!b || brands.has(b)) continue;
+      brands.add(b); firsts.push(r);
+    }
+    const order = [...firsts, ...usable.filter(r => !firsts.includes(r))];
+    const limit = Math.max(lim.perQuestion, Math.min(firsts.length, lim.perQuestion + 1));
+    for (const r of order) {
+      if (local.length >= limit) break;
       if (!r || !/^https?:\/\//i.test(r.url || '')) continue;
       let id = seen.get(canonUrl(r.url));
       if (!id) {
