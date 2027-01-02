@@ -259,23 +259,28 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
     { layout: 'quote', title: 'Regulars', quote: 'Best coffee ever, says everyone', attribution: 'A regular' },
     { layout: 'chart', title: 'Revenue', chart: { type: 'bar', unit: '$', labels: ['2023', '2026'], values: [310000, 1100000] }, bullets: ['Revenue grew from $310k to $1.1M', 'Growth is accelerating'] }] };
   const strictRes = studio.strictFilter(SRC2, slides.validateDeck(strictDeck).deck), SD = strictRes.deck.slides;
-  assert.deepStrictEqual(SD[0].bullets, ['Most beans sit in warehouses for weeks before use', '[add your details]', '[add your details]']);
+  assert.deepStrictEqual(SD[0].bullets, ['Most beans sit in warehouses for weeks before use', '[add your details]']);   // two removed lines leave one placeholder
   assert.deepStrictEqual(SD[1].stats.map(x => x.value), ['3', '62%', '[add number]']);                       // 99% is not in the text
   assert.strictEqual(SD[1].stats[1].label, 'Repeat customers'); assert.strictEqual(SD[1].stats[0].label, 'Cafes operating in Portland, OR');   // the invented tail is cut, the rest stays
-  assert.deepStrictEqual(SD[1].bullets, ['[add your details]']);                                                // 4,667 is calculated, not given
+  assert.deepStrictEqual(SD[1].bullets, []);                                                                   // 4,667 is calculated, not given; optional bullets of a stat slide are dropped, not replaced
   assert.deepStrictEqual(SD[2].rows[0], ['Stream', 'Margin', 'Effort', 'Timing']);                              // header row untouched
   assert.deepStrictEqual(SD[2].rows[1], ['Cafe (existing)', '[add]', '[add]', '[add]']);                        // ratings and timings are not in the text
   assert.strictEqual(SD[2].rows[2][3], '[add]');                                                                // 3-6 months: 6 is not in the text (list numbering does not count)
   assert.deepStrictEqual(SD[3].bullets, ['Open a fourth cafe in Portland', 'Launch a bean subscription for home drinkers', 'Contact: [add contact email]']);
   assert.strictEqual(SD[3].notes, '');                                                                          // speaker notes follow the same rule
   assert.ok(/^\[add a real customer quote\]$/.test(SD[4].quote) && SD[4].attribution === '[name, role]');
-  assert.deepStrictEqual(SD[5].chart.values, [310000, 1100000]); assert.deepStrictEqual(SD[5].bullets, ['Revenue grew from $310k to $1.1M', '[add your details]']);   // chart data and supported numbers stay
+  assert.deepStrictEqual(SD[5].chart.values, [310000, 1100000]); assert.deepStrictEqual(SD[5].bullets, ['Revenue grew from $310k to $1.1M']);   // chart data and supported numbers stay
   assert.strictEqual(SD[0].title, 'The Problem'); assert.strictEqual(SD[1].title, 'Traction That Speaks for Itself');   // titles are never touched
   assert.ok(strictRes.removed >= 10 && strictRes.placeholders >= 8);
+  // placeholders: only the filter's own generic one is collapsed; the model's specific ones stay; columns keep at most one each
+  const ph = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'two_column', title: 'm', left_title: 'a', left: ['Zorblax quibbled wonkily', 'Frumple yonder splorch', 'Gnarvle thistledown plinth'], right_title: 'b', right: ['Open a fourth cafe', 'Blorptastic quarkle vennix', 'Snorkel wumpus zindle'] },
+    { layout: 'closing', title: 'Ask', bullets: ['[add contact email]', 'Flibbertigibbet crumpet yawnsome', '[add phone number]'] }, { layout: 'chart', title: 'c', chart: { labels: ['a'], values: [1] }, bullets: ['Jabberwock snickerdoodle glimmer'] }] }).deck).deck.slides;
+  assert.deepStrictEqual(ph[0].left, ['[add your details]']); assert.deepStrictEqual(ph[0].right, ['Open a fourth cafe', '[add your details]']);
+  assert.deepStrictEqual(ph[1].bullets, ['[add contact email]', '[add phone number]', '[add your details]']); assert.deepStrictEqual(ph[2].bullets, []);
   // through planSlides: on by default, off with strict:false, and not applied to a deck that is mostly general knowledge
   const twice = fn => { let k = 0; return async () => JSON.stringify(++k === 1 ? fn() : fn()); };
   const on = await studio.planSlides({ topic: SRC2, count: 6 }, twice(() => strictDeck));
-  assert.ok(on.review.strict && on.review.removed > 0 && on.slides[0].bullets[2] === '[add your details]');
+  assert.ok(on.review.strict && on.review.removed > 0 && on.slides[0].bullets[1] === '[add your details]');
   const off = await studio.planSlides({ topic: SRC2, count: 6, strict: false }, twice(() => strictDeck));
   assert.ok(!off.review.strict && off.slides[0].bullets[2] === 'Repeat rate well above industry average');
   const general = { title: 'MoE', slides: [{ layout: 'bullets', title: 'What is MoE', bullets: ['A router sends each token to a few experts', 'Only some parameters are active per token', 'Experts specialise during training'] }, { layout: 'bullets', title: 'Why', bullets: ['Lower compute per token', 'Larger total capacity', 'Harder to serve'] }] };

@@ -363,6 +363,7 @@ const STRICT_STOP = new Set([...STOP, ...'our all per but out new any each every
 const norm = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const stemOf = w => w.replace(/s$/, '').slice(0, 5);
 const contentStems = t => (norm(t).replace(/\[[^\]]*\]/g, ' ').match(/[a-z]{3,}/g) || []).filter(w => !STRICT_STOP.has(w)).map(stemOf);
+const GENERIC_PH = '[add your details]';
 function strictFilter(sourceText, deck) {
   const known = new Set(contentStems(sourceText)), nums = numbersIn(stripListNumbers(sourceText));
   let removed = 0, placeholders = 0, lines = 0;   // clauses removed, lines turned into placeholders, lines changed at all
@@ -385,7 +386,9 @@ function strictFilter(sourceText, deck) {
   const list = (a, ph) => (Array.isArray(a) ? a.map(x => clean(x, ph)) : a);
   const out = { ...deck, slides: deck.slides.map(x => {
     const r = { ...x };
-    for (const k of ['bullets', 'left', 'right']) if (x[k]) r[k] = list(x[k], '[add your details]');
+    // Stacked "[add your details]" lines are clutter: a list keeps at most one, and the optional bullets of stat and chart slides keep none.
+    const tidy = (a, optional) => { const real = a.filter(t => t !== GENERIC_PH); return optional ? real : (real.length === a.length ? a : [...real, GENERIC_PH]); };
+    for (const k of ['bullets', 'left', 'right']) if (x[k]) r[k] = tidy(list(x[k], GENERIC_PH), k === 'bullets' && (x.layout === 'stat' || x.layout === 'chart'));
     if (x.notes) r.notes = clean(x.notes, '');
     if (x.quote) r.quote = clean(x.quote, '[add a real customer quote]');
     if (x.attribution) r.attribution = clean(x.attribution, '[name, role]');
