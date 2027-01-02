@@ -70,6 +70,9 @@ function htmlToText(html) {
 //   secondary = everything else (blogs, comparison and price-list sites, forums)
 const PRIMARY_HOSTS = /(^|\.)(arxiv\.org|doi\.org|openreview\.net|aclanthology\.org|proceedings\.mlr\.press|neurips\.cc|nature\.com|science\.org|sciencedirect\.com|springer\.com|acm\.org|ieee\.org|nih\.gov|who\.int|europa\.eu|iso\.org|ietf\.org|w3\.org|nist\.gov)$/i;
 const REFERENCE_HOSTS = /(^|\.)(wikipedia\.org|britannica\.com|reuters\.com|apnews\.com|bbc\.com|bbc\.co\.uk)$/i;
+// The companies that sell AI models and APIs: their own sites are official for questions about AI products and prices. A plain list; add to it as needed.
+const AI_VENDOR_HOSTS = /(^|\.)(openai\.com|anthropic\.com|claude\.com|claude\.ai|ai\.google\.dev|deepmind\.google|cloud\.google\.com|mistral\.ai|x\.ai|deepseek\.com|cohere\.com|groq\.com|together\.ai|cerebras\.ai|fireworks\.ai|perplexity\.ai|openrouter\.ai|huggingface\.co|aws\.amazon\.com|azure\.microsoft\.com|learn\.microsoft\.com|llama\.com|nvidia\.com|corverxis\.com)$/i;
+const AI_TOPIC = /\b(ai|llm|llms|models?|api|apis|gpt|tokens?|claude|gemini|inference|machine learning|language models?|chatbots?|copilot)\b/i;
 const TIER_RANK = { primary: 0, official: 1, reference: 2, secondary: 3 };
 function hostOf(url) { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch (_) { return ''; } }
 function brandOf(host) {   // "developers.openai.com" -> "openai", "x.example.co.uk" -> "example"
@@ -81,9 +84,31 @@ function sourceTier(url, question = '') {
   if (PRIMARY_HOSTS.test(host) || /\.edu(\.[a-z]{2})?$/.test(host) || /(^|\.)gov(\.[a-z]{2})?$/.test(host) || /\.ac\.[a-z]{2}$/.test(host)) return 'primary';
   if (REFERENCE_HOSTS.test(host)) return 'reference';
   if (/^(docs|documentation|developer|developers|support|help|api|platform|learn|status|security|trust)\./.test(host)) return 'official';
+  if (AI_VENDOR_HOSTS.test(host) && AI_TOPIC.test(String(question))) return 'official';   // only when the question is about AI products
   const b = brandOf(host);
   if (b.length >= 4 && new RegExp('\\b' + b.replace(/[^a-z0-9]/g, '') + '\\b', 'i').test(String(question).replace(/[^a-z0-9 ]/gi, ' '))) return 'official';   // the question names this company and the page is on its own site
   return 'secondary';
+}
+
+// Pages are long and the window is small, so keep the parts of a page that matter for the question instead of its first few thousand characters
+// (which are usually menus and an introduction): split into chunks, score by words shared with the question, prefer chunks with prices/numbers
+// for price and limit questions, always keep the opening, and return the best chunks in page order.
+const STOP = new Set('the and for are was with that this from what which how why does have has not you your can will its their they about into more than when where who whom use used using'.split(' '));
+function pickExcerpt(text, query, max) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const size = 500, chunks = [];
+  for (let i = 0; i < t.length; i += size) chunks.push({ i: chunks.length, s: t.slice(i, i + size) });
+  const words = [...new Set(String(query).toLowerCase().match(/[a-z0-9]+/g) || [])].filter(w => w.length > 2 && !STOP.has(w));
+  const money = /\b(price|prices|pricing|cost|costs|charge|limit|limits|rate|rates|tokens?|fee|fees|plan|plans|tier|tiers)\b/i.test(query);
+  chunks.forEach(c => {
+    const low = c.s.toLowerCase();
+    c.k = words.reduce((n, w) => n + (low.includes(w) ? 1 : 0), 0) + (money && /[$\u20ac\u00a3]\s?\d|\d\s?(per|\/)\s?(1m|1k|million|thousand|month|mo\b|min)/i.test(c.s) ? 2 : 0) + (c.i === 0 ? 1.5 : 0);
+  });
+  const chosen = []; let used = 0;
+  for (const c of [...chunks].sort((a, b) => b.k - a.k || a.i - b.i)) { if (used + c.s.length > max) continue; chosen.push(c); used += c.s.length; if (used >= max - 100) break; }
+  chosen.sort((a, b) => a.i - b.i);
+  return chosen.map((c, n) => (n && c.i !== chosen[n - 1].i + 1 ? ' \u2026 ' : '') + c.s).join('');
 }
 
 // The same paper under different links (arXiv abs/html/pdf, v1/v2) is one source.
@@ -118,7 +143,7 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
       let id = seen.get(canonUrl(r.url));
       if (!id) {
         progress('Reading ' + (r.title || r.url).slice(0, 80));
-        let text = ''; try { text = clip(await deps.fetchPage(r.url), lim.pageExcerpt); } catch (_) { /* fall back to the snippet */ }
+        let text = ''; try { text = pickExcerpt(await deps.fetchPage(r.url), question + ' ' + q, lim.pageExcerpt); } catch (_) { /* fall back to the snippet */ }
         if (text.length < 200) text = clip(r.snippet, 600);
         if (text.length < 60) continue;
         id = sources.length + 1; seen.set(canonUrl(r.url), id);
@@ -147,6 +172,10 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
   // Keep only citations that point at a real source; list only the sources actually cited.
   const ok = new Set(sources.map(s => s.id));
   let report = String(body || '').replace(/\[(\d+)\]/g, (m, n) => ok.has(Number(n)) ? m : '').trim();
+  // A sentence supported only by secondary sources (blogs, comparison sites) is marked with a dagger.
+  const tierOf = new Map(sources.map(x => [x.id, x.tier])); let marked = 0;
+  report = report.replace(/(?:\[\d+\])+/g, g => { const ids = [...g.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1])); if (ids.length && ids.every(i => tierOf.get(i) === 'secondary')) { marked++; return g + '\u2020'; } return g; });
+  if (marked) report += '\n\n\u2020 Supported only by secondary sources (blogs, comparison sites). Check the provider\'s or author\'s own page.';
   const used = [...new Set([...report.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1])))].sort((a, b) => a - b);
   const cited = sources.filter(s => used.includes(s.id));
   if (!cited.length) report += '\n\n_Note: the model did not attach citations to this report. Treat it as unverified and check the sources below._';
@@ -329,4 +358,4 @@ function registerStudio(app, deps) {
   }));
 }
 
-module.exports = { sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
+module.exports = { pickExcerpt, sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };

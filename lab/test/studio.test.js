@@ -42,7 +42,22 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
     'https://developers.openai.com/api/pricing': 'official', 'https://openai.com/api/pricing/': 'official', 'https://docs.example.com/x': 'official', 'https://en.wikipedia.org/wiki/X': 'reference',
     'https://www.aipricing.guru/pricing/': 'secondary', 'https://govfake.com/x': 'secondary', 'https://sivaro.in/a': 'secondary', 'not a url': 'secondary' };
   for (const [u, t] of Object.entries(tiers)) assert.strictEqual(studio.sourceTier(u, Q), t, u);
-  assert.strictEqual(studio.sourceTier('https://openai.com/x', 'best coffee in Portland'), 'secondary');   // a company is "official" only when the question names it
+  assert.strictEqual(studio.sourceTier('https://openai.com/x', 'best coffee in Portland'), 'secondary');
+  const Qai = 'How do AI companies price API access and what limits apply?';
+  for (const u of ['https://claude.com/pricing', 'https://openai.com/api/pricing/', 'https://ai.google.dev/pricing', 'https://mistral.ai/pricing', 'https://www.anthropic.com/pricing']) assert.strictEqual(studio.sourceTier(u, Qai), 'official', u);   // vendors' own sites, question names none of them
+  assert.strictEqual(studio.sourceTier('https://claude.com/pricing', 'best coffee in Portland'), 'secondary');   // the list only applies to AI questions
+  assert.strictEqual(studio.sourceTier('https://pricepertoken.com/', Qai), 'secondary');
+  assert.strictEqual(studio.sourceTier('https://notopenai.com/x', Qai), 'secondary');                                 // not a subdomain match
+  // long page: the part that answers the question is kept, not only the first characters
+  const nav = 'Home Products Company Careers Blog Contact Login Sign up. '.repeat(120);
+  const price = 'Standard plan: $8.00 per 1M input tokens and $40.00 per 1M output tokens. Rate limits: 500 requests per minute.';
+  const long = nav + price + ' ' + nav;
+  const ex = studio.pickExcerpt(long, 'what are the api token prices and rate limits', 2200);
+  assert.ok(ex.length <= 2200 + 20 && ex.includes('$8.00 per 1M input tokens') && ex.includes('500 requests per minute'), ex.slice(0, 120));
+  assert.ok(!long.slice(0, 2200).includes('$8.00'), 'the naive first-2200 cut would have missed it');
+  assert.strictEqual(studio.pickExcerpt('short page', 'x', 100), 'short page');
+  assert.ok(studio.pickExcerpt(long, 'api prices', 1500).startsWith('Home Products'));                                   // the opening is always kept
+   // a company is "official" only when the question names it
   assert.strictEqual(studio.sourceTier('https://ai.com/x', 'ai tools'), 'secondary');                       // very short names are never matched
   const mixed = await studio.runResearch({ question: Q, depth: 'quick' }, { ...deps, search: async () => [
     { title: 'Blog', url: 'https://sivaro.in/a', snippet: 's'.repeat(100) }, { title: 'Comparison', url: 'https://www.aipricing.guru/pricing/', snippet: 't'.repeat(100) },
@@ -56,6 +71,11 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   assert.ok(!/Warning: none/.test(mostlyBlogs.report));                                                       // one of two is not secondary: no warning
   let planPrompt = ''; await studio.runResearch({ question: Q, depth: 'quick' }, { ...deps, chat: async o => { if (/Break this into/.test(o.messages[0].content)) planPrompt = o.messages[0].content; return deps.chat(o); } });
   assert.ok(/original source/.test(planPrompt));                                                              // planning asks for an original-source question
+  // a sentence backed only by secondary sources is marked with a dagger, with a footnote; well-sourced sentences are not
+  const dag = await studio.runResearch({ question: Qai, depth: 'quick' }, { ...deps, search: async () => [{ title: 'Blog', url: 'https://sivaro.in/a', snippet: 's'.repeat(100) }, { title: 'Vendor', url: 'https://claude.com/pricing', snippet: 't'.repeat(100) }],
+    chat: async o => { const m = o.messages[0].content; if (/Break this into/.test(m)) return '["q1"]'; if (/QUESTION: q1/.test(m)) return '- x [1]'; if (/QUESTION:/.test(m)) return 'Only a blog says this [2]. The vendor says that [1]. Both say this [1][2].'; return '- n'; } });   // the vendor is read first, so it is source 1
+  assert.ok(/Only a blog says this \[2\]\u2020\./.test(dag.report) && /The vendor says that \[1\]\./.test(dag.report) && /Both say this \[1\]\[2\]\./.test(dag.report), dag.report);
+  assert.ok(/\u2020 Supported only by secondary sources/.test(dag.report));
   // the same arXiv paper under two links/versions is one source
   const dup = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, { ...deps, search: async () => [{ title: 'P v1', url: 'https://arxiv.org/html/2505.11415v1', snippet: 's'.repeat(100) }, { title: 'P v2', url: 'https://arxiv.org/abs/2505.11415v2', snippet: 't'.repeat(100) }, { title: 'Other', url: 'https://b.example/y', snippet: 'u'.repeat(100) }] });
   assert.deepStrictEqual(dup.sources.map(s => s.title), ['P v1', 'Other']);
