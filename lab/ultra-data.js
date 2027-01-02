@@ -53,7 +53,7 @@ const flag = (level, code, message) => ({ level, code, message });   // level: f
 
 module.exports = function registerUltraData(app, deps) {
   const {
-    prisma, authenticate, anthropic, storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
+    prisma, authenticate, anthropic, askNexgenJudge, storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
     validateAndHashVisionImage, VISION_DOMAIN_GROUPS, findVisionGroupForDomain, buildVisionCaptionPrompt,
   } = deps;
 
@@ -174,34 +174,47 @@ module.exports = function registerUltraData(app, deps) {
     return f;
   }
 
+  // Which judge scores what. Text and voice (judged from its transcript; the judge never hears the audio) use NexGen's own judge model
+  // when one is configured (the same endpoint the Behavior Lab uses); Claude is the fallback. Images need Claude's vision.
+  const JUDGE_MODEL = process.env.ULTRA_JUDGE_MODEL || process.env.NEXGEN_JUDGE_MODEL || 'claude-sonnet-4-6';
+  const nexgenJudgeOn = () => !!askNexgenJudge && !!(process.env.NEXGEN_JUDGE_INFERENCE_URL || process.env.NEXGEN_PRO_INFERENCE_URL) && process.env.BEHAVIOR_JUDGE !== 'claude';
+  const judgeFor = r => (r.modality === 'vision' ? (anthropic ? 'claude' : null) : nexgenJudgeOn() ? 'nexgen' : anthropic ? 'claude' : null);
+  const judgeProviderName = () => (nexgenJudgeOn() ? 'nexgen' : anthropic ? 'claude' : null);
+  const reason = e => String((e && e.message) || e || 'unknown error').replace(/\b(?:sk|nxr|gsk|hf|rk)[-_][A-Za-z0-9_-]{10,}/g, '[key]').replace(/\s+/g, ' ').slice(0, 160);
+
+  // Returns { score, issue }, or { error } with the reason it could not score (shown on the clip and logged), or null when no judge applies.
   async function judge(r) {
-    if (!anthropic) return null;
-    let content;
+    const provider = judgeFor(r);
+    if (!provider) return null;
     const rubric = 'Rate this training example for a domain-specific AI model from 1 (unusable) to 5 (excellent). ' +
       'Judge accuracy, specificity, domain relevance and whether it would teach good behavior. Reply with JSON only: {"score":<1-5>,"issue":"<one short sentence, empty if none>"}.\n';
     try {
-      if (r.modality === 'text') {
-        content = [{ type: 'text', text: `${rubric}Domain: ${r.domain}\n\nUSER:\n${r.prompt}\n\nASSISTANT:\n${r.response}` }];
-      } else if (r.modality === 'vision') {
+      let text;
+      if (r.modality === 'vision') {
         const buf = await readVisionImageBuffer(r);
         const ext = path.extname(r.originalName || '').toLowerCase();
         const mt = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-        content = [
+        const content = [
           { type: 'image', source: { type: 'base64', media_type: mt, data: buf.toString('base64') } },
           { type: 'text', text: `${rubric}Domain: ${r.domain}. The caption below should accurately describe the image above.\n\nCAPTION:\n${r.response}` },
         ];
+        text = ((await anthropic.messages.create({ model: JUDGE_MODEL, max_tokens: 200, messages: [{ role: 'user', content }] })).content[0] || {}).text;
       } else {
-        content = [{ type: 'text', text: `${rubric}Domain: ${r.domain}. This is the transcript of a spoken clip (${Math.round((r.durationMs || 0) / 1000)} s). Judge whether it reads as clean, plausible, correctly punctuated speech for this domain${r.response ? ', and whether the assistant reply answers it well' : ''}.\n\nTRANSCRIPT:\n${r.transcript}${r.response ? `\n\nASSISTANT REPLY:\n${r.response}` : ''}` }];
+        const prompt = r.modality === 'text'
+          ? `${rubric}Domain: ${r.domain}\n\nUSER:\n${r.prompt}\n\nASSISTANT:\n${r.response}`
+          : `${rubric}Domain: ${r.domain}. This is the transcript of a spoken clip (${Math.round((r.durationMs || 0) / 1000)} s). Judge whether it reads as clean, plausible, correctly punctuated speech for this domain${r.response ? ', and whether the assistant reply answers it well' : ''}.\n\nTRANSCRIPT:\n${r.transcript}${r.response ? `\n\nASSISTANT REPLY:\n${r.response}` : ''}`;
+        text = provider === 'nexgen'
+          ? await askNexgenJudge({ system: 'You grade training examples for an AI model. Answer with ONLY the JSON object requested.', max_tokens: 200, temperature: 0, messages: [{ role: 'user', content: prompt }] })
+          : ((await anthropic.messages.create({ model: JUDGE_MODEL, max_tokens: 200, messages: [{ role: 'user', content: prompt }] })).content[0] || {}).text;
       }
-      const msg = await anthropic.messages.create({ model: 'claude-sonnet-4-6', max_tokens: 200, messages: [{ role: 'user', content }] });
-      const m = /\{[\s\S]*\}/.exec(msg.content[0]?.text || '');
-      if (!m) return null;
+      const m = /\{[\s\S]*\}/.exec(text || '');
+      if (!m) return { error: `the ${provider} judge did not answer in the expected format` };
       const j = JSON.parse(m[0]);
       const score = Math.max(1, Math.min(5, Math.round(Number(j.score))));
-      return Number.isFinite(score) ? { score, issue: String(j.issue || '').slice(0, 300) } : null;
+      return Number.isFinite(score) ? { score, issue: String(j.issue || '').slice(0, 300) } : { error: `the ${provider} judge gave no usable score` };
     } catch (e) {
-      console.error('Ultra judge failed for', r.id, e.message);
-      return null;
+      console.error(`Ultra judge (${provider}) failed for`, r.id, reason(e));
+      return { error: `${provider === 'nexgen' ? 'NexGen judge' : 'Claude'}: ${reason(e)}` };
     }
   }
 
@@ -211,12 +224,12 @@ module.exports = function registerUltraData(app, deps) {
     const hasFail = flags.some(x => x.level === 'fail');
     let judged = null;
     if (useJudge && !hasFail) {
-      judged = await judge(r);
-      if (judged) {
+      const res = await judge(r);
+      if (res && res.error) flags.push(flag('warn', 'judge_unavailable', `AI judge could not score this item (${res.error}).`));
+      else if (res) {
+        judged = res;
         if (judged.score <= 2) flags.push(flag('fail', 'judge_low', `AI judge ${judged.score}/5: ${judged.issue || 'low quality'}`));
         else if (judged.score === 3) flags.push(flag('warn', 'judge_mid', `AI judge 3/5: ${judged.issue || 'borderline quality'}`));
-      } else if (anthropic) {
-        flags.push(flag('warn', 'judge_unavailable', 'AI judge could not score this item.'));
       }
     }
     const fails = flags.filter(x => x.level === 'fail').length;
@@ -368,7 +381,7 @@ module.exports = function registerUltraData(app, deps) {
   // ── Routes ───────────────────────────────────────────────────────────────────
   app.get('/api/ultra-data/config', authenticate, (req, res) => res.json({
     modalities: MODALITIES,
-    audio_processing: !!FFMPEG, transcription: !!sttProvider(), transcription_provider: sttProvider()?.name || null, ai_judge: !!anthropic,
+    audio_processing: !!FFMPEG, transcription: !!sttProvider(), transcription_provider: sttProvider()?.name || null, ai_judge: !!judgeProviderName(), judge_provider: judgeProviderName(), image_captions: !!anthropic,
     limits: { audio_min_s: AUDIO_MIN_MS / 1000, audio_max_s: AUDIO_MAX_MS / 1000, audio_max_mb: AUDIO_MAX_BYTES / 1048576, image_min_px: 200, zip_max_files: ZIP_MAX_FILES },
   }));
 

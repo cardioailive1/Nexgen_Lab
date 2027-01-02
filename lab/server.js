@@ -6372,7 +6372,7 @@ app.delete('/api/vision-data/:id', authenticate, async (req, res) => {
 
 // NexGen Ultra data collection (text + vision + voice) — see ultra-data.js
 ultraData = require('./ultra-data')(app, {
-  prisma, authenticate, anthropic, storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
+  prisma, authenticate, anthropic, askNexgenJudge: (body) => askJudge(body), storeGeneratedFile, GENERATED_DIR, readVisionImageBuffer,
   validateAndHashVisionImage, VISION_DOMAIN_GROUPS, findVisionGroupForDomain, buildVisionCaptionPrompt,
 });
 
