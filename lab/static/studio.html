@@ -51,7 +51,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
   <div class="card">
     <label id="w-lbl">Describe the website</label><textarea id="w-p" placeholder="e.g. A landing page for a bakery in Brooklyn: hero, menu highlights, opening hours, location, and a contact form."></textarea>
     <div class="row"><div><button class="btn" id="w-go">Build website</button> <button class="btn alt hide" id="w-new">Start over</button></div></div>
-    <p class="note">Builds one responsive HTML page (single file, no outside libraries). To change it, type what to change and press the button again. Pages over 8,000 characters cannot be edited by the model. The preview runs in a sandbox. This does not publish or host the site.</p>
+    <p class="note">Builds one responsive HTML page (single file, no outside libraries). To change it, type what to change and press the button again. <span id="w-lim">Long pages cannot be edited by the model.</span> The preview runs in a sandbox. This does not publish or host the site.</p>
     <div class="err" id="w-err"></div>
   </div>
   <div class="card hide" id="w-out"><div class="row"><button class="btn alt" id="w-dl">Download .html</button><button class="btn alt" id="w-tab">Open in new tab</button><span class="note" id="w-meta"></span></div><iframe id="w-frame" sandbox="allow-scripts"></iframe></div>
@@ -267,7 +267,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
       $('who').textContent = S.org.name + ' · ' + S.org.plan;
       return api('GET', studio('/status'));
     }).then(function (st) {
-      S.status = st;
+      S.status = st; $('w-lim').textContent = 'Pages over ' + st.limits.page_edit_chars.toLocaleString() + ' characters cannot be edited by the model.';
       $('s-t').innerHTML = st.themes.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('');
       if (S.org.plan === 'free') { var g = $('gate'); g.className = 'card off'; g.textContent = 'Studio is available on paid plans. Upgrade in the Console to use it.'; return; }
       var nav = $('tabs'); nav.innerHTML = '';

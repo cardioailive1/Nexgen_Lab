@@ -46,10 +46,26 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   const html = await studio.buildSite({ prompt: 'a bakery site' }, async () => (++n === 1 ? '<!doctype html><html><body>cut' : good));
   assert.strictEqual(html, good); assert.strictEqual(n, 2);                  // one retry when the first reply is cut off
   await assert.rejects(() => studio.buildSite({ prompt: 'x site' }, async () => 'nope'), /did not return a complete page/);
-  const big = '<html><body>' + 'x'.repeat(studio.HTML_EDIT_MAX) + '</body></html>';
+  const big = '<html><body>' + 'x'.repeat(studio.limitsFor({}).editMax) + '</body></html>';
   await assert.rejects(() => studio.buildSite({ current: big, instruction: 'change' }, async () => good), e => e.status === 413);
   let seen; await studio.buildSite({ current: good, instruction: 'make it blue' }, async ({ messages }) => { seen = messages[0].content; return good; });
   assert.ok(seen.includes(good) && seen.includes('make it blue'));
+
+  // ── limits follow the model window
+  const L0 = studio.limitsFor({}), L16 = studio.limitsFor({ NEXGEN_CONTEXT_TOKENS: '16384' }), L16o = studio.limitsFor({ NEXGEN_CONTEXT_TOKENS: '16384', NEXGEN_STUDIO_MAX_OUTPUT: '8192' });
+  assert.deepStrictEqual([L0.ctx, L0.outMax, L0.pageExcerpt, L0.notesMax, L0.perQuestion], [8192, 4096, 2200, 6500, 2]);   // unset = today's behaviour
+  assert.ok(L16.pageExcerpt === 2 * L0.pageExcerpt && L16.notesMax === 2 * L0.notesMax && L16.perQuestion === 3);          // research reads more with a bigger window
+  assert.strictEqual(L16.editMax, L0.editMax);                                                                                // but a page is re-written in one reply: the OUTPUT cap limits it
+  assert.ok(L16o.editMax > 2 * L0.editMax && L16o.siteOut > 7000);                                                            // raising the output cap is what grows pages
+  assert.deepStrictEqual(studio.limitsFor({ NEXGEN_CONTEXT_TOKENS: 'abc', NEXGEN_STUDIO_MAX_OUTPUT: '-1' }), L0);              // junk values fall back
+  for (const L of [L0, L16, L16o, studio.limitsFor({ NEXGEN_CONTEXT_TOKENS: '32768', NEXGEN_STUDIO_MAX_OUTPUT: '16384' })]) {
+    assert.ok(L.siteOut + Math.ceil(L.editMax / 3) + 700 <= L.ctx, 'a page edit (page in + page out) fits the window: ' + JSON.stringify(L));
+    assert.ok(L.siteOut <= L.outMax && L.reportOut <= L.outMax && L.slidesOut <= L.outMax, 'replies never ask for more than the output cap');
+  }
+  let asked; await studio.buildSite({ prompt: 'a bakery website' }, async o => { asked = o; return good; }, L16o); assert.strictEqual(asked.max_tokens, L16o.siteOut); assert.ok(asked.system.includes(String(L16o.siteLines)));
+  const big2 = '<html><body>' + 'x'.repeat(L0.editMax + 100) + '</body></html>';
+  await studio.buildSite({ current: big2.slice(0, 9000), instruction: 'change it' }, async () => good, L16o);                  // fits under the bigger limit
+  await assert.rejects(() => studio.buildSite({ current: big2, instruction: 'change it' }, async () => good), e => e.status === 413);   // rejected at the default
 
   // ── slides
   const deckOk = { title: 'T', slides: [{ layout: 'title', title: 'T' }, { layout: 'chart', title: 'C', chart: { type: 'bar', labels: ['a', 'b'], values: [1, 2] } }, { layout: 'closing', title: 'Bye' }] };
