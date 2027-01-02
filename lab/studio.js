@@ -320,8 +320,10 @@ function numbersIn(text) {   // numeric values mentioned in a text: "$1.1M" -> 1
   return out;
 }
 const sameNum = (a, b) => Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 0.005);
+// "1. Title ... 10. Closing": the numbering of the user's own list is not a fact, so it must not make 1-10 look supported.
+const stripListNumbers = t => String(t).replace(/^\s*\d{1,2}[.)]\s+/gm, '');
 function unsupportedNumbers(sourceText, deck) {
-  const known = numbersIn(sourceText), flags = [], seen = new Set();
+  const known = numbersIn(stripListNumbers(sourceText)), flags = [], seen = new Set();
   for (const [n, t] of deckStrings(deck)) {
     for (const v of numbersIn(t)) {
       if (known.some(k => sameNum(v, k))) continue;
@@ -353,7 +355,48 @@ function mergeChecked(orig, chk) {
 }
 const countStrings = d => { let n = 0; for (const _ of deckStrings(d, false)) n++; return n; };   // text the checker may change (chart data is never changed)
 
-async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM, progress = () => {}) {
+// ── "Only my facts" mode (no model) ─────────────────────────────────────────
+// The model check misses things (invented ratings, timelines, lists). This one is plain code: every line on the slides is split into short
+// clauses (at dashes, commas, semicolons), and a clause stays only if at least half of its meaningful words (or all its numbers) appear in the user's text.
+// Unsupported clauses are removed; a line with nothing left becomes a [placeholder]. Slide titles, table headers and chart data are never touched.
+const STRICT_STOP = new Set([...STOP, ...'our all per but out new any each every both also just very most some such only over under being make makes get gets within across through while there here then them these those been were than'.split(' ')]);
+const norm = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const stemOf = w => w.replace(/s$/, '').slice(0, 5);
+const contentStems = t => (norm(t).replace(/\[[^\]]*\]/g, ' ').match(/[a-z]{3,}/g) || []).filter(w => !STRICT_STOP.has(w)).map(stemOf);
+function strictFilter(sourceText, deck) {
+  const known = new Set(contentStems(sourceText)), nums = numbersIn(stripListNumbers(sourceText));
+  let removed = 0, placeholders = 0, lines = 0;   // clauses removed, lines turned into placeholders, lines changed at all
+  const clauseOk = c => {
+    if (numbersIn(c).some(v => !nums.some(k => sameNum(v, k)))) return false;          // a number that is not in the user's text
+    const w = contentStems(c); if (!w.length) return true;
+    return w.filter(x => known.has(x)).length / w.length >= 0.5;
+  };
+  const clean = (text, ph) => {
+    const t = String(text || ''); if (!t.trim() || /\[[^\]]*\]/.test(t)) return t;   // empty, or already has a placeholder to fill in
+    const parts = t.split(/(\s[\u2014\u2013-]\s|;\s|,\s)/), keep = [];            // clauses and the separators between them
+    for (let i = 0; i < parts.length; i += 2) {
+      if (clauseOk(parts[i])) keep.push({ sep: i ? parts[i - 1] : '', text: parts[i] }); else removed++;
+    }
+    const res = keep.length ? keep.map((k, i) => (i ? (k.sep || ', ') : '') + k.text).join('').trim() : ph;
+    if (!keep.length) placeholders++;
+    if (res !== t) lines++;
+    return res;
+  };
+  const list = (a, ph) => (Array.isArray(a) ? a.map(x => clean(x, ph)) : a);
+  const out = { ...deck, slides: deck.slides.map(x => {
+    const r = { ...x };
+    for (const k of ['bullets', 'left', 'right']) if (x[k]) r[k] = list(x[k], '[add your details]');
+    if (x.notes) r.notes = clean(x.notes, '');
+    if (x.quote) r.quote = clean(x.quote, '[add a real customer quote]');
+    if (x.attribution) r.attribution = clean(x.attribution, '[name, role]');
+    if (x.stats) { r.stats = x.stats.map(t => ({ value: clauseOk(t.value) ? t.value : (placeholders++, lines++, '[add number]'), label: clean(t.label, '[add label]') })); r.value = r.stats[0].value; r.label = r.stats[0].label; }
+    if (x.rows) r.rows = x.rows.map((row, ri) => (ri === 0 ? row : row.map(c => clean(c, '[add]'))));
+    return r;
+  }) };
+  return { deck: out, removed, placeholders, lines };
+}
+
+async function planSlides({ topic, count, audience, strict }, chat, lim = DEFAULT_LIM, progress = () => {}) {
   const n = Math.max(3, Math.min(20, Number(count) || 8));
   const src = clip(topic, lim.topicMax);
   const msg = `Make a ${n}-slide deck.\nTOPIC / MATERIAL:\n${src}${audience ? '\nAUDIENCE: ' + clip(audience, 200) : ''}`;
@@ -365,7 +408,7 @@ async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM, p
   }
   if (!v || !v.deck) { const e = new Error((v && v.error) || 'The model did not return a usable deck. Try again, or ask for fewer slides.'); e.status = 502; throw e; }
   let deck = v.deck;
-  const review = { checked: false, replaced: 0, numbers: [], note: '' };
+  const review = { checked: false, replaced: 0, numbers: [], note: '', strict: false, removed: 0, placeholders: 0, strictNote: '' };
   progress('Checking the deck against your text');
   try {
     const text = await chat({ system: CHECK_SYSTEM, messages: [{ role: 'user', content: `SOURCE TEXT:\n${src}${audience ? '\nAUDIENCE: ' + clip(audience, 200) : ''}\n\nDECK:\n${JSON.stringify(deck)}` }], max_tokens: lim.slidesOut, temperature: 0.1 });
@@ -375,6 +418,11 @@ async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM, p
     else if (m.changed > 0.7 * countStrings(deck)) review.note = 'The fact check would have replaced most of the deck, so it was ignored. Your text may be too short for the deck you asked for.';
     else { deck = slides.validateDeck(m.deck).deck || deck; review.checked = true; review.replaced = m.changed; }
   } catch (e) { if (e && e.status === 503) throw e; review.note = 'The fact check could not run, so the first draft is shown unchanged.'; }
+  if (strict !== false) {   // "only my facts" is the default; the page has a switch for talks that are mostly general knowledge
+    const f = strictFilter(src + ' ' + (audience || ''), deck), all = countStrings(deck);
+    if (f.lines > 0.6 * all) review.strictNote = 'Only-my-facts mode would have removed most of the deck (your text is a topic more than your own facts), so it was not applied. Turn it off for general-knowledge talks.';
+    else { deck = slides.validateDeck(f.deck).deck || deck; review.strict = true; review.removed = f.removed; review.placeholders = f.placeholders; }
+  }
   review.numbers = unsupportedNumbers(src + ' ' + (audience || ''), deck).slice(0, 12);
   Object.defineProperty(deck, 'review', { value: review, enumerable: false });   // not part of the editable deck JSON
   return deck;
@@ -483,4 +531,4 @@ function registerStudio(app, deps) {
   }));
 }
 
-module.exports = { fetchReadable, pickExcerpt, sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, mergeChecked, unsupportedNumbers, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
+module.exports = { fetchReadable, pickExcerpt, sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, strictFilter, mergeChecked, unsupportedNumbers, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
