@@ -76,6 +76,17 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
     chat: async o => { const m = o.messages[0].content; if (/Break this into/.test(m)) return '["q1"]'; if (/QUESTION: q1/.test(m)) return '- x [1]'; if (/QUESTION:/.test(m)) return 'Only a blog says this [2]. The vendor says that [1]. Both say this [1][2].'; return '- n'; } });   // the vendor is read first, so it is source 1
   assert.ok(/Only a blog says this \[2\]\u2020\./.test(dag.report) && /The vendor says that \[1\]\./.test(dag.report) && /Both say this \[1\]\[2\]\./.test(dag.report), dag.report);
   assert.ok(/\u2020 Supported only by secondary sources/.test(dag.report));
+  // pages that give no text are reported as snippet-only, with a warning
+  const thin = await studio.runResearch({ question: Qai, depth: 'quick' }, { ...deps, fetchPage: async url => (/claude\.com\/pricing/.test(url) ? '' : 'w'.repeat(3000)), search: async () => [{ title: 'Vendor', url: 'https://claude.com/pricing', snippet: 's'.repeat(100) }, { title: 'Docs', url: 'https://platform.claude.com/docs/x', snippet: 't'.repeat(100) }] });
+  assert.deepStrictEqual(thin.sources.map(x => x.title + ':' + x.read).sort(), ['Docs:page', 'Vendor:snippet']);
+  assert.ok(/\u2014 official, search snippet only/.test(thin.report) && /1 of these page gave no readable text/.test(thin.report) && /JavaScript/.test(thin.report));
+  assert.ok(!/search snippet only/.test(mixed.report));                                                          // pages that were read carry no such note
+  // a pricing page whose text has no amounts is flagged; one with amounts is not
+  const nofig = await studio.runResearch({ question: Qai, depth: 'quick' }, { ...deps, fetchPage: async url => (/claude\.com\/pricing/.test(url) ? 'Plans and pricing. Choose a plan. Compare features. '.repeat(20) : 'Input: $8.00 per 1M tokens. ' + 'w'.repeat(400)), search: async () => [{ title: 'Vendor', url: 'https://claude.com/pricing', snippet: 's'.repeat(100) }, { title: 'Docs', url: 'https://platform.claude.com/docs/x', snippet: 't'.repeat(100) }] });
+  assert.deepStrictEqual(nofig.sources.map(x => x.title + ':' + x.no_figures).sort(), ['Docs:false', 'Vendor:true']);
+  assert.ok(/\u2014 official, no prices in the page text/.test(nofig.report) && /1 of these page has readable text but no prices/.test(nofig.report));
+  const notMoney = await studio.runResearch({ question: 'Who wrote the Mixtral paper?', depth: 'quick' }, { ...deps, fetchPage: async () => 'Plain text with no money. '.repeat(30), search: async () => [{ title: 'P', url: 'https://arxiv.org/abs/2401.04088', snippet: 's'.repeat(100) }] });
+  assert.ok(notMoney.sources.every(x => x.no_figures === false));                                               // only price questions look for prices
   // the same arXiv paper under two links/versions is one source
   const dup = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, { ...deps, search: async () => [{ title: 'P v1', url: 'https://arxiv.org/html/2505.11415v1', snippet: 's'.repeat(100) }, { title: 'P v2', url: 'https://arxiv.org/abs/2505.11415v2', snippet: 't'.repeat(100) }, { title: 'Other', url: 'https://b.example/y', snippet: 'u'.repeat(100) }] });
   assert.deepStrictEqual(dup.sources.map(s => s.title), ['P v1', 'Other']);

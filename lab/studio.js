@@ -93,6 +93,7 @@ function sourceTier(url, question = '') {
 // Pages are long and the window is small, so keep the parts of a page that matter for the question instead of its first few thousand characters
 // (which are usually menus and an introduction): split into chunks, score by words shared with the question, prefer chunks with prices/numbers
 // for price and limit questions, always keep the opening, and return the best chunks in page order.
+const isMoneyQuery = q => /\b(price|prices|pricing|cost|costs|charge|limit|limits|rate|rates|tokens?|fee|fees|plan|plans|tier|tiers)\b/i.test(q);
 const STOP = new Set('the and for are was with that this from what which how why does have has not you your can will its their they about into more than when where who whom use used using'.split(' '));
 function pickExcerpt(text, query, max) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -100,7 +101,7 @@ function pickExcerpt(text, query, max) {
   const size = 500, chunks = [];
   for (let i = 0; i < t.length; i += size) chunks.push({ i: chunks.length, s: t.slice(i, i + size) });
   const words = [...new Set(String(query).toLowerCase().match(/[a-z0-9]+/g) || [])].filter(w => w.length > 2 && !STOP.has(w));
-  const money = /\b(price|prices|pricing|cost|costs|charge|limit|limits|rate|rates|tokens?|fee|fees|plan|plans|tier|tiers)\b/i.test(query);
+  const money = isMoneyQuery(query);
   chunks.forEach(c => {
     const low = c.s.toLowerCase();
     c.k = words.reduce((n, w) => n + (low.includes(w) ? 1 : 0), 0) + (money && /[$\u20ac\u00a3]\s?\d|\d\s?(per|\/)\s?(1m|1k|million|thousand|month|mo\b|min)/i.test(c.s) ? 2 : 0) + (c.i === 0 ? 1.5 : 0);
@@ -143,11 +144,12 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
       let id = seen.get(canonUrl(r.url));
       if (!id) {
         progress('Reading ' + (r.title || r.url).slice(0, 80));
-        let text = ''; try { text = pickExcerpt(await deps.fetchPage(r.url), question + ' ' + q, lim.pageExcerpt); } catch (_) { /* fall back to the snippet */ }
-        if (text.length < 200) text = clip(r.snippet, 600);
+        let text = '', pageChars = 0, noFigures = false; try { const full = String(await deps.fetchPage(r.url) || ''); pageChars = full.length; noFigures = isMoneyQuery(question + ' ' + q) && full.length >= 200 && !/[$\u20ac\u00a3]\s?\d/.test(full); text = pickExcerpt(full, question + ' ' + q, lim.pageExcerpt); } catch (_) { /* fall back to the snippet */ }
+        let read = 'page';
+        if (text.length < 200) { text = clip(r.snippet, 600); read = 'snippet'; }   // the page gave (almost) no text: it may load its content with JavaScript
         if (text.length < 60) continue;
         id = sources.length + 1; seen.set(canonUrl(r.url), id);
-        sources.push({ id, title: clip(r.title || r.url, 120), url: r.url, text, tier: sourceTier(r.url, question) });
+        sources.push({ id, title: clip(r.title || r.url, 120), url: r.url, text, tier: sourceTier(r.url, question), read, pageChars, noFigures });
       }
       if (!local.includes(sources[id - 1])) local.push(sources[id - 1]);
     }
@@ -166,7 +168,7 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
   const noteText = notes.map(n => `## ${n.q}\n${n.text}`).join('\n\n');
   const srcList = sources.map(s => `[${s.id}] ${s.title} (${s.tier})`).join('\n');
   const body = await deps.chat({
-    system: 'You write research reports from notes. Use only the notes. Every factual sentence ends with a source id in brackets like [1] or [1][3]. Never invent a source id, number, quote or claim. Say plainly what the notes do not cover. Sources are marked primary, official, reference or secondary. Prefer primary and official sources; when a claim rests only on secondary sources (blogs, comparison sites), say so in the sentence, for example "according to a secondary source [3]".',
+    system: 'You write research reports from notes. Use only the notes. Every factual sentence ends with a source id in brackets like [1] or [1][3]. Never invent a source id, number, quote or claim. Say plainly what the notes do not cover. Do not mention any year, number or fact that is not in the notes, and say each fact once, in the section where it fits best. Sources are marked primary, official, reference or secondary. Prefer primary and official sources; when a claim rests only on secondary sources (blogs, comparison sites), say so in the sentence, for example "according to a secondary source [3]".',
     messages: [{ role: 'user', content: `QUESTION: ${clip(question, 600)}\n\nNOTES:\n${clip(noteText, lim.notesMax)}\n\nSOURCES:\n${srcList}\n\nWrite a report in Markdown: a one-paragraph summary, then 2 to 4 short sections with headings, then a "What is not covered" line. Do not write a sources list.` }],
     max_tokens: lim.reportOut, temperature: 0.2 });
   // Keep only citations that point at a real source; list only the sources actually cited.
@@ -180,12 +182,16 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
   const cited = sources.filter(s => used.includes(s.id));
   if (!cited.length) report += '\n\n_Note: the model did not attach citations to this report. Treat it as unverified and check the sources below._';
   const shown = cited.length ? cited : sources;
-  const list = shown.map(s => `${s.id}. [${s.title}](${s.url}) \u2014 ${s.tier}`).join('\n');
+  const list = shown.map(s => `${s.id}. [${s.title}](${s.url}) \u2014 ${s.tier}${s.read === 'snippet' ? ', search snippet only' : s.noFigures ? ', no prices in the page text' : ''}`).join('\n');
   const strong = shown.filter(s => s.tier !== 'secondary').length;
   const weak = !strong ? '\n\n_Warning: none of these sources is a primary or official one (paper, government, the provider\'s own page). Check key facts there before relying on them._'
     : strong * 2 < shown.length ? '\n\n_Note: most of these sources are secondary (blogs, comparison sites). Check key facts on the provider\'s or author\'s own pages._' : '';
-  report += `\n\n## Sources\n${list}${weak}\n\n_Written by an AI model from the web pages above. Check the sources before relying on it._`;
-  return { report, sources: sources.map(({ id, title, url, tier }) => ({ id, title, url, tier })), questions: subs };
+  const snippetOnly = shown.filter(x => x.read === 'snippet').length;
+  const unread = snippetOnly ? `\n\n_${snippetOnly} of these ${snippetOnly === 1 ? 'page gave' : 'pages gave'} no readable text, so only the search snippet was used. Pages that load their content with JavaScript (many pricing tables) cannot be read this way: numbers on them may be missing from this report. Open them to check._` : '';
+  const noFig = shown.filter(x => x.noFigures).length;
+  const figNote = noFig ? `\n\n_${noFig} of these ${noFig === 1 ? 'page has' : 'pages have'} readable text but no prices in it: the price tables are probably loaded by JavaScript and cannot be read here. Open ${noFig === 1 ? 'it' : 'them'} to see the numbers._` : '';
+  report += `\n\n## Sources\n${list}${unread}${figNote}${weak}\n\n_Written by an AI model from the web pages above. Check the sources before relying on it._`;
+  return { report, sources: sources.map(({ id, title, url, tier, read, pageChars, noFigures }) => ({ id, title, url, tier, read, page_chars: pageChars, no_figures: noFigures })), questions: subs };
 }
 
 // ── Website Builder ─────────────────────────────────────────────────────────
