@@ -63,7 +63,11 @@ function register(app, { prisma, stripe, authenticateCustomer, requireOrgMembers
       });
       if (logActivity) await logActivity(req, 'billing.checkout_started', req.params.orgId, { org_id: req.params.orgId, plan, interval });
       res.status(201).json({ checkout_url: session.url, trial_days: trialDays });
-    } catch (e) { res.status(500).json({ error: 'Could not start checkout: ' + e.message }); }
+    } catch (e) {
+      // Stripe errors carry a type and code (never the key). Logged so the reason shows in Render's logs too.
+      console.error('[billing] checkout failed:', e.type || e.name || 'Error', e.code || '', e.message, e.requestId ? '(Stripe request ' + e.requestId + ')' : '');
+      res.status(500).json({ error: 'Could not start checkout: ' + e.message, source: e.type && /^Stripe/.test(e.type) ? 'stripe' : 'server', stripe_code: e.code || undefined });
+    }
   });
 
   app.post('/api/organizations/:orgId/billing/portal', authenticateCustomer, requireOrgMembership, async (req, res) => {
@@ -74,7 +78,10 @@ function register(app, { prisma, stripe, authenticateCustomer, requireOrgMembers
       if (!o || !o.stripeCustomerId) return res.status(409).json({ error: 'No billing account yet. Upgrade first.' });
       const s = await stripe.billingPortal.sessions.create({ customer: o.stripeCustomerId, return_url: buildAppUrl('/console') });
       res.status(201).json({ portal_url: s.url });
-    } catch (e) { res.status(500).json({ error: 'Could not open billing: ' + e.message }); }
+    } catch (e) {
+      console.error('[billing] portal failed:', e.type || e.name || 'Error', e.code || '', e.message);
+      res.status(500).json({ error: 'Could not open billing: ' + e.message, source: e.type && /^Stripe/.test(e.type) ? 'stripe' : 'server', stripe_code: e.code || undefined });
+    }
   });
 
   // Applies a subscription's state to the organization it belongs to.
