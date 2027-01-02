@@ -286,6 +286,9 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   assert.strictEqual(qr[1].quote, 'Best coffee in Portland, roasted this week.');                     // the user's own quote stays
   assert.deepStrictEqual(qr[2].bullets, ['Revenue grew from $310k to $1.1M', '[add your details]']);   // consistent/driven by and high-traffic are not the user's words
   assert.ok(studio.strictFilter(quoteSrc + ' We plan to open a fourth cafe in a high-traffic Portland neighborhood.', qd).deck.slides[2].bullets.includes('Open a fourth cafe in a high-traffic Portland neighborhood'));   // but the same words from the user are fine
+  // a placeholder does not excuse the claim written next to it; labels in front of placeholders are fine
+  const pl = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'closing', title: 'Ask', bullets: ['Revenue trajectory supports strong ROI within [add projected ROI timeline]', 'Contact: [add founder name], [add email], [add phone number]', 'Open a fourth cafe in a high-foot-traffic Portland neighborhood'] }] }).deck).deck.slides[0].bullets;
+  assert.deepStrictEqual(pl, ['Contact: [add founder name], [add email], [add phone number]', '[add your details]']);
   // placeholders: only the filter's own generic one is collapsed; the model's specific ones stay; columns keep at most one each
   const ph = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'two_column', title: 'm', left_title: 'a', left: ['Zorblax quibbled wonkily', 'Frumple yonder splorch', 'Gnarvle thistledown plinth'], right_title: 'b', right: ['Open a fourth cafe', 'Blorptastic quarkle vennix', 'Snorkel wumpus zindle'] },
     { layout: 'closing', title: 'Ask', bullets: ['[add contact email]', 'Flibbertigibbet crumpet yawnsome', '[add phone number]'] }, { layout: 'chart', title: 'c', chart: { labels: ['a'], values: [1] }, bullets: ['Jabberwock snickerdoodle glimmer'] }] }).deck).deck.slides;
