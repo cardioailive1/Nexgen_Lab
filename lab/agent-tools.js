@@ -56,13 +56,17 @@ function validateDefinition(b) {
 }
 
 // One request, pinned to the address we checked (so DNS cannot change between the check and the connection).
-async function safeHttp({ method, url, headers, body, lookupImpl }) {
+// Default: a response over MAX_RESP is an error. With `truncate` (and a bigger `maxBytes`) the first `maxBytes` are returned instead, with `truncated: true`;
+// used to read long web pages, where the part we need is in the first few MB.
+async function safeHttp({ method, url, headers, body, lookupImpl, maxBytes, truncate }) {
   const u = new URL(url);
   if (u.protocol !== 'https:') throw new ToolError('Only https is allowed.');
   const addrs = await (lookupImpl || (h => dns.lookup(h, { all: true })))(u.hostname).catch(() => { throw new ToolError('Could not resolve that host.', 502); });
   if (!addrs.length || addrs.some(a => isPrivateIp(a.address))) throw new ToolError('That address is not allowed.', 403);
-  const pick = addrs[0];
+  const pick = addrs[0], limit = maxBytes || MAX_RESP;
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const ok = v => { if (!settled) { settled = true; resolve(v); } }, no = e => { if (!settled) { settled = true; reject(e); } };
     const req = https.request({
       method, host: u.hostname, port: 443, path: u.pathname + u.search, servername: u.hostname, timeout: TIMEOUT_MS,
       headers: { 'User-Agent': 'NexGen-Agent/1.0', Accept: 'application/json, text/plain;q=0.9, */*;q=0.5', ...headers, ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) },
@@ -70,12 +74,21 @@ async function safeHttp({ method, url, headers, body, lookupImpl }) {
       lookup: (_h, o, cb) => (o && o.all) ? cb(null, [{ address: pick.address, family: pick.family }]) : cb(null, pick.address, pick.family),
     }, res => {
       const chunks = []; let n = 0;
-      res.on('data', c => { n += c.length; if (n > MAX_RESP) { req.destroy(new ToolError('The response was too large.', 502)); return; } chunks.push(c); });
-      res.on('end', () => resolve({ status: res.statusCode, type: String(res.headers['content-type'] || ''), location: String(res.headers.location || ''), text: Buffer.concat(chunks).toString('utf8') }));
-      res.on('error', reject);
+      const finish = truncated => ok({ status: res.statusCode, type: String(res.headers['content-type'] || ''), location: String(res.headers.location || ''), truncated: !!truncated, text: Buffer.concat(chunks).toString('utf8') });
+      res.on('data', c => {
+        if (settled) return;
+        n += c.length;
+        if (n > limit) {
+          if (truncate) { chunks.push(c.subarray(0, Math.max(0, c.length - (n - limit)))); finish(true); req.destroy(); return; }
+          no(new ToolError('The response was too large.', 502)); req.destroy(); return;
+        }
+        chunks.push(c);
+      });
+      res.on('end', () => finish(false));
+      res.on('error', no);
     });
     req.on('timeout', () => req.destroy(new ToolError('The request timed out.', 504)));
-    req.on('error', e => reject(e instanceof ToolError ? e : new ToolError('The request failed: ' + e.message, 502)));
+    req.on('error', e => no(e instanceof ToolError ? e : new ToolError('The request failed: ' + e.message, 502)));
     if (body) req.write(body);
     req.end();
   });

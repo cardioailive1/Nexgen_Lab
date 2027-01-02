@@ -121,7 +121,7 @@ async function fetchReadable(url, http, maxHops = 4) {
   let cur = url;
   for (let hop = 0; hop <= maxHops; hop++) {
     let r;
-    try { r = await http({ method: 'GET', url: cur, headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8', 'User-Agent': 'NexGen-Research/1.0 (+https://corverxis.com)' } }); }
+    try { r = await http({ method: 'GET', url: cur, maxBytes: 4 * 1024 * 1024, truncate: true, headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8', 'Accept-Encoding': 'identity', 'User-Agent': 'NexGen-Research/1.0 (+https://corverxis.com)' } }); }   // docs pages are often several hundred KB of HTML; read the first 4 MB
     catch (e) { return { text: '', note: 'could not fetch it: ' + clip(e && e.message, 80) }; }
     if ([301, 302, 303, 307, 308].includes(r.status) && r.location) {
       let next; try { next = new URL(r.location, cur).toString(); } catch (_) { return { text: '', status: r.status, note: 'bad redirect' }; }
@@ -209,7 +209,8 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
   const weak = !strong ? '\n\n_Warning: none of these sources is a primary or official one (paper, government, the provider\'s own page). Check key facts there before relying on them._'
     : strong * 2 < shown.length ? '\n\n_Note: most of these sources are secondary (blogs, comparison sites). Check key facts on the provider\'s or author\'s own pages._' : '';
   const snippetOnly = shown.filter(x => x.read === 'snippet').length;
-  const unread = snippetOnly ? `\n\n_${snippetOnly} of these ${snippetOnly === 1 ? 'page gave' : 'pages gave'} no readable text, so only the search snippet was used. Pages that load their content with JavaScript (many pricing tables) cannot be read this way: numbers on them may be missing from this report. Open them to check._` : '';
+  const js = shown.some(x => /JavaScript/.test(x.why || ''));
+  const unread = snippetOnly ? `\n\n_${snippetOnly} of these ${snippetOnly === 1 ? 'page gave' : 'pages gave'} no readable text, so only the search snippet was used (the reason is shown beside each).${js ? ' Pages that load their content with JavaScript (many pricing tables) cannot be read this way.' : ''} Numbers that sit on those pages may be missing from this report: open them to check._` : '';
   const noFig = shown.filter(x => x.noFigures).length;
   const figNote = noFig ? `\n\n_${noFig} of these ${noFig === 1 ? 'page has' : 'pages have'} readable text but no prices in it: the price tables are probably loaded by JavaScript and cannot be read here. Open ${noFig === 1 ? 'it' : 'them'} to see the numbers._` : '';
   report += `\n\n## Sources\n${list}${unread}${figNote}${weak}\n\n_Written by an AI model from the web pages above. Check the sources before relying on it._`;
