@@ -6879,7 +6879,7 @@ function estimateTokens(x) {
 function fitContext(body, { limit = NEXGEN_CONTEXT_TOKENS, reserve = 0 } = {}) {
   const msgs = Array.isArray(body.messages) ? body.messages.slice() : [];
   const sysTok = estimateTokens(body.system) + reserve + 64;
-  let want = Math.min(Number(body.max_tokens) || 1024, 4096);
+  let want = Math.min(Number(body.max_tokens) || 1024, limits.outputCap());
   const total = () => sysTok + msgs.reduce((n, m) => n + estimateTokens(m) + 6, 0);
   let dropped = 0;
   const floor = Math.min(want, 1024);   // keep room for a useful reply; shrink the reply cap before dropping older turns beyond that
