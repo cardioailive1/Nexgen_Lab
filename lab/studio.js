@@ -201,42 +201,64 @@ function registerStudio(app, deps) {
     res.json({ plan: org ? org.plan : null, features: features(), limits: { page_edit_chars: lim.editMax, max_slides: slides.MAX_SLIDES, context_tokens: lim.ctx, max_output_tokens: lim.outMax, page_excerpt_chars: lim.pageExcerpt }, themes: Object.keys(slides.THEMES), layouts: slides.LAYOUTS });
   }));
 
-  // Deep Research (background job, polled)
+  // Model work can take minutes (a big page, or an endpoint that was asleep). It runs as a background job that the page
+  // polls, so a slow model or a proxy that closes long requests can never leave the page waiting with no answer.
+  const TIMEOUT_MS = clampN(env.NEXGEN_STUDIO_TIMEOUT_MS, 1000, 900000, 240000);
+  const timed = (progress) => {
+    let n = 0;
+    return (args) => {
+      progress(n++ ? `Asking the model again (try ${n})` : 'Waiting for the model');
+      let timer;
+      const limit = new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error(`The model did not answer within ${TIMEOUT_MS >= 120000 ? Math.round(TIMEOUT_MS / 60000) + ' minutes' : Math.round(TIMEOUT_MS / 1000) + ' seconds'}. If its endpoint was scaled to zero it may still be starting: try again in a few minutes.`), { status: 504 })), TIMEOUT_MS); });
+      return Promise.race([deps.chat(args), limit]).finally(() => clearTimeout(timer));
+    };
+  };
   const sweepJobs = () => { const now = Date.now(); for (const [id, j] of jobs) if (now - j.created > JOB_TTL_MS) jobs.delete(id); while (jobs.size > MAX_JOBS) jobs.delete(jobs.keys().next().value); };
+  const startJob = (req, res, work) => {
+    sweepJobs();
+    if ([...jobs.values()].filter(j => j.orgId === req.params.orgId && j.status === 'running').length >= MAX_RUNNING_PER_ORG) return res.status(429).json({ error: `Up to ${MAX_RUNNING_PER_ORG} Studio jobs can run at once. Wait for one to finish.` });
+    const id = crypto.randomBytes(9).toString('hex');
+    const job = { id, orgId: req.params.orgId, userId: req.customerUser.id, status: 'running', steps: [], created: Date.now() };
+    jobs.set(id, job);
+    const progress = st => { job.steps.push(st); job.steps = job.steps.slice(-40); };
+    Promise.resolve().then(() => work(progress, timed(progress)))
+      .then(r => { job.status = 'done'; job.result = r; job.finished = Date.now(); })
+      .catch(e => { console.error('[studio job]', e.message); job.status = 'error'; job.error = e.message || 'The job failed.'; job.finished = Date.now(); });
+    res.status(202).json({ job_id: id });
+  };
+  const jobView = wrap(async (req, res) => {
+    const j = jobs.get(req.params.jobId);
+    if (!j || j.orgId !== req.params.orgId) return res.status(404).json({ error: 'That job was not found. Jobs are kept for an hour and are lost if the server restarts: start it again.' });
+    res.json({ status: j.status, steps: j.steps, elapsed_s: Math.round(((j.finished || Date.now()) - j.created) / 1000), error: j.error, ...(j.result || {}) });
+  });
+  app.get(base + '/jobs/:jobId', ...mw, jobView);
+  app.get(base + '/research/:jobId', ...mw, jobView);   // the first version polled here
+
+  // Deep Research
   app.post(base + '/research', ...mw, gate('research'), wrap(async (req, res) => {
     const question = clip((req.body || {}).question, 800).trim();
     if (question.length < 8) return res.status(400).json({ error: 'Ask a full question (at least 8 characters).' });
     const depth = ['quick', 'standard', 'thorough'].includes((req.body || {}).depth) ? req.body.depth : 'standard';
-    sweepJobs();
-    if ([...jobs.values()].filter(j => j.orgId === req.params.orgId && j.status === 'running').length >= MAX_RUNNING_PER_ORG) return res.status(429).json({ error: `Up to ${MAX_RUNNING_PER_ORG} research jobs can run at once. Wait for one to finish.` });
-    const id = crypto.randomBytes(9).toString('hex');
-    const job = { id, orgId: req.params.orgId, userId: req.customerUser.id, status: 'running', steps: [], created: Date.now(), question, depth };
-    jobs.set(id, job);
-    runResearch({ question, depth }, { chat: deps.chat, search: deps.search, fetchPage: deps.fetchPage }, s => { job.steps.push(s); job.steps = job.steps.slice(-40); }, lim)
-      .then(r => { job.status = 'done'; job.result = r; })
-      .catch(e => { job.status = 'error'; job.error = e.status === 503 ? e.message : (e.message || 'Research failed.'); });
-    res.status(202).json({ job_id: id });
-  }));
-  app.get(base + '/research/:jobId', ...mw, wrap(async (req, res) => {
-    const j = jobs.get(req.params.jobId);
-    if (!j || j.orgId !== req.params.orgId) return res.status(404).json({ error: 'Research job not found. Jobs are kept for an hour.' });
-    res.json({ status: j.status, steps: j.steps, question: j.question, report: j.result ? j.result.report : undefined, sources: j.result ? j.result.sources : undefined, error: j.error });
+    startJob(req, res, (progress, chat) => runResearch({ question, depth }, { chat, search: deps.search, fetchPage: deps.fetchPage }, progress, lim));
   }));
 
   // Website Builder: a new page, or an edit of the page sent back
   app.post(base + '/site', ...mw, gate('website'), wrap(async (req, res) => {
     const b = req.body || {}, current = typeof b.current_html === 'string' ? b.current_html.trim() : '';
-    if (current) { if (clip(b.instruction, 1000).trim().length < 3) return res.status(400).json({ error: 'Say what to change.' }); }
+    if (current) { if (clip(b.instruction, 1000).trim().length < 3) return res.status(400).json({ error: 'Say what to change.' }); if (current.length > lim.editMax) return res.status(413).json({ error: `This page is ${current.length.toLocaleString()} characters. The model can edit pages up to ${lim.editMax.toLocaleString()} characters at a time.` }); }
     else if (clip(b.prompt, 1500).trim().length < 10) return res.status(400).json({ error: 'Describe the website (at least 10 characters).' });
-    const html = await buildSite({ prompt: b.prompt, current, instruction: b.instruction }, deps.chat, lim);
-    res.json({ html, chars: html.length, editable: html.length <= lim.editMax });
+    startJob(req, res, async (progress, chat) => {
+      const html = await buildSite({ prompt: b.prompt, current, instruction: b.instruction }, chat, lim);
+      progress('Done');
+      return { html, chars: html.length, editable: html.length <= lim.editMax };
+    });
   }));
 
   // Slides: plan (JSON, editable in the page) then build (.pptx)
   app.post(base + '/slides/plan', ...mw, gate('slides'), wrap(async (req, res) => {
     const b = req.body || {};
     if (clip(b.topic, lim.topicMax).trim().length < 10) return res.status(400).json({ error: 'Describe the presentation or paste your material (at least 10 characters).' });
-    res.json({ deck: await planSlides(b, deps.chat, lim) });
+    startJob(req, res, async (progress, chat) => ({ deck: await planSlides(b, chat, lim) }));
   }));
   app.post(base + '/slides/build', ...mw, gate(null), wrap(async (req, res) => {
     const b = req.body || {}, v = slides.validateDeck(b.deck);

@@ -3129,7 +3129,7 @@ studio.registerStudio(app, {
   hasModel: () => !!studioModel(),
   chat: async ({ system, messages, max_tokens, temperature }) => {
     const m = studioModel(); if (!m) throw Object.assign(new Error('No model endpoint is configured on this server.'), { status: 503 });
-    const r = await callInferenceUrl(m.url, { model: m.model, system, messages, max_tokens, temperature });
+    const r = await callInferenceUrl(m.url, { model: m.model, system, messages, max_tokens, temperature }, undefined, { timeoutMs: 300000 }).catch(e => { throw Object.assign(new Error(e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'The model endpoint did not answer in 5 minutes. It may be starting up: try again in a few minutes.' : 'Could not reach the model endpoint: ' + (e && e.message)), { status: 504 }); });
     if (!r.ok) throw Object.assign(new Error('The model returned an error (' + r.status + '). Try again in a moment.'), { status: 502 });
     const text = String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
     if (!text.trim()) throw Object.assign(new Error('The model returned an empty reply.'), { status: 502 });
@@ -6824,7 +6824,7 @@ function isRunpodUrl(url) {
   return /^https:\/\/api\.runpod\.ai\/v2\/[a-zA-Z0-9]+\/?$/.test((url || '').replace(/\/$/, ''));
 }
 
-async function callInferenceUrl(url, requestBody, apiKeyOverride) {
+async function callInferenceUrl(url, requestBody, apiKeyOverride, { timeoutMs } = {}) {
   if (isRunpodUrl(url)) {
     const base = url.replace(/\/$/, '');
     const runpodApiKey = process.env.RUNPOD_API_KEY;
@@ -6860,6 +6860,7 @@ async function callInferenceUrl(url, requestBody, apiKeyOverride) {
   else if (process.env.NEXGEN_INFERENCE_API_KEY) directHeaders['Authorization'] = `Bearer ${process.env.NEXGEN_INFERENCE_API_KEY}`;
   const resp = await fetch(`${url}/v1/chat/completions`, {
     method: 'POST', headers: directHeaders, body: JSON.stringify(requestBody),
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),   // only callers that ask (Studio); the rest behave as before
   });
   const data = await resp.json().catch(() => ({}));
   return { ok: resp.ok, status: resp.status, data };

@@ -84,12 +84,12 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   // ── routes: paid plan, feature gates, rate limit, ownership of research jobs
   const routes = {};
   const app = { get: (p, ...h) => (routes['GET ' + p] = h), post: (p, ...h) => (routes['POST ' + p] = h) };
-  let plan = 'pro', rateOk = true, model = true;
+  let plan = 'pro', rateOk = true, model = true, siteReply = good;
   studio.registerStudio(app, {
     authenticateCustomer: (q, s, nx) => { q.customerUser = { id: 'u1' }; nx(); }, requireOrgMembership: (q, s, nx) => nx(),
-    getOrg: async id => id === 'o1' ? { id, plan } : null, checkRate: () => rateOk ? { ok: true } : { ok: false, why: 'Too many.', retryAfter: 7 },
-    hasModel: () => model, env: { BRAVE_API_KEY: 'k' },
-    chat: async ({ messages }) => /Break this into/.test(messages[0].content) ? '["q1"]' : /QUESTION: q1/.test(messages[0].content) ? '- fact [1]' : 'Report body [1].',
+    getOrg: async id => (id === 'o1' || id === 'o2') ? { id, plan } : null, checkRate: () => rateOk ? { ok: true } : { ok: false, why: 'Too many.', retryAfter: 7 },
+    hasModel: () => model, env: { BRAVE_API_KEY: 'k', NEXGEN_STUDIO_TIMEOUT_MS: '1000' },
+    chat: async ({ messages }) => { if (/Break this into/.test(messages[0].content)) return '["q1"]'; if (/QUESTION: q1/.test(messages[0].content)) return '- fact [1]'; if (/QUESTION:/.test(messages[0].content)) return 'Report body [1].'; if (siteReply === 'HANG') return new Promise(() => {}); return siteReply; },
     search: async () => [{ title: 'A', url: 'https://a.example/x', snippet: 's'.repeat(100) }], fetchPage: async () => 'p'.repeat(400),
   });
   const call = async (key, { orgId = 'o1', body = {}, params = {} } = {}) => {
@@ -114,6 +114,24 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   let got; for (let i = 0; i < 50; i++) { got = await call('GET ' + B + '/research/:jobId', { params: { jobId: job.json.job_id } }); if (got.json.status !== 'running') break; await new Promise(r => setTimeout(r, 20)); }
   assert.strictEqual(got.json.status, 'done', JSON.stringify(got.json)); assert.ok(/## Sources/.test(got.json.report));
   assert.strictEqual((await call('GET ' + B + '/research/:jobId', { orgId: 'o1', params: { jobId: 'missing' } })).code, 404);
+  // website and slide planning are jobs too: start, then poll /jobs/:id
+  const waitJob = async (id, orgId = 'o1') => { let g; for (let i = 0; i < 200; i++) { g = await call('GET ' + B + '/jobs/:jobId', { orgId, params: { jobId: id } }); if (g.json.status !== 'running') break; await new Promise(r => setTimeout(r, 20)); } return g; };
+  siteReply = good;
+  const sj = await call('POST ' + B + '/site', { body: { prompt: 'a bakery website in Brooklyn' } }); assert.strictEqual(sj.code, 202);
+  const sd = await waitJob(sj.json.job_id); assert.strictEqual(sd.json.status, 'done'); assert.strictEqual(sd.json.html, good); assert.strictEqual(sd.json.editable, true); assert.ok(sd.json.elapsed_s >= 0);
+  siteReply = 'I am unable to do that';
+  const sf = await waitJob((await call('POST ' + B + '/site', { body: { prompt: 'a bakery website in Brooklyn' } })).json.job_id);
+  assert.strictEqual(sf.json.status, 'error'); assert.match(sf.json.error, /did not return a complete page/);        // failures are reported, not silent
+  const tooBig = await call('POST ' + B + '/site', { body: { current_html: 'x'.repeat(studio.limitsFor({}).editMax + 50), instruction: 'change' } }); assert.strictEqual(tooBig.code, 413);
+  siteReply = JSON.stringify(deckOk);
+  const pj = await call('POST ' + B + '/slides/plan', { body: { topic: 'a topic that is long enough' } }); assert.strictEqual(pj.code, 202);
+  const pd = await waitJob(pj.json.job_id); assert.strictEqual(pd.json.status, 'done'); assert.strictEqual(pd.json.deck.slides.length, 3);
+  assert.strictEqual((await call('GET ' + B + '/jobs/:jobId', { orgId: 'o2', params: { jobId: sj.json.job_id } })).code, 404);   // another org cannot read it
+  // a model that never answers: the job ends with a clear timeout error instead of hanging
+  siteReply = 'HANG';
+  const hj = await call('POST ' + B + '/site', { body: { prompt: 'a bakery website in Brooklyn' } });
+  const hd = await waitJob(hj.json.job_id); assert.strictEqual(hd.json.status, 'error'); assert.match(hd.json.error, /did not answer within/);
+
   const bad = await call('POST ' + B + '/slides/build', { body: { deck: { slides: [] } } }); assert.strictEqual(bad.code, 400);
   if (built) { const ok = await call('POST ' + B + '/slides/build', { body: { deck: deckOk, theme: 'bold' } }); assert.strictEqual(ok.code, 200); assert.match(ok.headers['Content-Disposition'], /T\.pptx/); }
 
