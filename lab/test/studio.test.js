@@ -176,6 +176,26 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   assert.match(slides.validateDeck({ slides: [{ layout: 'stat', title: 'x' }] }).error, /value/);
   assert.match(slides.validateDeck({ slides: Array(31).fill({ layout: 'bullets', title: 'x' }) }).error, /limited/);
   assert.strictEqual(slides.validateDeck({ slides: [{ layout: 'weird', title: 'x', bullets: ['a'] }] }).deck.slides[0].layout, 'bullets');   // unknown layout falls back
+  // stat slides: up to three numbers; the older single value still works
+  const statSl = slides.validateDeck({ slides: [{ layout: 'stat', title: 'k', stats: [{ value: '3', label: 'cafes' }, { value: '14,000', label: 'cups' }, { value: '62%', label: 'repeat' }, { value: '9', label: 'extra' }, { value: '', label: 'empty' }] }] }).deck.slides[0];
+  assert.deepStrictEqual(statSl.stats.map(x => x.value), ['3', '14,000', '62%']);
+  assert.deepStrictEqual(slides.validateDeck({ slides: [{ layout: 'stat', title: 'k', value: '42%', label: 'x' }] }).deck.slides[0].stats, [{ value: '42%', label: 'x' }]);
+  assert.match(slides.validateDeck({ slides: [{ layout: 'stat', title: 'k', stats: [{ value: '', label: 'x' }] }] }).error, /value/);
+  // chart units and number formats
+  assert.strictEqual(slides.validateDeck({ slides: [{ layout: 'chart', title: 'c', chart: { unit: '$', labels: ['a'], values: [1] } }] }).deck.slides[0].chart.unit, '$');
+  assert.strictEqual(slides.validateDeck({ slides: [{ layout: 'chart', title: 'c', chart: { unit: 'rm -rf', labels: ['a'], values: [1] } }] }).deck.slides[0].chart.unit, '');
+  assert.strictEqual(slides.numberFormat('$', [310000, 1100000]), '"$"#,##0.00,,"M"');
+  assert.strictEqual(slides.numberFormat('$', [3100, 52000]), '"$"#,##0,"k"');
+  assert.strictEqual(slides.numberFormat('%', [10, 20]), '0"%"');
+  assert.strictEqual(slides.numberFormat('', [5, 40]), '#,##0');
+  // text sizing: short text gets the big size, long text a smaller one, never below the minimum
+  assert.strictEqual(slides.fitSize(['Open a fourth cafe'], 11, 4.9, 30, 14), 30);
+  const longT = Array(6).fill('x'.repeat(190));
+  assert.ok(slides.fitSize(longT, 11, 4.9, 30, 14) < 24 && slides.fitSize(longT, 11, 4.9, 30, 14) >= 14);
+  assert.strictEqual(slides.fitSize(Array(40).fill('x'.repeat(190)), 11, 4.9, 30, 14), 14);
+  // the planner is told not to invent facts
+  let sysSeen = ''; await studio.planSlides({ topic: 'x topic here', count: 3 }, async ({ system }) => { sysSeen = system; return JSON.stringify(deckOk); });
+  assert.ok(/Never invent statistics/.test(sysSeen) && /\[add/.test(sysSeen) && /No images or decoration/.test(sysSeen));
   let dn = 0;
   const deck = await studio.planSlides({ topic: 'the quarterly review of our company', count: 3 }, async () => (++dn === 1 ? 'sorry, no' : JSON.stringify(deckOk)));
   assert.strictEqual(deck.slides.length, 3); assert.strictEqual(dn, 2);
