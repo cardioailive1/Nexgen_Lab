@@ -12,7 +12,13 @@ const PLAN_LIMITS = {
   team:       { rpm: 60,  concurrent: 4, maxTokens: 4096, tiers: ['flash', 'pro', 'ultra'], w5h: 600,   wWeek: 6000 },
   enterprise: { rpm: 300, concurrent: 16, maxTokens: 4096, tiers: ['flash', 'pro', 'ultra'], w5h: null, wWeek: null },
 };
-const limitsFor = plan => PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+// Longest reply per call. Paid plans default to 4,096. Set NEXGEN_MAX_OUTPUT_TOKENS (1,024 to 32,768) to allow longer replies
+// on paid plans, ONLY after the model endpoint allows them too (its MAX_TOKENS_CAP and MAX_MODEL_LEN). Free stays at 1,024.
+const outputCap = (env = process.env) => { const n = Math.floor(Number(env.NEXGEN_MAX_OUTPUT_TOKENS)); return Number.isFinite(n) && n >= 1024 ? Math.min(n, 32768) : 4096; };
+const limitsFor = (plan, env = process.env) => {
+  const L = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+  return L.maxTokens > 1024 ? { ...L, maxTokens: outputCap(env) } : L;
+};
 const pointsFor = (tier, inTok, outTok) => ((inTok || 0) + (outTok || 0)) / 1000 * (TIER_WEIGHT[tier] || 1);
 
 // In-memory per-organization counters (one server instance; move to Redis if we scale out).
@@ -44,4 +50,4 @@ async function usageWindows(prisma, orgId, plan, now = Date.now()) {
   }
   return out;
 }
-module.exports = { PLAN_LIMITS, TIER_WEIGHT, limitsFor, pointsFor, checkRate, acquire, release, usageWindows, _reset(){ hits.clear(); inflight.clear(); } };
+module.exports = { outputCap, PLAN_LIMITS, TIER_WEIGHT, limitsFor, pointsFor, checkRate, acquire, release, usageWindows, _reset(){ hits.clear(); inflight.clear(); } };
