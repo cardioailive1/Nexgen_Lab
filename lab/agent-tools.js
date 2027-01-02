@@ -71,7 +71,7 @@ async function safeHttp({ method, url, headers, body, lookupImpl }) {
     }, res => {
       const chunks = []; let n = 0;
       res.on('data', c => { n += c.length; if (n > MAX_RESP) { req.destroy(new ToolError('The response was too large.', 502)); return; } chunks.push(c); });
-      res.on('end', () => resolve({ status: res.statusCode, type: String(res.headers['content-type'] || ''), text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('end', () => resolve({ status: res.statusCode, type: String(res.headers['content-type'] || ''), location: String(res.headers.location || ''), text: Buffer.concat(chunks).toString('utf8') }));
       res.on('error', reject);
     });
     req.on('timeout', () => req.destroy(new ToolError('The request timed out.', 504)));

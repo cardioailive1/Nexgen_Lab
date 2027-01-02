@@ -115,6 +115,28 @@ function pickExcerpt(text, query, max) {
 // The same paper under different links (arXiv abs/html/pdf, v1/v2) is one source.
 const canonUrl = u => String(u).replace(/^https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|html|pdf)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?\/?.*$/i, 'arxiv:$1').replace(/#.*$/, '');
 
+// Fetch a web page as readable text, following redirects (every hop is checked by `http`, which refuses private addresses), and say WHY when
+// there is no text: blocked, error status, not a page, or too little text (often a page that loads its content with JavaScript).
+async function fetchReadable(url, http, maxHops = 4) {
+  let cur = url;
+  for (let hop = 0; hop <= maxHops; hop++) {
+    let r;
+    try { r = await http({ method: 'GET', url: cur, headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8', 'User-Agent': 'NexGen-Research/1.0 (+https://corverxis.com)' } }); }
+    catch (e) { return { text: '', note: 'could not fetch it: ' + clip(e && e.message, 80) }; }
+    if ([301, 302, 303, 307, 308].includes(r.status) && r.location) {
+      let next; try { next = new URL(r.location, cur).toString(); } catch (_) { return { text: '', status: r.status, note: 'bad redirect' }; }
+      if (!/^https:/i.test(next)) return { text: '', status: r.status, note: 'redirected to a non-https address' };
+      cur = next; continue;
+    }
+    if (r.status === 401 || r.status === 403 || r.status === 429) return { text: '', status: r.status, note: `the site blocked automated access (HTTP ${r.status})` };
+    if (r.status !== 200) return { text: '', status: r.status, note: `HTTP ${r.status}` };
+    if (!/html|text\/plain/i.test(r.type || '')) return { text: '', status: 200, note: 'not a web page' + (r.type ? ` (${clip(r.type, 40)})` : '') };
+    const text = htmlToText(r.text);
+    return { text, status: 200, note: text.length < 200 ? 'the page has almost no text (its content may load with JavaScript)' : '' };
+  }
+  return { text: '', note: 'too many redirects' };
+}
+
 // ── Deep Research ───────────────────────────────────────────────────────────
 // plan -> search -> read -> take notes per sub-question -> write a cited report. Returns { report, sources, steps }.
 // deps: { chat({system,messages,max_tokens,temperature}) -> text, search(query) -> [{title,url,snippet}], fetchPage(url) -> text }
@@ -144,12 +166,12 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
       let id = seen.get(canonUrl(r.url));
       if (!id) {
         progress('Reading ' + (r.title || r.url).slice(0, 80));
-        let text = '', pageChars = 0, noFigures = false; try { const full = String(await deps.fetchPage(r.url) || ''); pageChars = full.length; noFigures = isMoneyQuery(question + ' ' + q) && full.length >= 200 && !/[$\u20ac\u00a3]\s?\d/.test(full); text = pickExcerpt(full, question + ' ' + q, lim.pageExcerpt); } catch (_) { /* fall back to the snippet */ }
+        let text = '', pageChars = 0, noFigures = false, why = ''; try { const got = await deps.fetchPage(r.url); const full = String(typeof got === 'string' ? got : (got && got.text) || ''); why = (got && got.note) || ''; pageChars = full.length; noFigures = isMoneyQuery(question + ' ' + q) && full.length >= 200 && !/[$\u20ac\u00a3]\s?\d/.test(full); text = pickExcerpt(full, question + ' ' + q, lim.pageExcerpt); } catch (e) { why = 'could not fetch it'; }
         let read = 'page';
         if (text.length < 200) { text = clip(r.snippet, 600); read = 'snippet'; }   // the page gave (almost) no text: it may load its content with JavaScript
         if (text.length < 60) continue;
         id = sources.length + 1; seen.set(canonUrl(r.url), id);
-        sources.push({ id, title: clip(r.title || r.url, 120), url: r.url, text, tier: sourceTier(r.url, question), read, pageChars, noFigures });
+        sources.push({ id, title: clip(r.title || r.url, 120), url: r.url, text, tier: sourceTier(r.url, question), read, pageChars, noFigures, why: read === 'snippet' ? why : '' });
       }
       if (!local.includes(sources[id - 1])) local.push(sources[id - 1]);
     }
@@ -182,7 +204,7 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
   const cited = sources.filter(s => used.includes(s.id));
   if (!cited.length) report += '\n\n_Note: the model did not attach citations to this report. Treat it as unverified and check the sources below._';
   const shown = cited.length ? cited : sources;
-  const list = shown.map(s => `${s.id}. [${s.title}](${s.url}) \u2014 ${s.tier}${s.read === 'snippet' ? ', search snippet only' : s.noFigures ? ', no prices in the page text' : ''}`).join('\n');
+  const list = shown.map(s => `${s.id}. [${s.title}](${s.url}) \u2014 ${s.tier}${s.read === 'snippet' ? ', search snippet only' + (s.why ? ` (${s.why})` : '') : s.noFigures ? ', no prices in the page text' : ''}`).join('\n');
   const strong = shown.filter(s => s.tier !== 'secondary').length;
   const weak = !strong ? '\n\n_Warning: none of these sources is a primary or official one (paper, government, the provider\'s own page). Check key facts there before relying on them._'
     : strong * 2 < shown.length ? '\n\n_Note: most of these sources are secondary (blogs, comparison sites). Check key facts on the provider\'s or author\'s own pages._' : '';
@@ -191,7 +213,7 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
   const noFig = shown.filter(x => x.noFigures).length;
   const figNote = noFig ? `\n\n_${noFig} of these ${noFig === 1 ? 'page has' : 'pages have'} readable text but no prices in it: the price tables are probably loaded by JavaScript and cannot be read here. Open ${noFig === 1 ? 'it' : 'them'} to see the numbers._` : '';
   report += `\n\n## Sources\n${list}${unread}${figNote}${weak}\n\n_Written by an AI model from the web pages above. Check the sources before relying on it._`;
-  return { report, sources: sources.map(({ id, title, url, tier, read, pageChars, noFigures }) => ({ id, title, url, tier, read, page_chars: pageChars, no_figures: noFigures })), questions: subs };
+  return { report, sources: sources.map(({ id, title, url, tier, read, pageChars, noFigures, why }) => ({ id, title, url, tier, read, page_chars: pageChars, no_figures: noFigures, why })), questions: subs };
 }
 
 // ── Website Builder ─────────────────────────────────────────────────────────
@@ -364,4 +386,4 @@ function registerStudio(app, deps) {
   }));
 }
 
-module.exports = { pickExcerpt, sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
+module.exports = { fetchReadable, pickExcerpt, sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };

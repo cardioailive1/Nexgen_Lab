@@ -87,6 +87,23 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   assert.ok(/\u2014 official, no prices in the page text/.test(nofig.report) && /1 of these page has readable text but no prices/.test(nofig.report));
   const notMoney = await studio.runResearch({ question: 'Who wrote the Mixtral paper?', depth: 'quick' }, { ...deps, fetchPage: async () => 'Plain text with no money. '.repeat(30), search: async () => [{ title: 'P', url: 'https://arxiv.org/abs/2401.04088', snippet: 's'.repeat(100) }] });
   assert.ok(notMoney.sources.every(x => x.no_figures === false));                                               // only price questions look for prices
+  // fetchReadable: redirects are followed hop by hop, and a failure says why
+  const page = '<html><head><title>t</title></head><body><main>' + 'Readable pricing text. '.repeat(30) + '</main></body></html>';
+  const mk = routes => { const seen = []; const f = async o => { seen.push(o.url); const r = routes[o.url]; if (!r) throw new Error('boom'); return r; }; f.seen = seen; return f; };
+  let h = mk({ 'https://a.example/x': { status: 301, location: '/y' }, 'https://a.example/y': { status: 302, location: 'https://b.example/z' }, 'https://b.example/z': { status: 200, type: 'text/html; charset=utf-8', text: page } });
+  let fr = await studio.fetchReadable('https://a.example/x', h);
+  assert.ok(fr.text.includes('Readable pricing text') && fr.note === '' && fr.status === 200); assert.deepStrictEqual(h.seen, ['https://a.example/x', 'https://a.example/y', 'https://b.example/z']);   // relative and cross-site redirects
+  assert.match((await studio.fetchReadable('https://a.example/x', mk({ 'https://a.example/x': { status: 301, location: 'http://a.example/x' } }))).note, /non-https/);
+  assert.match((await studio.fetchReadable('https://a.example/x', mk({ 'https://a.example/x': { status: 302, location: '/x' } }))).note, /too many redirects/);
+  assert.match((await studio.fetchReadable('https://a.example/x', mk({ 'https://a.example/x': { status: 403, type: 'text/html', text: 'Forbidden' } }))).note, /blocked automated access \(HTTP 403\)/);
+  assert.strictEqual((await studio.fetchReadable('https://a.example/x', mk({ 'https://a.example/x': { status: 404, type: 'text/html', text: '' } }))).note, 'HTTP 404');
+  assert.match((await studio.fetchReadable('https://a.example/x', mk({ 'https://a.example/x': { status: 200, type: 'application/pdf', text: '%PDF' } }))).note, /not a web page \(application\/pdf\)/);
+  assert.match((await studio.fetchReadable('https://a.example/x', mk({ 'https://a.example/x': { status: 200, type: 'text/html', text: '<html><body><div id="root"></div><script>app()</script></body></html>' } }))).note, /almost no text.*JavaScript/);
+  assert.match((await studio.fetchReadable('https://nowhere.example/', mk({}))).note, /could not fetch it: boom/);
+  // the reason shows up next to the source in the report
+  const why = await studio.runResearch({ question: Qai, depth: 'quick' }, { ...deps, fetchPage: async () => ({ text: '', status: 403, note: 'the site blocked automated access (HTTP 403)' }), search: async () => [{ title: 'Vendor', url: 'https://claude.com/pricing', snippet: 's'.repeat(100) }] });
+  assert.ok(/\u2014 official, search snippet only \(the site blocked automated access \(HTTP 403\)\)/.test(why.report), why.report);
+  assert.strictEqual(why.sources[0].why, 'the site blocked automated access (HTTP 403)');
   // the same arXiv paper under two links/versions is one source
   const dup = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, { ...deps, search: async () => [{ title: 'P v1', url: 'https://arxiv.org/html/2505.11415v1', snippet: 's'.repeat(100) }, { title: 'P v2', url: 'https://arxiv.org/abs/2505.11415v2', snippet: 't'.repeat(100) }, { title: 'Other', url: 'https://b.example/y', snippet: 'u'.repeat(100) }] });
   assert.deepStrictEqual(dup.sources.map(s => s.title), ['P v1', 'Other']);
