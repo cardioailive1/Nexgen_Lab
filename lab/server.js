@@ -9776,7 +9776,7 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use(express.static(path.join(__dirname, 'static'), { index: false }));
+app.use(express.static(path.join(__dirname, 'static'), { index: false, setHeaders: (res, file) => { if (/[\\/]studio\.html$/.test(file)) res.setHeader('Cache-Control', 'no-store'); } }));
 // ── Serve NexGen product page ─────────────────────────────────────────────────
 // Product HTML lives in product/ at the repo root. The lab server copies it
 // into lab/static/product.html during the build step so Express can serve it.
@@ -9861,7 +9861,9 @@ app.get('/api/console/tabs', (req, res) => {
   } catch (e) { res.status(500).json({ error: 'Could not read the Console tab list.' }); }
 });
 app.get('/console', (req, res) => res.sendFile(path.join(__dirname, 'static', 'console.html')));
-app.get('/studio', (req, res) => res.sendFile(path.join(__dirname, 'static', 'studio.html')));
+// Studio's page and its routes change together, so the page must never be served from a browser or CDN cache.
+const studioPage = (req, res) => { res.set('Cache-Control', 'no-store'); res.sendFile(path.join(__dirname, 'static', 'studio.html')); };
+app.get('/studio', studioPage);
 
 // ── Lab SPA catch-all ─────────────────────────────────────────────────────────
 app.get('*', (req, res) => {

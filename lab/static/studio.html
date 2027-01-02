@@ -173,7 +173,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     var b = $('r-go'); $('r-err').textContent = ''; $('r-out').classList.add('hide');
     busy(b, true, 'Researching…'); $('r-steps').classList.remove('hide');
     runJob('/research', { question: $('r-q').value, depth: $('r-d').value }, $('r-steps'), 'Researching')
-    .then(function (r) { S.report = r.report; $('r-rep').innerHTML = md(r.report); $('r-out').classList.remove('hide'); })
+    .then(function (r) { if (!r || typeof r.report !== 'string') throw new Error('The server answered, but not with a report. Reload this page (Ctrl+Shift+R) and try again.'); S.report = r.report; $('r-rep').innerHTML = md(r.report); $('r-out').classList.remove('hide'); })
       .catch(function (e) { $('r-err').textContent = e.message; }).then(function () { busy(b, false); });
   };
   $('r-dl').onclick = function () { save('research-report.md', new Blob([S.report || ''], { type: 'text/markdown' })); };
@@ -192,7 +192,11 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     var b = $('w-go'), edit = !!S.html; $('w-err').textContent = '';
     busy(b, true, edit ? 'Editing…' : 'Building…');
     runJob('/site', edit ? { current_html: S.html, instruction: $('w-p').value } : { prompt: $('w-p').value }, $('w-st'), edit ? 'Editing the page' : 'Building the page')
-      .then(function (r) { showSite(r.html, r.chars.toLocaleString() + ' characters' + (r.editable ? '' : ' (too long for the model to edit again)')); })
+      .then(function (r) {
+        if (!r || typeof r.html !== 'string' || !r.html) throw new Error('The server answered, but not with a page. Reload this page (Ctrl+Shift+R) and try again; if it keeps happening, tell support.');
+        var n = typeof r.chars === 'number' ? r.chars : r.html.length;
+        showSite(r.html, n.toLocaleString() + ' characters' + (r.editable === false ? ' (too long for the model to edit again)' : ''));
+      })
       .catch(function (e) { $('w-err').textContent = e.message; }).then(function () { busy(b, false); });
   };
   $('w-new').onclick = function () { S.html = ''; $('w-out').classList.add('hide'); $('w-new').classList.add('hide'); $('w-lbl').textContent = 'Describe the website'; $('w-p').placeholder = 'Describe the website'; $('w-go').textContent = 'Build website'; $('w-go').dataset.l = 'Build website'; };
@@ -203,6 +207,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
   $('s-go').onclick = function () {
     var b = $('s-go'); $('s-err').textContent = ''; busy(b, true, 'Planning…');
     runJob('/slides/plan', { topic: $('s-p').value, count: Number($('s-n').value), audience: $('s-a').value }, $('s-st'), 'Planning the deck').then(function (r) {
+      if (!r || !r.deck || !Array.isArray(r.deck.slides)) throw new Error('The server answered, but not with a deck. Reload this page (Ctrl+Shift+R) and try again.');
       $('s-json').value = JSON.stringify(r.deck, null, 2); $('s-out').classList.remove('hide'); renderDeck(r.deck);
     }).catch(function (e) { $('s-err').textContent = e.message; }).then(function () { busy(b, false); });
   };
@@ -277,7 +282,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
       $('who').textContent = S.org.name + ' · ' + S.org.plan;
       return api('GET', studio('/status'));
     }).then(function (st) {
-      S.status = st; $('w-lim').textContent = 'Pages over ' + st.limits.page_edit_chars.toLocaleString() + ' characters cannot be edited by the model.';
+      S.status = st; if (st.limits && st.limits.page_edit_chars) $('w-lim').textContent = 'Pages over ' + st.limits.page_edit_chars.toLocaleString() + ' characters cannot be edited by the model.';
       $('s-t').innerHTML = st.themes.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('');
       if (S.org.plan === 'free') { var g = $('gate'); g.className = 'card off'; g.textContent = 'Studio is available on paid plans. Upgrade in the Console to use it.'; return; }
       var nav = $('tabs'); nav.innerHTML = '';
