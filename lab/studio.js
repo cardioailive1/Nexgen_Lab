@@ -366,19 +366,21 @@ const contentStems = t => (norm(t).replace(/\[[^\]]*\]/g, ' ').match(/[a-z]{3,}/
 const GENERIC_PH = '[add your details]';
 const flatText = t => norm(t).replace(/[^a-z0-9]+/g, ' ').trim();
 // Praise and cause: words models add to sound convincing. A clause with one of them is dropped unless the user wrote the same word.
-const CLAIM_WORDS = /\b(?:driven by|fuel(?:ed|led) by|thanks to|due to|resulting in|consistent(?:ly)?|strong(?:ly)?|significant(?:ly)?|rapid(?:ly)?|proven|unique(?:ly)?|leading|best|premium|exceptional|remarkable|superior|unmatched|industry|underserved|demand|loyal(?:ty)?|momentum|scalable|profitable|sustainable|competitive|accelerat\w*|high[- ]traffic|specifically|well above|only one)\b/g;
+const CLAIM_WORDS = /\b(?:driven by|fuel(?:ed|led) by|thanks to|due to|resulting in|consistent(?:ly)?|strong(?:ly)?|significant(?:ly)?|rapid(?:ly)?|proven|unique(?:ly)?|leading|best|premium|exceptional|remarkable|superior|unmatched|industry|underserved|demand|loyal(?:ty)?|momentum|scalable|profitable|sustainable|competitive|accelerat\w*|high[- ](?:foot[- ])?traffic|specifically|well above|only one|roi|trajectory|return on investment|projected|forecast(?:s|ed)?|guarantee(?:d|s)?|outperform\w*)\b/g;
 function strictFilter(sourceText, deck) {
   const known = new Set(contentStems(sourceText)), nums = numbersIn(stripListNumbers(sourceText));
   let removed = 0, placeholders = 0, lines = 0;   // clauses removed, lines turned into placeholders, lines changed at all
   const srcNorm = norm(sourceText), srcFlat = flatText(sourceText);
   const clauseOk = c => {
-    if (numbersIn(c).some(v => !nums.some(k => sameNum(v, k)))) return false;          // a number that is not in the user's text
-    for (const m of norm(c).match(CLAIM_WORDS) || []) if (!srcNorm.includes(m.split(/[ -]/)[0].slice(0, 6))) return false;   // praise or cause the user did not write
-    const w = contentStems(c); if (!w.length) return true;
+    const rest = c.replace(/\[[^\]]*\]/g, ' ');                                      // what is written around any [placeholder]: a placeholder does not excuse the claim next to it
+    if (numbersIn(rest).some(v => !nums.some(k => sameNum(v, k)))) return false;        // a number that is not in the user's text
+    for (const m of norm(rest).match(CLAIM_WORDS) || []) if (!srcNorm.includes(m.split(/[ -]/)[0].slice(0, 6))) return false;   // praise or cause the user did not write
+    const w = contentStems(rest); if (!w.length) return true;
+    if (rest !== c && w.length <= 2) return true;                                         // a label in front of a placeholder ("Contact: [add email]")
     return w.filter(x => known.has(x)).length / w.length >= 0.5;
   };
   const clean = (text, ph) => {
-    const t = String(text || ''); if (!t.trim() || /\[[^\]]*\]/.test(t)) return t;   // empty, or already has a placeholder to fill in
+    const t = String(text || ''); if (!t.replace(/\[[^\]]*\]/g, '').replace(/[^a-z]/gi, '')) return t;   // empty, or nothing but placeholders
     // clauses and the separators between them: dashes, semicolons, commas, and the phrases models use to bolt a claim onto a line ("... to capture foot traffic")
     const parts = t.split(/(\s[\u2014\u2013-]\s|;\s|,\s|\s(?:to (?:capture|drive|boost|increase|reach|attract|build|expand|grow|ensure|support|enable|improve|unlock|tap)|so that|which|because|while|enabling|allowing|ensuring|driving|helping)\s)/i), keep = [];
     for (let i = 0; i < parts.length; i += 2) {
