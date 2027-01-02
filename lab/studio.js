@@ -283,12 +283,13 @@ const SLIDES_SYSTEM = `You design presentations. Reply with only one JSON object
 Each slide: {"layout":"title|bullets|two_column|stat|chart|quote|table|closing","title":"","notes":"speaker notes, 1-2 sentences"} plus:
 - bullets: "bullets":[up to 5 short points]
 - two_column: "left_title","left":[..],"right_title","right":[..]
-- stat: "value":"42%","label":"what it means","bullets":[up to 2]
-- chart: "chart":{"type":"bar|line|pie|doughnut","name":"","labels":[..],"values":[numbers]},"bullets":[up to 2 takeaways]
+- stat: "stats":[up to 3 of {"value":"42%","label":"what it means"}],"bullets":[up to 2]
+- chart: "chart":{"type":"bar|line|pie|doughnut","name":"","unit":"$ or % or empty","labels":[..],"values":[numbers]},"bullets":[up to 2 takeaways]
 - quote: "quote","attribution"
 - table: "rows":[["Header","Header"],["cell","cell"]]
-- title / closing: title (and "subtitle" for title)
-Start with a title slide, end with a closing slide, vary the layouts, keep every line short. Use a chart, stat or table only when the user gave numbers or the numbers are well-known facts; never invent figures. Titles state the point of the slide.`;
+- title / closing: title (and "subtitle" for title); closing has "bullets":[contact lines and the ask]
+FACTS: use only the facts, numbers, names, dates and places the user gave (or universally well-known facts). Never invent statistics, targets, timelines, customer quotes, locations or claims, and do not add words like "projected" that the user did not say. If a slide needs a fact you were not given, write a short placeholder in square brackets, like [add monthly revenue] or [add contact email]. Use a quote slide only for a quote the user supplied; if they want a testimonial slide without giving one, write the placeholder [add a real customer quote] and attribute it to "[name, role]".
+Start with a title slide, end with a closing slide, vary the layouts, keep every line short. Use a chart, stat or table only when the user gave numbers; put every number they gave on the slide it belongs to. No images or decoration. Titles state the point of the slide.`;
 
 async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM) {
   const n = Math.max(3, Math.min(20, Number(count) || 8));
