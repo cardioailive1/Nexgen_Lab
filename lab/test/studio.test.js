@@ -275,6 +275,17 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   // a line whose opening clause is unsupported is dropped whole (no fragments); bolted-on purpose clauses are cut
   const fragRes = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'bullets', title: 'f', bullets: ['Zorblax quibbled wonkily, freshly roasted coffee', 'Gnarvle thistledown - roasting', 'Open a fourth cafe in Portland to capture additional foot traffic', 'Launch a bean subscription so that customers stay longer'] }] }).deck).deck.slides[0].bullets;
   assert.deepStrictEqual(fragRes, ['Open a fourth cafe in Portland', 'Launch a bean subscription', '[add your details]']);
+  // quotes must be verbatim; praise and cause words need the user's own words
+  const quoteSrc = 'Harbor Coffee. One regular said: "Best coffee in Portland, roasted this week." Revenue grew from $310k to $1.1M.';
+  const qd = slides.validateDeck({ slides: [
+    { layout: 'quote', title: 'q', quote: "I've tried every coffee shop in Portland. Harbor is the only one where the coffee tastes roasted this week.", attribution: 'A regular' },
+    { layout: 'quote', title: 'q2', quote: 'Best coffee in Portland, roasted this week.', attribution: 'A regular' },
+    { layout: 'bullets', title: 'b', bullets: ['Consistent year-over-year growth driven by cafe expansion', 'Open a fourth cafe in a high-traffic Portland neighborhood', 'Revenue grew from $310k to $1.1M'] }] }).deck;
+  const qr = studio.strictFilter(quoteSrc, qd).deck.slides;
+  assert.strictEqual(qr[0].quote, '[add a real customer quote]');                                       // invented quote: most of its words are in the text, but it is not there word for word
+  assert.strictEqual(qr[1].quote, 'Best coffee in Portland, roasted this week.');                     // the user's own quote stays
+  assert.deepStrictEqual(qr[2].bullets, ['Revenue grew from $310k to $1.1M', '[add your details]']);   // consistent/driven by and high-traffic are not the user's words
+  assert.ok(studio.strictFilter(quoteSrc + ' We plan to open a fourth cafe in a high-traffic Portland neighborhood.', qd).deck.slides[2].bullets.includes('Open a fourth cafe in a high-traffic Portland neighborhood'));   // but the same words from the user are fine
   // placeholders: only the filter's own generic one is collapsed; the model's specific ones stay; columns keep at most one each
   const ph = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'two_column', title: 'm', left_title: 'a', left: ['Zorblax quibbled wonkily', 'Frumple yonder splorch', 'Gnarvle thistledown plinth'], right_title: 'b', right: ['Open a fourth cafe', 'Blorptastic quarkle vennix', 'Snorkel wumpus zindle'] },
     { layout: 'closing', title: 'Ask', bullets: ['[add contact email]', 'Flibbertigibbet crumpet yawnsome', '[add phone number]'] }, { layout: 'chart', title: 'c', chart: { labels: ['a'], values: [1] }, bullets: ['Jabberwock snickerdoodle glimmer'] }] }).deck).deck.slides;
