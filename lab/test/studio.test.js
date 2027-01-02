@@ -107,6 +107,19 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   // the same arXiv paper under two links/versions is one source
   const dup = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, { ...deps, search: async () => [{ title: 'P v1', url: 'https://arxiv.org/html/2505.11415v1', snippet: 's'.repeat(100) }, { title: 'P v2', url: 'https://arxiv.org/abs/2505.11415v2', snippet: 't'.repeat(100) }, { title: 'Other', url: 'https://b.example/y', snippet: 'u'.repeat(100) }] });
   assert.deepStrictEqual(dup.sources.map(s => s.title), ['P v1', 'Other']);
+  // a question about several companies reads each company's own page first (not three pages of one company)
+  const mk3 = (t, u) => ({ title: t, url: u, snippet: 's'.repeat(100) });
+  const multi = [mk3('OAI 1', 'https://developers.openai.com/api/docs/pricing'), mk3('OAI 2', 'https://developers.openai.com/api/docs/guides/rate-limits'), mk3('OAI 3', 'https://learn.chatgpt.com/docs/pricing'),
+    mk3('Blog', 'https://blog.example/prices'), mk3('Claude', 'https://claude.com/pricing'), mk3('Docs', 'https://platform.claude.com/docs/en/api/rate-limits'), mk3('Google', 'https://ai.google.dev/pricing')];
+  const mres = await studio.runResearch({ question: 'Compare OpenAI, Anthropic and Google API pricing', depth: 'quick' }, { ...deps, search: async () => multi, chat: async ({ messages }) => (/Break this into/.test(messages[0].content) ? '["api prices"]' : 'ok [1]') });
+  assert.deepStrictEqual(mres.sources.map(x => x.title), ['OAI 1', 'Claude', 'Google'], mres.sources.map(x => x.title).join(','));   // one per publisher; 3 = usual 2 + 1 extra
+  const single = await studio.runResearch({ question: 'Compare OpenAI, Anthropic and Google API pricing', depth: 'quick' }, { ...deps, search: async () => multi.slice(0, 4), chat: async ({ messages }) => (/Break this into/.test(messages[0].content) ? '["api prices"]' : 'ok [1]') });
+  assert.deepStrictEqual(single.sources.map(x => x.title), ['OAI 1', 'OAI 2'], 'with only one publisher available the usual limit applies');
+  // a price table beats a chunk that mentions one price
+  const navx = 'Menu Products Company Careers Blog. '.repeat(80), one = 'Our plans start at $20 per month for individuals. ' + 'Lorem ipsum dolor sit amet. '.repeat(14), table = Array.from({ length: 12 }, (_, i) => `Model M${i}: $${i + 1}.00 input $${(i + 1) * 5}.00 output`).join('. ');
+  const pg = navx + one + navx + table + navx;
+  const ex2 = studio.pickExcerpt(pg, 'what are the api prices per million tokens', 1600);
+  assert.ok(ex2.includes('Model M0: $1.00') && ex2.includes('Model M9'), 'the price table is kept: ' + ex2.slice(0, 200));
   // no sources at all: error, never a made-up report
   await assert.rejects(() => studio.runResearch({ question: 'anything at all here' }, { ...deps, search: async () => [] }), /No readable web sources/);
   // search not configured: the 503 surfaces
