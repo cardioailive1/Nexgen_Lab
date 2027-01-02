@@ -41,17 +41,23 @@ function parseJson(text) {
   if (b <= a) return null;
   try { return JSON.parse(t.slice(a, b + 1)); } catch (_) { return null; }
 }
-// A complete HTML page from a model reply, or null when the reply is not one.
-function extractHtml(text) {
-  let t = String(text || '');
-  const fence = /```(?:html)?\s*([\s\S]*?)```/i.exec(t); if (fence) t = fence[1];
-  const i = t.search(/<!doctype html|<html[\s>]/i); if (i < 0) return null;
+// Qwen-style models may reason inside <think>...</think> first; that is never part of the page.
+const stripThink = t => String(t || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '');
+// What a reply holds: { html } a complete page, { partial } a page that starts but was cut off, { none } no page at all.
+function htmlState(text) {
+  const raw = String(text || ''), gaveUpThinking = /<think>/i.test(raw) && !/<\/think>/i.test(raw);
+  let t = stripThink(raw);
+  const fence = /```(?:html)?\s*([\s\S]*?)(?:```|$)/i.exec(t); if (fence) t = fence[1];
+  const i = t.search(/<!doctype html|<html[\s>]/i);
+  if (i < 0) return { none: true, thinking: gaveUpThinking, head: t.trim().slice(0, 120) };
   t = t.slice(i).trim();
   const end = t.search(/<\/html>/i);
-  if (end < 0) return null;                       // cut off by the token limit: unusable
+  if (end < 0) return { partial: t.replace(/```\s*$/, '') };
   t = t.slice(0, end + 7);
-  return /<body[\s>]/i.test(t) ? t : null;
+  return /<body[\s>]/i.test(t) ? { html: t } : { none: true, head: t.slice(0, 120) };
 }
+// A complete HTML page from a model reply, or null when the reply is not one.
+const extractHtml = text => htmlState(text).html || null;
 function htmlToText(html) {
   return String(html || '').replace(/<(script|style|noscript|svg|head|nav|footer|form)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
@@ -134,13 +140,33 @@ async function buildSite({ prompt, current, instruction }, chat, lim = DEFAULT_L
   } else {
     messages = [{ role: 'user', content: `Build this website:\n${clip(prompt, 1500)}` }];
   }
-  let html = null, last = '';
-  for (let attempt = 0; attempt < 2 && !html; attempt++) {
-    last = await chat({ system: siteSystem(lim), messages, max_tokens: lim.siteOut, temperature: attempt ? 0.2 : 0.5 });
-    html = extractHtml(last);
+  const system = siteSystem(lim), est = t => Math.ceil(String(t).length / 3);
+  const fail = msg => { const e = new Error(msg); e.status = 502; return e; };
+  let st = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const raw = await chat({ system, messages, max_tokens: lim.siteOut, temperature: attempt ? 0.2 : 0.5 });
+    st = htmlState(raw);
+    console.error('[studio] site reply', JSON.stringify({ chars: String(raw).length, state: st.html ? 'html' : st.partial ? 'cut-off' : st.thinking ? 'thinking-only' : 'no-html', head: String(raw).slice(0, 80), tail: String(raw).slice(-80) }));
+    if (st.html) return st.html;
+    if (st.partial) {
+      // The reply hit the reply limit part-way through the page: ask the model to carry on from where it stopped, while the window has room.
+      let part = st.partial;
+      for (let c = 0; c < 2; c++) {
+        if (est(system) + messages.reduce((n, m) => n + est(m.content), 0) + est(part) + lim.siteOut + 300 > lim.ctx) break;
+        const more = await chat({ system, messages: [...messages, { role: 'assistant', content: part }, { role: 'user', content: 'Continue exactly where you stopped. Output only the rest of the HTML, with no repetition and no code fences, ending with </html>.' }], max_tokens: lim.siteOut, temperature: 0.2 });
+        const moreSt = htmlState(more);
+        if (moreSt.html) return moreSt.html;                                   // it started over with a whole page
+        const tail = stripThink(more).replace(/^\s*```(?:html)?\s*/i, '').replace(/```\s*$/, '');
+        part += tail; const joined = htmlState(part);
+        if (joined.html) return joined.html;
+        if (!tail.trim()) break;
+      }
+      throw fail(`The model did not return a complete page: it was cut off after about ${lim.siteOut.toLocaleString()} tokens. Ask for fewer sections, or raise the reply limit (NEXGEN_STUDIO_MAX_OUTPUT on the server, and MAX_TOKENS_CAP and MAX_MODEL_LEN on the model endpoint).`);
+    }
+    // no page at all: try once more, then say what came back
   }
-  if (!html) { const e = new Error('The model did not return a complete page (it may have run out of room). Try a simpler description, or ask for fewer sections.'); e.status = 502; throw e; }
-  return html;
+  if (st && st.thinking) throw fail('The model did not return a complete page: it used its whole reply thinking and never wrote the page. Raise the reply limit (NEXGEN_STUDIO_MAX_OUTPUT and the endpoint MAX_TOKENS_CAP), or try again.');
+  throw fail('The model did not return a complete page: it answered with text instead' + (st && st.head ? ` ("${st.head.replace(/\s+/g, ' ')}")` : '') + '. Try describing the website differently.');
 }
 
 // ── Slides ──────────────────────────────────────────────────────────────────

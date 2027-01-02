@@ -51,6 +51,23 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   let seen; await studio.buildSite({ current: good, instruction: 'make it blue' }, async ({ messages }) => { seen = messages[0].content; return good; });
   assert.ok(seen.includes(good) && seen.includes('make it blue'));
 
+  // cut-off recovery, thinking, plain text
+  const L16x = studio.limitsFor({ NEXGEN_CONTEXT_TOKENS: '16384', NEXGEN_STUDIO_MAX_OUTPUT: '8192' });
+  const p1 = '<!doctype html><html><head><style>a{}</style></head><body><h1>Hi</h1>', p2 = '<p>The rest</p></body></html>';
+  const seq = list => { let i = 0; const seen = []; const f = async o => { seen.push(o); return list[Math.min(i++, list.length - 1)]; }; f.seen = seen; return f; };
+  let c1 = seq([p1, p2]);                                                                        // cut off, then the model carries on
+  assert.strictEqual(await studio.buildSite({ prompt: 'a bakery website' }, c1, L16x), p1 + p2);
+  assert.strictEqual(c1.seen[1].messages[1].role, 'assistant'); assert.strictEqual(c1.seen[1].messages[1].content, p1);   // the continuation sees what was written
+  c1 = seq(['```html\n' + p1, p2 + '\n```']);                                                    // fences around both parts
+  assert.strictEqual(await studio.buildSite({ prompt: 'a bakery website' }, c1, L16x), p1 + p2);
+  await assert.rejects(() => studio.buildSite({ prompt: 'a bakery website' }, seq([p1, '']), L16x), /cut off after about 7,792 tokens/);
+  // window too small for a continuation: a clear message naming the settings
+  await assert.rejects(() => studio.buildSite({ prompt: 'a bakery website' }, seq([p1]), studio.limitsFor({})), /did not return a complete page: it was cut off.*NEXGEN_STUDIO_MAX_OUTPUT/);
+  assert.strictEqual(await studio.buildSite({ prompt: 'a bakery website' }, seq(['<think>planning the layout</think>\n' + good]), L16x), good);   // reasoning is ignored
+  await assert.rejects(() => studio.buildSite({ prompt: 'a bakery website' }, seq(['<think>let me think about colours and sections and']), L16x), /used its whole reply thinking/);
+  await assert.rejects(() => studio.buildSite({ prompt: 'a bakery website' }, seq(['Sure! Here is a plan for your bakery site: 1. hero']), L16x), /answered with text instead \("Sure! Here is a plan/);
+  assert.ok(studio.extractHtml('<think>x</think>' + good) === good && studio.extractHtml('no page') === null);
+
   // ── limits follow the model window
   const L0 = studio.limitsFor({}), L16 = studio.limitsFor({ NEXGEN_CONTEXT_TOKENS: '16384' }), L16o = studio.limitsFor({ NEXGEN_CONTEXT_TOKENS: '16384', NEXGEN_STUDIO_MAX_OUTPUT: '8192' });
   assert.deepStrictEqual([L0.ctx, L0.outMax, L0.pageExcerpt, L0.notesMax, L0.perQuestion], [8192, 4096, 2200, 6500, 2]);   // unset = today's behaviour
