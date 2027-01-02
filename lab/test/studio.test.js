@@ -35,6 +35,9 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   assert.ok(/Check the sources/.test(r.report));
   assert.ok(Math.max(...calls) < 12000, 'every model call stays inside the small window: ' + Math.max(...calls));
   assert.ok(steps.some(s => /Reading/.test(s)) && steps.some(s => /Writing the report/.test(s)));
+  // the same arXiv paper under two links/versions is one source
+  const dup = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, { ...deps, search: async () => [{ title: 'P v1', url: 'https://arxiv.org/html/2505.11415v1', snippet: 's'.repeat(100) }, { title: 'P v2', url: 'https://arxiv.org/abs/2505.11415v2', snippet: 't'.repeat(100) }, { title: 'Other', url: 'https://b.example/y', snippet: 'u'.repeat(100) }] });
+  assert.deepStrictEqual(dup.sources.map(s => s.title), ['P v1', 'Other']);
   // no sources at all: error, never a made-up report
   await assert.rejects(() => studio.runResearch({ question: 'anything at all here' }, { ...deps, search: async () => [] }), /No readable web sources/);
   // search not configured: the 503 surfaces
