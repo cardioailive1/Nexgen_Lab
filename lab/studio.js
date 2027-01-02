@@ -364,11 +364,16 @@ const norm = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toL
 const stemOf = w => w.replace(/s$/, '').slice(0, 5);
 const contentStems = t => (norm(t).replace(/\[[^\]]*\]/g, ' ').match(/[a-z]{3,}/g) || []).filter(w => !STRICT_STOP.has(w)).map(stemOf);
 const GENERIC_PH = '[add your details]';
+const flatText = t => norm(t).replace(/[^a-z0-9]+/g, ' ').trim();
+// Praise and cause: words models add to sound convincing. A clause with one of them is dropped unless the user wrote the same word.
+const CLAIM_WORDS = /\b(?:driven by|fuel(?:ed|led) by|thanks to|due to|resulting in|consistent(?:ly)?|strong(?:ly)?|significant(?:ly)?|rapid(?:ly)?|proven|unique(?:ly)?|leading|best|premium|exceptional|remarkable|superior|unmatched|industry|underserved|demand|loyal(?:ty)?|momentum|scalable|profitable|sustainable|competitive|accelerat\w*|high[- ]traffic|specifically|well above|only one)\b/g;
 function strictFilter(sourceText, deck) {
   const known = new Set(contentStems(sourceText)), nums = numbersIn(stripListNumbers(sourceText));
   let removed = 0, placeholders = 0, lines = 0;   // clauses removed, lines turned into placeholders, lines changed at all
+  const srcNorm = norm(sourceText), srcFlat = flatText(sourceText);
   const clauseOk = c => {
     if (numbersIn(c).some(v => !nums.some(k => sameNum(v, k)))) return false;          // a number that is not in the user's text
+    for (const m of norm(c).match(CLAIM_WORDS) || []) if (!srcNorm.includes(m.split(/[ -]/)[0].slice(0, 6))) return false;   // praise or cause the user did not write
     const w = contentStems(c); if (!w.length) return true;
     return w.filter(x => known.has(x)).length / w.length >= 0.5;
   };
@@ -392,7 +397,8 @@ function strictFilter(sourceText, deck) {
     const tidy = (a, optional) => { const real = a.filter(t => t !== GENERIC_PH); return optional ? real : (real.length === a.length ? a : [...real, GENERIC_PH]); };
     for (const k of ['bullets', 'left', 'right']) if (x[k]) r[k] = tidy(list(x[k], GENERIC_PH), k === 'bullets' && (x.layout === 'stat' || x.layout === 'chart'));
     if (x.notes) r.notes = clean(x.notes, '');
-    if (x.quote) r.quote = clean(x.quote, '[add a real customer quote]');
+    // A quote is someone's exact words: it stays only if it is in the user's text word for word, however many of its words match.
+    if (x.quote) r.quote = (/\[[^\]]*\]/.test(x.quote) || srcFlat.includes(flatText(x.quote))) ? x.quote : (placeholders++, lines++, '[add a real customer quote]');
     if (x.attribution) r.attribution = clean(x.attribution, '[name, role]');
     if (x.stats) { r.stats = x.stats.map(t => ({ value: clauseOk(t.value) ? t.value : (placeholders++, lines++, '[add number]'), label: clean(t.label, '[add label]') })); r.value = r.stats[0].value; r.label = r.stats[0].label; }
     if (x.rows) r.rows = x.rows.map((row, ri) => (ri === 0 ? row : row.map(c => clean(c, '[add]'))));
