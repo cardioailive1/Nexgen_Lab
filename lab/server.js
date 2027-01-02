@@ -3119,6 +3119,26 @@ const verifyMediaSession = async (token, orgHeader) => {
 const requireMediaKey = mediaOutput.makeKeyGuard({ prisma, hashKey: k => hashKey(k), limits, requireApiKey, verifySession: verifyMediaSession });   // hashKey is defined further down, so it is looked up on first use
 mediaOutput.registerMediaOutput(app, { requireApiKey: requireMediaKey, screen: async text => { const r = await screenLegacyInput(text); return r; } });
 
+// Studio: Deep Research, Website Builder, designed Slides (studio.js). Uses the Pro endpoint (Flash if Pro is not set).
+const studio = require('./studio');
+const studioModel = () => process.env.NEXGEN_PRO_INFERENCE_URL ? { url: process.env.NEXGEN_PRO_INFERENCE_URL, model: 'nexgen-pro-v1' } : process.env.NEXGEN_FLASH_INFERENCE_URL ? { url: process.env.NEXGEN_FLASH_INFERENCE_URL, model: 'nexgen-flash-v1' } : null;
+studio.registerStudio(app, {
+  authenticateCustomer, requireOrgMembership,
+  getOrg: id => prisma.organization.findUnique({ where: { id } }),
+  checkRate: (orgId, plan) => limits.checkRate(orgId, plan),
+  hasModel: () => !!studioModel(),
+  chat: async ({ system, messages, max_tokens, temperature }) => {
+    const m = studioModel(); if (!m) throw Object.assign(new Error('No model endpoint is configured on this server.'), { status: 503 });
+    const r = await callInferenceUrl(m.url, { model: m.model, system, messages, max_tokens, temperature });
+    if (!r.ok) throw Object.assign(new Error('The model returned an error (' + r.status + '). Try again in a moment.'), { status: 502 });
+    const text = String(r.data?.content?.[0]?.text ?? r.data?.choices?.[0]?.message?.content ?? '');
+    if (!text.trim()) throw Object.assign(new Error('The model returned an empty reply.'), { status: 502 });
+    return text;
+  },
+  search: async q => { try { return (await agentTools.runWebSearch({ query: q })).results; } catch (e) { throw Object.assign(new Error(e.message), { status: e.status }); } },
+  fetchPage: async url => { const r = await agentTools.safeHttp({ method: 'GET', url, headers: { Accept: 'text/html,text/plain;q=0.9' } }); return /html|text\/plain/i.test(r.type) && r.status === 200 ? studio.htmlToText(r.text) : ''; },
+});
+
 // ── POST /v1/chat/completions — OpenAI-compatible chat ───────────────────────
 
 // The older /v1 routes (staff nxg- keys) have no organization, so they get Standard screening on the request:
@@ -9840,6 +9860,7 @@ app.get('/api/console/tabs', (req, res) => {
   } catch (e) { res.status(500).json({ error: 'Could not read the Console tab list.' }); }
 });
 app.get('/console', (req, res) => res.sendFile(path.join(__dirname, 'static', 'console.html')));
+app.get('/studio', (req, res) => res.sendFile(path.join(__dirname, 'static', 'studio.html')));
 
 // ── Lab SPA catch-all ─────────────────────────────────────────────────────────
 app.get('*', (req, res) => {
