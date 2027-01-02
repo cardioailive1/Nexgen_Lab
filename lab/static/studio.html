@@ -41,7 +41,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
   <div class="card">
     <label>Question</label><textarea id="r-q" placeholder="What do you want researched? e.g. How do mixture-of-experts language models compare with dense models for inference cost?"></textarea>
     <div class="row"><div><label>Depth</label><select id="r-d"><option value="quick">Quick (2 searches)</option><option value="standard" selected>Standard (3 searches)</option><option value="thorough">Thorough (5 searches)</option></select></div><div><button class="btn" id="r-go">Research</button></div></div>
-    <p class="note">Searches the web, reads short excerpts of the top pages, and writes a report where every statement points to a source. It reads excerpts, not whole papers, and it can be wrong: open the sources.</p>
+    <p class="note">Searches the web, reads short excerpts of the top pages (paper, government and official pages first), and writes a report where every statement points to a source. Each source is labelled primary, official, reference or secondary; the label is a guess from the web address. It reads excerpts, not whole papers, and it can be wrong: open the sources.</p>
     <div class="steps hide" id="r-steps"></div><div class="err" id="r-err"></div>
   </div>
   <div class="card hide" id="r-out"><div class="row"><button class="btn alt" id="r-dl">Download .md</button><button class="btn alt" id="r-docx">Download Word</button></div><div class="report" id="r-rep"></div></div>
