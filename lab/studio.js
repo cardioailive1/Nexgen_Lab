@@ -313,7 +313,8 @@ function* deckStrings(deck, withChart = true) {   // [slideNumber, text] for eve
 }
 function numbersIn(text) {   // numeric values mentioned in a text: "$1.1M" -> 1100000, "14,000" -> 14000, "62%" -> 62
   const out = [], mult = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6, b: 1e9, billion: 1e9 };
-  String(text).replace(/\[[^\]]*\]/g, ' ').replace(/(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|k|m|b)?\b/gi, (m0, num, suf) => {
+  String(text).replace(/\[[^\]]*\]/g, ' ').replace(/(\d[\d,]*(?:\.\d+)?)(?:\s*(thousand|million|billion)\b|(k|m|b)\b)?/gi, (m0, num, word, letter) => {
+    const suf = word || letter;   // 3.6x and 12mo are plain numbers; "5 minutes" is not 5 million
     const v = parseFloat(num.replace(/,/g, '')); if (Number.isFinite(v)) { out.push(v); if (suf) out.push(v * mult[suf.toLowerCase()]); }
     return m0;
   });

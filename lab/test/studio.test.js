@@ -289,6 +289,10 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   // a placeholder does not excuse the claim written next to it; labels in front of placeholders are fine
   const pl = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'closing', title: 'Ask', bullets: ['Revenue trajectory supports strong ROI within [add projected ROI timeline]', 'Contact: [add founder name], [add email], [add phone number]', 'Open a fourth cafe in a high-foot-traffic Portland neighborhood'] }] }).deck).deck.slides[0].bullets;
   assert.deepStrictEqual(pl, ['Contact: [add founder name], [add email], [add phone number]', '[add your details]']);
+  // numbers glued to letters are read as what they are: 3.6x is 3.6 (not 3, which the text has), 5 minutes is not 5 million
+  const glue = studio.strictFilter('Harbor has 3 cafes, 14,000 cups a month, revenue $310k to $1.1M.', slides.validateDeck({ slides: [{ layout: 'bullets', title: 'g', bullets: ['Revenue grew approximately 3.6x', 'Revenue is $1.1M and 14,000 cups a month', 'Revenue grew 5 minutes ago'] }] }).deck).deck.slides[0].bullets;
+  assert.deepStrictEqual(glue, ['Revenue is $1.1M and 14,000 cups a month', '[add your details]']);
+  assert.ok(studio.unsupportedNumbers('3 cafes', { slides: [{ layout: 'bullets', title: 'x', bullets: ['12mo plan, 3.6x'] }] }).map(x => x.number).join() === '12,3.6');
   // placeholders: only the filter's own generic one is collapsed; the model's specific ones stay; columns keep at most one each
   const ph = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'two_column', title: 'm', left_title: 'a', left: ['Zorblax quibbled wonkily', 'Frumple yonder splorch', 'Gnarvle thistledown plinth'], right_title: 'b', right: ['Open a fourth cafe', 'Blorptastic quarkle vennix', 'Snorkel wumpus zindle'] },
     { layout: 'closing', title: 'Ask', bullets: ['[add contact email]', 'Flibbertigibbet crumpet yawnsome', '[add phone number]'] }, { layout: 'chart', title: 'c', chart: { labels: ['a'], values: [1] }, bullets: ['Jabberwock snickerdoodle glimmer'] }] }).deck).deck.slides;
