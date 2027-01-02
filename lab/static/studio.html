@@ -52,7 +52,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     <label id="w-lbl">Describe the website</label><textarea id="w-p" placeholder="e.g. A landing page for a bakery in Brooklyn: hero, menu highlights, opening hours, location, and a contact form."></textarea>
     <div class="row"><div><button class="btn" id="w-go">Build website</button> <button class="btn alt hide" id="w-new">Start over</button></div></div>
     <p class="note">Builds one responsive HTML page (single file, no outside libraries). To change it, type what to change and press the button again. <span id="w-lim">Long pages cannot be edited by the model.</span> The preview runs in a sandbox. This does not publish or host the site.</p>
-    <div class="err" id="w-err"></div>
+    <div class="note" id="w-st"></div><div class="err" id="w-err"></div>
   </div>
   <div class="card hide" id="w-out"><div class="row"><button class="btn alt" id="w-dl">Download .html</button><button class="btn alt" id="w-tab">Open in new tab</button><span class="note" id="w-meta"></span></div><iframe id="w-frame" sandbox="allow-scripts"></iframe></div>
 </section>
@@ -62,7 +62,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     <label>Topic or your material</label><textarea id="s-p" placeholder="Paste notes or describe the talk. Numbers you give can become charts; the model is told not to invent figures."></textarea>
     <div class="row"><div><label>Slides</label><input type="number" id="s-n" value="8" min="3" max="20"></div><div><label>Audience</label><input type="text" id="s-a" placeholder="e.g. investors, new hires"></div><div><label>Theme</label><select id="s-t"></select></div></div>
     <div style="margin-top:12px"><button class="btn" id="s-go">Plan the deck</button></div>
-    <div class="err" id="s-err"></div>
+    <div class="note" id="s-st"></div><div class="err" id="s-err"></div>
   </div>
   <div class="card hide" id="s-out">
     <p class="note">Edit the deck below if you like (it is JSON: titles, bullets, numbers), then build the PowerPoint file.</p>
@@ -149,21 +149,31 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     var g = $('gate'); g.classList.toggle('hide', !!need); g.className = need ? 'card hide' : 'card off'; g.textContent = need ? '' : msg + ' Ask your administrator.';
   }
 
+  // Long model work runs on the server as a job; this starts it and polls until it finishes or fails, showing the time and step.
+  function runJob(startPath, body, statusEl, label) {
+    var t0 = Date.now(), last = '', bad = 0;
+    var tick = setInterval(function () { statusEl.textContent = label + ' ' + Math.round((Date.now() - t0) / 1000) + 's' + (last ? ' \u00b7 ' + last : '') + ' \u00b7 big pages can take a few minutes'; }, 1000);
+    statusEl.textContent = label + ' 0s';
+    var done = function () { clearInterval(tick); statusEl.textContent = ''; };
+    return api('POST', studio(startPath), body).then(function (j) {
+      return (function poll(n) {
+        return sleep(2500).then(function () { return api('GET', studio('/jobs/' + j.job_id)); }).then(function (r) {
+          bad = 0; if (r.steps && r.steps.length) last = r.steps[r.steps.length - 1];
+          if (r.status === 'error') throw new Error(r.error || 'The job failed.');
+          if (r.status === 'done') return r;
+          if (n > 400) throw new Error('This is taking too long. Try again, or try something smaller.');
+          return poll(n + 1);
+        }, function (e) { if (++bad >= 4) throw new Error('Lost contact with the server (' + e.message + '). Your job may still be running: wait a minute and try again.'); return poll(n + 1); });
+      })(0);
+    }).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
+  }
+
   // ── Deep Research ──
   $('r-go').onclick = function () {
     var b = $('r-go'); $('r-err').textContent = ''; $('r-out').classList.add('hide');
-    busy(b, true, 'Researching…'); var st = $('r-steps'); st.classList.remove('hide'); st.textContent = 'Starting…';
-    api('POST', studio('/research'), { question: $('r-q').value, depth: $('r-d').value }).then(function (j) {
-      return (function poll(n) {
-        return sleep(2500).then(function () { return api('GET', studio('/research/' + j.job_id)); }).then(function (r) {
-          st.textContent = (r.steps || []).join('\n'); st.scrollTop = st.scrollHeight;
-          if (r.status === 'error') throw new Error(r.error || 'Research failed.');
-          if (r.status === 'done') return r;
-          if (n > 240) throw new Error('This is taking too long. Try a quicker depth.');
-          return poll(n + 1);
-        });
-      })(0);
-    }).then(function (r) { S.report = r.report; $('r-rep').innerHTML = md(r.report); $('r-out').classList.remove('hide'); })
+    busy(b, true, 'Researching…'); $('r-steps').classList.remove('hide');
+    runJob('/research', { question: $('r-q').value, depth: $('r-d').value }, $('r-steps'), 'Researching')
+    .then(function (r) { S.report = r.report; $('r-rep').innerHTML = md(r.report); $('r-out').classList.remove('hide'); })
       .catch(function (e) { $('r-err').textContent = e.message; }).then(function () { busy(b, false); });
   };
   $('r-dl').onclick = function () { save('research-report.md', new Blob([S.report || ''], { type: 'text/markdown' })); };
@@ -181,7 +191,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
   $('w-go').onclick = function () {
     var b = $('w-go'), edit = !!S.html; $('w-err').textContent = '';
     busy(b, true, edit ? 'Editing…' : 'Building…');
-    api('POST', studio('/site'), edit ? { current_html: S.html, instruction: $('w-p').value } : { prompt: $('w-p').value })
+    runJob('/site', edit ? { current_html: S.html, instruction: $('w-p').value } : { prompt: $('w-p').value }, $('w-st'), edit ? 'Editing the page' : 'Building the page')
       .then(function (r) { showSite(r.html, r.chars.toLocaleString() + ' characters' + (r.editable ? '' : ' (too long for the model to edit again)')); })
       .catch(function (e) { $('w-err').textContent = e.message; }).then(function () { busy(b, false); });
   };
@@ -192,7 +202,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
   // ── Slides ──
   $('s-go').onclick = function () {
     var b = $('s-go'); $('s-err').textContent = ''; busy(b, true, 'Planning…');
-    api('POST', studio('/slides/plan'), { topic: $('s-p').value, count: Number($('s-n').value), audience: $('s-a').value }).then(function (r) {
+    runJob('/slides/plan', { topic: $('s-p').value, count: Number($('s-n').value), audience: $('s-a').value }, $('s-st'), 'Planning the deck').then(function (r) {
       $('s-json').value = JSON.stringify(r.deck, null, 2); $('s-out').classList.remove('hide'); renderDeck(r.deck);
     }).catch(function (e) { $('s-err').textContent = e.message; }).then(function () { busy(b, false); });
   };
