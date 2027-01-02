@@ -224,7 +224,22 @@ module.exports = function registerUltraData(app, deps) {
     const status = fails ? 'failed' : warns ? 'review' : 'passed';
     let score = judged ? judged.score * 20 : 80;
     score = Math.max(0, Math.min(100, score - fails * 40 - warns * 10));
-    return prisma.ultraRecord.update({ where: { id: r.id }, data: { qcStatus: status, qcScore: score, qcFlags: JSON.stringify(flags) } });
+    const data = { qcStatus: status, qcScore: score, qcFlags: JSON.stringify(flags) };
+    const decision = autoDecision(r, status, flags);
+    if (decision) data.reviewStatus = decision;
+    return prisma.ultraRecord.update({ where: { id: r.id }, data });
+  }
+
+  // Voice clips are decided by the quality check itself: passed = approved, anything that does not pass = rejected.
+  // Exceptions: a person's own decision is never overridden (only undecided clips are touched), and a check that
+  // could not finish (AI judge down, check error) is not the clip's fault, so it stays undecided for a re-check.
+  const AUTO_DECIDE = ['voice'];
+  const INCONCLUSIVE = ['judge_unavailable', 'check_error'];
+  function autoDecision(r, status, flags) {
+    if (!AUTO_DECIDE.includes(r.modality) || r.reviewStatus !== 'pending') return null;
+    if (status === 'passed') return 'approved';
+    if (flags.some(x => INCONCLUSIVE.includes(x.code))) return null;
+    return 'rejected';
   }
 
   // ── Background quality check ───────────────────────────────────────────────
