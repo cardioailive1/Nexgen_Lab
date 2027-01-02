@@ -65,6 +65,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     <div class="note" id="s-st"></div><div class="err" id="s-err"></div>
   </div>
   <div class="card hide" id="s-out">
+    <div class="note" id="s-review"></div>
     <p class="note">Edit the deck below if you like (it is JSON: titles, bullets, numbers), then build the PowerPoint file.</p>
     <div id="s-list"></div>
     <label>Deck (editable)</label><textarea id="s-json" style="min-height:220px;font:12px ui-monospace,Menlo,monospace"></textarea>
@@ -213,9 +214,19 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     var b = $('s-go'); $('s-err').textContent = ''; busy(b, true, 'Planning…');
     runJob('/slides/plan', { topic: $('s-p').value, count: Number($('s-n').value), audience: $('s-a').value }, $('s-st'), 'Planning the deck').then(function (r) {
       if (!r || !r.deck || !Array.isArray(r.deck.slides)) throw new Error('The server answered, but not with a deck. Reload this page (Ctrl+Shift+R) and try again.');
-      $('s-json').value = JSON.stringify(r.deck, null, 2); $('s-out').classList.remove('hide'); renderDeck(r.deck);
+      $('s-json').value = JSON.stringify(r.deck, null, 2); $('s-out').classList.remove('hide'); renderDeck(r.deck); showReview(r.review, r.deck);
     }).catch(function (e) { $('s-err').textContent = e.message; }).then(function () { busy(b, false); });
   };
+  // What the check found: it is a second model reading the first one's work, so it helps but does not replace reading the slides.
+  function showReview(rv, d) {
+    var box = $('s-review'), parts = [], ph = (JSON.stringify(d).match(/\[[^\]"]{2,60}\]/g) || []).length;
+    if (!rv) { box.textContent = ''; return; }
+    parts.push(rv.checked ? 'Checked against your text: ' + rv.replaced + ' line' + (rv.replaced === 1 ? '' : 's') + ' the model could not support were replaced with [placeholders].' : (rv.note || 'Not fact-checked.'));
+    if (ph) parts.push(ph + ' placeholder' + (ph === 1 ? '' : 's') + ' in square brackets to fill in with your real details.');
+    if (rv.numbers && rv.numbers.length) parts.push('Numbers that are not in your text (they may be calculated, or invented): ' + rv.numbers.map(function (x) { return 'slide ' + x.slide + ': ' + x.number; }).join('; ') + '.');
+    parts.push('Read every slide before you send it.');
+    box.textContent = parts.join(' ');
+  }
   function renderDeck(d) { $('s-list').innerHTML = d.slides.map(function (s, i) { return '<div class="slide"><b>' + (i + 1) + '. ' + esc(s.layout) + '</b><span>' + esc(s.title || s.quote || s.value || '') + '</span></div>'; }).join(''); }
   $('s-json').oninput = function () { try { renderDeck(JSON.parse($('s-json').value)); $('s-err').textContent = ''; } catch (e) { $('s-err').textContent = 'The deck text is not valid JSON yet.'; } };
   $('s-build').onclick = function () {
