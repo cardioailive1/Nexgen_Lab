@@ -272,6 +272,9 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   assert.deepStrictEqual(SD[5].chart.values, [310000, 1100000]); assert.deepStrictEqual(SD[5].bullets, ['Revenue grew from $310k to $1.1M']);   // chart data and supported numbers stay
   assert.strictEqual(SD[0].title, 'The Problem'); assert.strictEqual(SD[1].title, 'Traction That Speaks for Itself');   // titles are never touched
   assert.ok(strictRes.removed >= 10 && strictRes.placeholders >= 8);
+  // a line whose opening clause is unsupported is dropped whole (no fragments); bolted-on purpose clauses are cut
+  const fragRes = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'bullets', title: 'f', bullets: ['Zorblax quibbled wonkily, freshly roasted coffee', 'Gnarvle thistledown - roasting', 'Open a fourth cafe in Portland to capture additional foot traffic', 'Launch a bean subscription so that customers stay longer'] }] }).deck).deck.slides[0].bullets;
+  assert.deepStrictEqual(fragRes, ['Open a fourth cafe in Portland', 'Launch a bean subscription', '[add your details]']);
   // placeholders: only the filter's own generic one is collapsed; the model's specific ones stay; columns keep at most one each
   const ph = studio.strictFilter(SRC2, slides.validateDeck({ slides: [{ layout: 'two_column', title: 'm', left_title: 'a', left: ['Zorblax quibbled wonkily', 'Frumple yonder splorch', 'Gnarvle thistledown plinth'], right_title: 'b', right: ['Open a fourth cafe', 'Blorptastic quarkle vennix', 'Snorkel wumpus zindle'] },
     { layout: 'closing', title: 'Ask', bullets: ['[add contact email]', 'Flibbertigibbet crumpet yawnsome', '[add phone number]'] }, { layout: 'chart', title: 'c', chart: { labels: ['a'], values: [1] }, bullets: ['Jabberwock snickerdoodle glimmer'] }] }).deck).deck.slides;
