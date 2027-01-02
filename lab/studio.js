@@ -291,9 +291,72 @@ Each slide: {"layout":"title|bullets|two_column|stat|chart|quote|table|closing",
 FACTS: use only the facts, numbers, names, dates and places the user gave (or universally well-known facts). Never invent statistics, targets, timelines, customer quotes, locations or claims, and do not add words like "projected" that the user did not say. If a slide needs a fact you were not given, write a short placeholder in square brackets, like [add monthly revenue] or [add contact email]. Use a quote slide only for a quote the user supplied; if they want a testimonial slide without giving one, write the placeholder [add a real customer quote] and attribute it to "[name, role]".
 Start with a title slide, end with a closing slide, vary the layouts, keep every line short. Use a chart, stat or table only when the user gave numbers; put every number they gave on the slide it belongs to. No images or decoration. Titles state the point of the slide.`;
 
-async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM) {
+// ── Fact check for slide decks ──────────────────────────────────────────────
+// The planner is told not to invent facts about the user's own business, but models still do ("above industry average", "equity", "3-6 months").
+// Step 1 (model): a second pass sees only the user's text and the draft and swaps unsupported claims for [placeholders]; its answer is merged
+// field by field into the original deck, so it can change wording but never layouts, slide count or chart data.
+// Step 2 (code, no model): every number in the deck is looked up in the user's text and the ones that are not there are reported.
+const CHECK_SYSTEM = `You fact-check a presentation against the SOURCE TEXT the user wrote. Reply with only the corrected JSON deck, in exactly the same structure, with the same slides, layouts and order.
+Replace with a short bracketed placeholder that says what to add (like [add margin %] or [add contact email]) every statement about the user's own organisation, product, customers, results, plans or money that the SOURCE TEXT does not state: numbers, percentages, dates, durations, places, names, comparisons ("above average", "growing"), ratings, legal or financial terms (equity, loan, profit), lists of items, and quotes.
+Keep: anything the SOURCE TEXT states; simple arithmetic on its numbers; generic slide titles and structure; well-known general knowledge and definitions that are not about the user's own organisation. Do not add new content and do not change numbers or chart data that the SOURCE TEXT gave.`;
+
+const textFields = ['title', 'subtitle', 'notes', 'left_title', 'right_title', 'quote', 'attribution', 'label'];
+function* deckStrings(deck, withChart = true) {   // [slideNumber, text] for every piece of visible text
+  for (let i = 0; i < deck.slides.length; i++) {
+    const x = deck.slides[i], n = i + 1;
+    for (const k of ['title', 'subtitle', 'left_title', 'right_title', 'quote', 'attribution']) if (x[k]) yield [n, x[k]];
+    for (const k of ['bullets', 'left', 'right']) for (const t of x[k] || []) yield [n, t];
+    for (const t of x.stats || []) { yield [n, t.value]; if (t.label) yield [n, t.label]; }
+    for (const r of x.rows || []) for (const c of r) if (c) yield [n, c];
+    if (x.chart && withChart) { for (const l of x.chart.labels) yield [n, l]; for (const v of x.chart.values) yield [n, String(v)]; }
+  }
+}
+function numbersIn(text) {   // numeric values mentioned in a text: "$1.1M" -> 1100000, "14,000" -> 14000, "62%" -> 62
+  const out = [], mult = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6, b: 1e9, billion: 1e9 };
+  String(text).replace(/\[[^\]]*\]/g, ' ').replace(/(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|k|m|b)?\b/gi, (m0, num, suf) => {
+    const v = parseFloat(num.replace(/,/g, '')); if (Number.isFinite(v)) { out.push(v); if (suf) out.push(v * mult[suf.toLowerCase()]); }
+    return m0;
+  });
+  return out;
+}
+const sameNum = (a, b) => Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 0.005);
+function unsupportedNumbers(sourceText, deck) {
+  const known = numbersIn(sourceText), flags = [], seen = new Set();
+  for (const [n, t] of deckStrings(deck)) {
+    for (const v of numbersIn(t)) {
+      if (known.some(k => sameNum(v, k))) continue;
+      const key = n + ':' + v; if (seen.has(key)) continue; seen.add(key);
+      flags.push({ slide: n, number: String(v), line: clip(t, 90) });
+    }
+  }
+  return flags;
+}
+// Take the checker's wording, keep the original structure. Returns { deck, changed } or null when the answer is not usable.
+function mergeChecked(orig, chk) {
+  if (!chk || !Array.isArray(chk.slides) || chk.slides.length !== orig.slides.length) return null;
+  let changed = 0;
+  const pick = (o, c) => { if (typeof o === 'string') { const r = typeof c === 'string' && c.trim() ? clip(c, Math.max(o.length, 40) + 60) : o; if (r !== o) changed++; return r; } return o; };
+  const pickList = (o, c) => (Array.isArray(o) ? o.map((t, i) => pick(t, Array.isArray(c) ? c[i] : undefined)) : o);
+  const out = { title: pick(orig.title, chk.title), subtitle: pick(orig.subtitle, chk.subtitle), slides: [] };
+  for (let i = 0; i < orig.slides.length; i++) {
+    const o = orig.slides[i], c = chk.slides[i] || {};
+    if (c.layout && c.layout !== o.layout) return null;
+    const r = { ...o };
+    for (const k of textFields) if (o[k]) r[k] = pick(o[k], c[k]);
+    for (const k of ['bullets', 'left', 'right']) if (o[k]) r[k] = pickList(o[k], c[k]);
+    if (o.stats) r.stats = o.stats.map((t, j) => ({ value: pick(t.value, c.stats && c.stats[j] && c.stats[j].value), label: pick(t.label, c.stats && c.stats[j] && c.stats[j].label) }));
+    if (o.stats) { r.value = r.stats[0].value; r.label = r.stats[0].label; }
+    if (o.rows) r.rows = o.rows.map((row, ri) => row.map((cell, ci) => pick(cell, c.rows && c.rows[ri] && c.rows[ri][ci])));
+    out.slides.push(r);                                                  // chart data (labels, values, unit, type) always stays as planned
+  }
+  return { deck: out, changed };
+}
+const countStrings = d => { let n = 0; for (const _ of deckStrings(d, false)) n++; return n; };   // text the checker may change (chart data is never changed)
+
+async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM, progress = () => {}) {
   const n = Math.max(3, Math.min(20, Number(count) || 8));
-  const msg = `Make a ${n}-slide deck.\nTOPIC / MATERIAL:\n${clip(topic, lim.topicMax)}${audience ? '\nAUDIENCE: ' + clip(audience, 200) : ''}`;
+  const src = clip(topic, lim.topicMax);
+  const msg = `Make a ${n}-slide deck.\nTOPIC / MATERIAL:\n${src}${audience ? '\nAUDIENCE: ' + clip(audience, 200) : ''}`;
   let v = null;
   for (let attempt = 0; attempt < 2 && !(v && v.deck); attempt++) {
     const text = await chat({ system: SLIDES_SYSTEM, messages: [{ role: 'user', content: msg }], max_tokens: lim.slidesOut, temperature: attempt ? 0.2 : 0.5 });
@@ -301,7 +364,20 @@ async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM) {
     if (j && !Array.isArray(j)) v = slides.validateDeck(j);
   }
   if (!v || !v.deck) { const e = new Error((v && v.error) || 'The model did not return a usable deck. Try again, or ask for fewer slides.'); e.status = 502; throw e; }
-  return v.deck;
+  let deck = v.deck;
+  const review = { checked: false, replaced: 0, numbers: [], note: '' };
+  progress('Checking the deck against your text');
+  try {
+    const text = await chat({ system: CHECK_SYSTEM, messages: [{ role: 'user', content: `SOURCE TEXT:\n${src}${audience ? '\nAUDIENCE: ' + clip(audience, 200) : ''}\n\nDECK:\n${JSON.stringify(deck)}` }], max_tokens: lim.slidesOut, temperature: 0.1 });
+    const j = parseJson(text);
+    const m = j && !Array.isArray(j) ? mergeChecked(deck, j) : null;
+    if (!m) review.note = 'The fact check did not return a usable deck, so the first draft is shown unchanged.';
+    else if (m.changed > 0.7 * countStrings(deck)) review.note = 'The fact check would have replaced most of the deck, so it was ignored. Your text may be too short for the deck you asked for.';
+    else { deck = slides.validateDeck(m.deck).deck || deck; review.checked = true; review.replaced = m.changed; }
+  } catch (e) { if (e && e.status === 503) throw e; review.note = 'The fact check could not run, so the first draft is shown unchanged.'; }
+  review.numbers = unsupportedNumbers(src + ' ' + (audience || ''), deck).slice(0, 12);
+  Object.defineProperty(deck, 'review', { value: review, enumerable: false });   // not part of the editable deck JSON
+  return deck;
 }
 
 // ── Routes ──────────────────────────────────────────────────────────────────
@@ -394,7 +470,7 @@ function registerStudio(app, deps) {
   app.post(base + '/slides/plan', ...mw, gate('slides'), wrap(async (req, res) => {
     const b = req.body || {};
     if (clip(b.topic, lim.topicMax).trim().length < 10) return res.status(400).json({ error: 'Describe the presentation or paste your material (at least 10 characters).' });
-    startJob(req, res, async (progress, chat) => ({ deck: await planSlides(b, chat, lim) }));
+    startJob(req, res, async (progress, chat) => { const deck = await planSlides(b, chat, lim, progress); return { deck, review: deck.review }; });
   }));
   app.post(base + '/slides/build', ...mw, gate(null), wrap(async (req, res) => {
     const b = req.body || {}, v = slides.validateDeck(b.deck);
@@ -407,4 +483,4 @@ function registerStudio(app, deps) {
   }));
 }
 
-module.exports = { fetchReadable, pickExcerpt, sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
+module.exports = { fetchReadable, pickExcerpt, sourceTier, limitsFor, registerStudio, runResearch, buildSite, planSlides, mergeChecked, unsupportedNumbers, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
