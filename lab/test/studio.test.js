@@ -227,22 +227,60 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   const swapped = JSON.parse(JSON.stringify(checkedOk)); swapped.slides[1].layout = 'quote'; assert.strictEqual(studio.mergeChecked(vd, swapped), null);   // different layout
   // planSlides: draft, then the check; its answer is used; the review is attached but not part of the deck JSON
   const calls2 = []; const prog = [];
-  const out = await studio.planSlides({ topic: SRC, count: 6 }, async ({ system }) => { calls2.push(system); return JSON.stringify(calls2.length === 1 ? draft : checkedOk); }, undefined, m => prog.push(m));
+  const out = await studio.planSlides({ topic: SRC, count: 6, strict: false }, async ({ system }) => { calls2.push(system); return JSON.stringify(calls2.length === 1 ? draft : checkedOk); }, undefined, m => prog.push(m));
   assert.strictEqual(calls2.length, 2); assert.ok(/fact-check/.test(calls2[1]) && prog.some(x => /Checking/.test(x)));
   assert.strictEqual(out.slides[1].bullets[1], '[add how your repeat rate compares]');
   assert.deepStrictEqual([out.review.checked, out.review.replaced], [true, 5]); assert.deepStrictEqual(out.review.numbers, []);   // the checker removed the unsupported numbers, so nothing is left to report
   assert.ok(!('review' in JSON.parse(JSON.stringify(out))), 'the review is not part of the editable deck');
   // a check that fails or is unusable leaves the draft as it was, and says so
-  const badCk = await studio.planSlides({ topic: SRC, count: 6 }, (() => { let k = 0; return async () => (++k === 1 ? JSON.stringify(draft) : 'I cannot do that'); })());
+  const badCk = await studio.planSlides({ topic: SRC, count: 6, strict: false }, (() => { let k = 0; return async () => (++k === 1 ? JSON.stringify(draft) : 'I cannot do that'); })());
   assert.ok(!badCk.review.checked && /first draft/.test(badCk.review.note) && badCk.slides[1].bullets[1] === 'Repeat rate well above industry average');
   assert.ok(badCk.review.numbers.some(x => x.number === '255' && x.slide === 4), 'an unchecked draft still gets the number scan');
-  const thrown = await studio.planSlides({ topic: SRC, count: 6 }, (() => { let k = 0; return async () => { if (++k === 1) return JSON.stringify(draft); throw new Error('timeout'); }; })());
+  const thrown = await studio.planSlides({ topic: SRC, count: 6, strict: false }, (() => { let k = 0; return async () => { if (++k === 1) return JSON.stringify(draft); throw new Error('timeout'); }; })());
   assert.ok(!thrown.review.checked && /could not run/.test(thrown.review.note));
-  await assert.rejects(() => studio.planSlides({ topic: SRC, count: 6 }, (() => { let k = 0; return async () => { if (++k === 1) return JSON.stringify(draft); const e = new Error('no model'); e.status = 503; throw e; }; })()), e => e.status === 503);
+  await assert.rejects(() => studio.planSlides({ topic: SRC, count: 6, strict: false }, (() => { let k = 0; return async () => { if (++k === 1) return JSON.stringify(draft); const e = new Error('no model'); e.status = 503; throw e; }; })()), e => e.status === 503);
   // a check that would wipe out most of the deck is ignored (e.g. a general-knowledge deck, or very short input)
   const wipe = JSON.parse(JSON.stringify(vd)); wipe.slides.forEach(x => { if (x.bullets) x.bullets = x.bullets.map(() => '[add]'); if (x.stats) x.stats = x.stats.map(() => ({ value: '[add]', label: '[add]' })); if (x.rows) x.rows = x.rows.map(r => r.map(() => '[add]')); x.title = '[add]'; });
-  const ign = await studio.planSlides({ topic: SRC, count: 6 }, (() => { let k = 0; return async () => JSON.stringify(++k === 1 ? draft : wipe); })());
+  const ign = await studio.planSlides({ topic: SRC, count: 6, strict: false }, (() => { let k = 0; return async () => JSON.stringify(++k === 1 ? draft : wipe); })());
   assert.ok(!ign.review.checked && /ignored/.test(ign.review.note) && ign.slides[0].title === 'Harbor Coffee');
+  // ── only-my-facts mode (plain code)
+  const SRC2 = `An investor update for Harbor Coffee, a specialty coffee roaster with three cafes in Portland.
+2. The problem: beans sit in warehouses for weeks
+3. Key numbers: 3 cafes, 14,000 cups sold per month, 62% repeat customers
+4. Revenue: 2023: $310k, 2026: $1.1M
+5. Plan comparison (table): Cafe, Wholesale, Subscription, with columns for margin, effort and timing
+6. Next 12 months: open a fourth cafe, launch a bean subscription, start wholesale to local offices
+7. The ask ($400k), how to get in touch`;
+  const strictDeck = { title: 'H', slides: [
+    { layout: 'bullets', title: 'The Problem', bullets: ['Most beans sit in warehouses for weeks before use', 'Stale beans produce flat, inconsistent flavor for customers', 'Repeat rate well above industry average'] },
+    { layout: 'stat', title: 'Traction That Speaks for Itself', stats: [{ value: '3', label: 'Cafes operating in Portland, OR' }, { value: '62%', label: 'Repeat customers - strong retention signal' }, { value: '99%', label: 'Happy' }], bullets: ['14,000 cups/month across 3 cafes = about 4,667 per cafe'] },
+    { layout: 'table', title: 'Streams', rows: [['Stream', 'Margin', 'Effort', 'Timing'], ['Cafe (existing)', 'High', 'High - daily operations', 'Immediate'], ['Wholesale', 'Medium', 'Low', '3-6 months']] },
+    { layout: 'bullets', title: 'Next', bullets: ['Open a fourth cafe in Portland - location identified, buildout planned', 'Launch a bean subscription for home drinkers', 'Contact: [add contact email]'], notes: 'Mention the lease we signed in March.' },
+    { layout: 'quote', title: 'Regulars', quote: 'Best coffee ever, says everyone', attribution: 'A regular' },
+    { layout: 'chart', title: 'Revenue', chart: { type: 'bar', unit: '$', labels: ['2023', '2026'], values: [310000, 1100000] }, bullets: ['Revenue grew from $310k to $1.1M', 'Growth is accelerating'] }] };
+  const strictRes = studio.strictFilter(SRC2, slides.validateDeck(strictDeck).deck), SD = strictRes.deck.slides;
+  assert.deepStrictEqual(SD[0].bullets, ['Most beans sit in warehouses for weeks before use', '[add your details]', '[add your details]']);
+  assert.deepStrictEqual(SD[1].stats.map(x => x.value), ['3', '62%', '[add number]']);                       // 99% is not in the text
+  assert.strictEqual(SD[1].stats[1].label, 'Repeat customers'); assert.strictEqual(SD[1].stats[0].label, 'Cafes operating in Portland, OR');   // the invented tail is cut, the rest stays
+  assert.deepStrictEqual(SD[1].bullets, ['[add your details]']);                                                // 4,667 is calculated, not given
+  assert.deepStrictEqual(SD[2].rows[0], ['Stream', 'Margin', 'Effort', 'Timing']);                              // header row untouched
+  assert.deepStrictEqual(SD[2].rows[1], ['Cafe (existing)', '[add]', '[add]', '[add]']);                        // ratings and timings are not in the text
+  assert.strictEqual(SD[2].rows[2][3], '[add]');                                                                // 3-6 months: 6 is not in the text (list numbering does not count)
+  assert.deepStrictEqual(SD[3].bullets, ['Open a fourth cafe in Portland', 'Launch a bean subscription for home drinkers', 'Contact: [add contact email]']);
+  assert.strictEqual(SD[3].notes, '');                                                                          // speaker notes follow the same rule
+  assert.ok(/^\[add a real customer quote\]$/.test(SD[4].quote) && SD[4].attribution === '[name, role]');
+  assert.deepStrictEqual(SD[5].chart.values, [310000, 1100000]); assert.deepStrictEqual(SD[5].bullets, ['Revenue grew from $310k to $1.1M', '[add your details]']);   // chart data and supported numbers stay
+  assert.strictEqual(SD[0].title, 'The Problem'); assert.strictEqual(SD[1].title, 'Traction That Speaks for Itself');   // titles are never touched
+  assert.ok(strictRes.removed >= 10 && strictRes.placeholders >= 8);
+  // through planSlides: on by default, off with strict:false, and not applied to a deck that is mostly general knowledge
+  const twice = fn => { let k = 0; return async () => JSON.stringify(++k === 1 ? fn() : fn()); };
+  const on = await studio.planSlides({ topic: SRC2, count: 6 }, twice(() => strictDeck));
+  assert.ok(on.review.strict && on.review.removed > 0 && on.slides[0].bullets[2] === '[add your details]');
+  const off = await studio.planSlides({ topic: SRC2, count: 6, strict: false }, twice(() => strictDeck));
+  assert.ok(!off.review.strict && off.slides[0].bullets[2] === 'Repeat rate well above industry average');
+  const general = { title: 'MoE', slides: [{ layout: 'bullets', title: 'What is MoE', bullets: ['A router sends each token to a few experts', 'Only some parameters are active per token', 'Experts specialise during training'] }, { layout: 'bullets', title: 'Why', bullets: ['Lower compute per token', 'Larger total capacity', 'Harder to serve'] }] };
+  const gen = await studio.planSlides({ topic: 'How mixture of experts language models work', count: 3 }, twice(() => general));
+  assert.ok(!gen.review.strict && /most of the deck/.test(gen.review.strictNote) && gen.slides[0].bullets[0] === 'A router sends each token to a few experts');
   let built = false;
   try { require('pptxgenjs'); built = true; } catch (_) { console.log('  (pptxgenjs not installed here: skipping the .pptx build check)'); }
   if (built) { const buf = await slides.buildDeck(deckOk, 'light'); assert.strictEqual(buf.slice(0, 2).toString(), 'PK'); }

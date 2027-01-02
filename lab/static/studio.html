@@ -61,6 +61,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
   <div class="card">
     <label>Topic or your material</label><textarea id="s-p" placeholder="Paste notes or describe the talk. Numbers you give can become charts; the model is told not to invent figures."></textarea>
     <div class="row"><div><label>Slides</label><input type="number" id="s-n" value="8" min="3" max="20"></div><div><label>Audience</label><input type="text" id="s-a" placeholder="e.g. investors, new hires"></div><div><label>Theme</label><select id="s-t"></select></div></div>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-weight:400"><input type="checkbox" id="s-strict" checked style="width:auto;margin-top:3px"><span>Only my facts: remove statements that are not in my text and leave <b>[placeholders]</b> to fill in. Turn off for general-knowledge talks.</span></label>
     <div style="margin-top:12px"><button class="btn" id="s-go">Plan the deck</button></div>
     <div class="note" id="s-st"></div><div class="err" id="s-err"></div>
   </div>
@@ -212,7 +213,7 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
   // ── Slides ──
   $('s-go').onclick = function () {
     var b = $('s-go'); $('s-err').textContent = ''; busy(b, true, 'Planning…');
-    runJob('/slides/plan', { topic: $('s-p').value, count: Number($('s-n').value), audience: $('s-a').value }, $('s-st'), 'Planning the deck').then(function (r) {
+    runJob('/slides/plan', { topic: $('s-p').value, count: Number($('s-n').value), audience: $('s-a').value, strict: $('s-strict').checked }, $('s-st'), 'Planning the deck').then(function (r) {
       if (!r || !r.deck || !Array.isArray(r.deck.slides)) throw new Error('The server answered, but not with a deck. Reload this page (Ctrl+Shift+R) and try again.');
       $('s-json').value = JSON.stringify(r.deck, null, 2); $('s-out').classList.remove('hide'); renderDeck(r.deck); showReview(r.review, r.deck);
     }).catch(function (e) { $('s-err').textContent = e.message; }).then(function () { busy(b, false); });
@@ -224,6 +225,8 @@ img.out,video.out{max-width:100%;border-radius:10px;border:1px solid var(--line)
     parts.push(rv.checked ? 'Checked against your text: ' + rv.replaced + ' line' + (rv.replaced === 1 ? '' : 's') + ' the model could not support were replaced with [placeholders].' : (rv.note || 'Not fact-checked.'));
     if (ph) parts.push(ph + ' placeholder' + (ph === 1 ? '' : 's') + ' in square brackets to fill in with your real details.');
     if (rv.numbers && rv.numbers.length) parts.push('Numbers that are not in your text (they may be calculated, or invented): ' + rv.numbers.map(function (x) { return 'slide ' + x.slide + ': ' + x.number; }).join('; ') + '.');
+    if (rv.strict) parts.push('Only-my-facts mode removed ' + rv.removed + ' statement' + (rv.removed === 1 ? '' : 's') + ' that were not in your text.');
+    else if (rv.strictNote) parts.push(rv.strictNote);
     parts.push('Read every slide before you send it.');
     box.textContent = parts.join(' ');
   }
