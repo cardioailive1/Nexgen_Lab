@@ -63,6 +63,9 @@ function htmlToText(html) {
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 }
 
+// The same paper under different links (arXiv abs/html/pdf, v1/v2) is one source.
+const canonUrl = u => String(u).replace(/^https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|html|pdf)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?\/?.*$/i, 'arxiv:$1').replace(/#.*$/, '');
+
 // ── Deep Research ───────────────────────────────────────────────────────────
 // plan -> search -> read -> take notes per sub-question -> write a cited report. Returns { report, sources, steps }.
 // deps: { chat({system,messages,max_tokens,temperature}) -> text, search(query) -> [{title,url,snippet}], fetchPage(url) -> text }
@@ -87,16 +90,16 @@ async function runResearch({ question, depth }, deps, progress = () => {}, lim =
     for (const r of results) {
       if (local.length >= lim.perQuestion) break;
       if (!r || !/^https?:\/\//i.test(r.url || '')) continue;
-      let id = seen.get(r.url);
+      let id = seen.get(canonUrl(r.url));
       if (!id) {
         progress('Reading ' + (r.title || r.url).slice(0, 80));
         let text = ''; try { text = clip(await deps.fetchPage(r.url), lim.pageExcerpt); } catch (_) { /* fall back to the snippet */ }
         if (text.length < 200) text = clip(r.snippet, 600);
         if (text.length < 60) continue;
-        id = sources.length + 1; seen.set(r.url, id);
+        id = sources.length + 1; seen.set(canonUrl(r.url), id);
         sources.push({ id, title: clip(r.title || r.url, 120), url: r.url, text });
       }
-      local.push(sources[id - 1]);
+      if (!local.includes(sources[id - 1])) local.push(sources[id - 1]);
     }
     if (!local.length) { notes.push({ q, text: '(No readable sources found for this question.)' }); continue; }
     progress(`Taking notes (${qi + 1}/${subs.length})`);
