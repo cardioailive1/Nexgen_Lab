@@ -31,10 +31,31 @@ const studio = require('../studio'), slides = require('../studio-slides'), media
   const r = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, deps, s => steps.push(s));
   assert.strictEqual(r.sources.length, 2);                                   // the javascript: url never becomes a source; same urls reused across questions
   assert.ok(!/\[9\]/.test(r.report), 'an invented source id must be removed');
-  assert.ok(/## Sources\n1\. \[A\]\(https:\/\/a\.example\/x\)\n2\. \[B\]/.test(r.report));
+  assert.ok(/## Sources\n1\. \[A\]\(https:\/\/a\.example\/x\) \u2014 secondary\n2\. \[B\]/.test(r.report));
+  assert.ok(/Warning: none of these sources is a primary or official one/.test(r.report));   // all blogs: the report says so
   assert.ok(/Check the sources/.test(r.report));
   assert.ok(Math.max(...calls) < 12000, 'every model call stays inside the small window: ' + Math.max(...calls));
   assert.ok(steps.some(s => /Reading/.test(s)) && steps.some(s => /Writing the report/.test(s)));
+  // source quality: tiers, ordering, labels, warnings
+  const Q = 'What does OpenAI charge for its API?';
+  const tiers = { 'https://arxiv.org/abs/2505.11415v2': 'primary', 'https://www.sec.gov/x': 'primary', 'https://www.gov.uk/x': 'primary', 'https://cs.stanford.edu/a': 'primary', 'https://www.ox.ac.uk/x': 'primary',
+    'https://developers.openai.com/api/pricing': 'official', 'https://openai.com/api/pricing/': 'official', 'https://docs.example.com/x': 'official', 'https://en.wikipedia.org/wiki/X': 'reference',
+    'https://www.aipricing.guru/pricing/': 'secondary', 'https://govfake.com/x': 'secondary', 'https://sivaro.in/a': 'secondary', 'not a url': 'secondary' };
+  for (const [u, t] of Object.entries(tiers)) assert.strictEqual(studio.sourceTier(u, Q), t, u);
+  assert.strictEqual(studio.sourceTier('https://openai.com/x', 'best coffee in Portland'), 'secondary');   // a company is "official" only when the question names it
+  assert.strictEqual(studio.sourceTier('https://ai.com/x', 'ai tools'), 'secondary');                       // very short names are never matched
+  const mixed = await studio.runResearch({ question: Q, depth: 'quick' }, { ...deps, search: async () => [
+    { title: 'Blog', url: 'https://sivaro.in/a', snippet: 's'.repeat(100) }, { title: 'Comparison', url: 'https://www.aipricing.guru/pricing/', snippet: 't'.repeat(100) },
+    { title: 'OpenAI pricing', url: 'https://openai.com/api/pricing/', snippet: 'u'.repeat(100) }, { title: 'Paper', url: 'https://arxiv.org/abs/2505.11415', snippet: 'v'.repeat(100) }] });
+  assert.deepStrictEqual(mixed.sources.map(s => [s.title, s.tier]), [['Paper', 'primary'], ['OpenAI pricing', 'official']]);   // the best two were read first, blogs left out
+  assert.ok(/\u2014 primary/.test(mixed.report) || /\u2014 official/.test(mixed.report));
+  assert.ok(!/Warning: none|most of these sources are secondary/.test(mixed.report));
+  const mostlyBlogs = await studio.runResearch({ question: 'something about coffee', depth: 'quick' }, { ...deps, search: async () => [
+    { title: 'B1', url: 'https://one.example/a', snippet: 's'.repeat(100) }, { title: 'B2', url: 'https://two.example/b', snippet: 't'.repeat(100) }, { title: 'W', url: 'https://en.wikipedia.org/wiki/Coffee', snippet: 'u'.repeat(100) }] });
+  assert.deepStrictEqual(mostlyBlogs.sources.map(s => s.tier), ['reference', 'secondary']);
+  assert.ok(!/Warning: none/.test(mostlyBlogs.report));                                                       // one of two is not secondary: no warning
+  let planPrompt = ''; await studio.runResearch({ question: Q, depth: 'quick' }, { ...deps, chat: async o => { if (/Break this into/.test(o.messages[0].content)) planPrompt = o.messages[0].content; return deps.chat(o); } });
+  assert.ok(/original source/.test(planPrompt));                                                              // planning asks for an original-source question
   // the same arXiv paper under two links/versions is one source
   const dup = await studio.runResearch({ question: 'How do MoE models compare?', depth: 'quick' }, { ...deps, search: async () => [{ title: 'P v1', url: 'https://arxiv.org/html/2505.11415v1', snippet: 's'.repeat(100) }, { title: 'P v2', url: 'https://arxiv.org/abs/2505.11415v2', snippet: 't'.repeat(100) }, { title: 'Other', url: 'https://b.example/y', snippet: 'u'.repeat(100) }] });
   assert.deepStrictEqual(dup.sources.map(s => s.title), ['P v1', 'Other']);
