@@ -374,10 +374,12 @@ function strictFilter(sourceText, deck) {
   };
   const clean = (text, ph) => {
     const t = String(text || ''); if (!t.trim() || /\[[^\]]*\]/.test(t)) return t;   // empty, or already has a placeholder to fill in
-    const parts = t.split(/(\s[\u2014\u2013-]\s|;\s|,\s)/), keep = [];            // clauses and the separators between them
+    // clauses and the separators between them: dashes, semicolons, commas, and the phrases models use to bolt a claim onto a line ("... to capture foot traffic")
+    const parts = t.split(/(\s[\u2014\u2013-]\s|;\s|,\s|\s(?:to (?:capture|drive|boost|increase|reach|attract|build|expand|grow|ensure|support|enable|improve|unlock|tap)|so that|which|because|while|enabling|allowing|ensuring|driving|helping)\s)/i), keep = [];
     for (let i = 0; i < parts.length; i += 2) {
-      if (clauseOk(parts[i])) keep.push({ sep: i ? parts[i - 1] : '', text: parts[i] }); else removed++;
+      if (clauseOk(parts[i])) keep.push({ sep: i ? parts[i - 1] : '', text: parts[i], first: i === 0 }); else removed++;
     }
+    if (keep.length && !keep[0].first) { removed += keep.length; keep.length = 0; }   // the opening clause carries the subject: without it what is left is a fragment ("freshly roasted coffee")
     const res = keep.length ? keep.map((k, i) => (i ? (k.sep || ', ') : '') + k.text).join('').trim() : ph;
     if (!keep.length) placeholders++;
     if (res !== t) lines++;
