@@ -3,17 +3,31 @@
 // image/video servers. Everything here runs on the server with the customer's signed-in Console session.
 //
 // Honest limits (also shown in the Studio page):
-//  - The NexGen chat models have a small window (8,192 tokens, input plus reply). Every model call below is sized to fit,
-//    so a website is ONE page of HTML and research reads short excerpts, not whole papers.
+//  - Every model call is sized to fit the window set in NEXGEN_CONTEXT_TOKENS (default 8,192, input plus reply), see limitsFor().
+//    At the default a website is ONE small page of HTML and research reads short excerpts, not whole papers.
 //  - Research needs BRAVE_API_KEY (web search). Without it the route answers 503; it never writes a report from memory.
 //  - Jobs for research are kept in memory for an hour. A server restart loses them.
 //  - No per-call billing yet; access is paid plans plus the plan's normal rate limit.
 const crypto = require('crypto');
 const slides = require('./studio-slides');
 
-const HTML_EDIT_MAX = 8000;      // chars of an existing page we send back for editing (about 2.7k tokens)
-const PAGE_EXCERPT = 2200;       // chars read from each web page
-const SOURCES_PER_QUESTION = 2;
+// Sizes follow the model window. Defaults match the current 8,192-token setup; set NEXGEN_CONTEXT_TOKENS (the window the
+// endpoint really serves, its MAX_MODEL_LEN) and NEXGEN_STUDIO_MAX_OUTPUT (the most one reply may hold; the endpoint's own
+// MAX_TOKENS_CAP must be at least as big) to let Studio use more. A larger window only helps if the endpoint is serving it.
+const clampN = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.max(lo, Math.min(hi, Math.floor(n))) : d; };
+function limitsFor(env = process.env) {
+  const ctx = clampN(env.NEXGEN_CONTEXT_TOKENS, 4096, 131072, 8192), outMax = clampN(env.NEXGEN_STUDIO_MAX_OUTPUT, 1024, 32768, 4096);
+  const f = Math.min(8, ctx / 8192);                                           // how much bigger than the 8k baseline
+  const siteOut = Math.max(1500, Math.min(outMax - 400, Math.floor(ctx / 2)));   // a page is re-written in one reply, so output is the limit
+  const inTok = ctx - siteOut - 700;                                           // room left for the page we send back
+  const editMax = Math.floor(0.8 * Math.min(inTok, siteOut - 300) * 3);        // chars; about 3 per token
+  return { ctx, outMax, siteOut, editMax: Math.max(2000, Math.round(editMax / 100) * 100), siteLines: Math.round(260 * siteOut / 3600 / 10) * 10,
+    pageExcerpt: Math.min(9000, Math.round(2200 * f)), perQuestion: f >= 2 ? 3 : 2, notesMax: Math.round(6500 * f), reportOut: Math.min(outMax - 200, Math.round(1700 * f)),
+    slidesOut: Math.min(outMax - 300, Math.round(3400 * f)), topicMax: Math.round(3000 * f) };
+}
+const DEFAULT_LIM = limitsFor({});
+const HTML_EDIT_MAX = DEFAULT_LIM.editMax;   // kept for callers and tests that want the baseline
+
 const JOB_TTL_MS = 60 * 60 * 1000, MAX_JOBS = 200, MAX_RUNNING_PER_ORG = 2;
 
 const clip = (t, n) => String(t == null ? '' : t).slice(0, n);
@@ -46,7 +60,7 @@ function htmlToText(html) {
 // ── Deep Research ───────────────────────────────────────────────────────────
 // plan -> search -> read -> take notes per sub-question -> write a cited report. Returns { report, sources, steps }.
 // deps: { chat({system,messages,max_tokens,temperature}) -> text, search(query) -> [{title,url,snippet}], fetchPage(url) -> text }
-async function runResearch({ question, depth }, deps, progress = () => {}) {
+async function runResearch({ question, depth }, deps, progress = () => {}, lim = DEFAULT_LIM) {
   const nQ = depth === 'quick' ? 2 : depth === 'thorough' ? 5 : 3;
   progress('Planning the research');
   let subs = [];
@@ -65,12 +79,12 @@ async function runResearch({ question, depth }, deps, progress = () => {}) {
     try { results = await deps.search(q); } catch (e) { if (e.status === 503) throw e; }
     const local = [];
     for (const r of results) {
-      if (local.length >= SOURCES_PER_QUESTION) break;
+      if (local.length >= lim.perQuestion) break;
       if (!r || !/^https?:\/\//i.test(r.url || '')) continue;
       let id = seen.get(r.url);
       if (!id) {
         progress('Reading ' + (r.title || r.url).slice(0, 80));
-        let text = ''; try { text = clip(await deps.fetchPage(r.url), PAGE_EXCERPT); } catch (_) { /* fall back to the snippet */ }
+        let text = ''; try { text = clip(await deps.fetchPage(r.url), lim.pageExcerpt); } catch (_) { /* fall back to the snippet */ }
         if (text.length < 200) text = clip(r.snippet, 600);
         if (text.length < 60) continue;
         id = sources.length + 1; seen.set(r.url, id);
@@ -94,8 +108,8 @@ async function runResearch({ question, depth }, deps, progress = () => {}) {
   const srcList = sources.map(s => `[${s.id}] ${s.title}`).join('\n');
   const body = await deps.chat({
     system: 'You write research reports from notes. Use only the notes. Every factual sentence ends with a source id in brackets like [1] or [1][3]. Never invent a source id, number, quote or claim. Say plainly what the notes do not cover.',
-    messages: [{ role: 'user', content: `QUESTION: ${clip(question, 600)}\n\nNOTES:\n${clip(noteText, 6500)}\n\nSOURCES:\n${srcList}\n\nWrite a report in Markdown: a one-paragraph summary, then 2 to 4 short sections with headings, then a "What is not covered" line. Do not write a sources list.` }],
-    max_tokens: 1700, temperature: 0.2 });
+    messages: [{ role: 'user', content: `QUESTION: ${clip(question, 600)}\n\nNOTES:\n${clip(noteText, lim.notesMax)}\n\nSOURCES:\n${srcList}\n\nWrite a report in Markdown: a one-paragraph summary, then 2 to 4 short sections with headings, then a "What is not covered" line. Do not write a sources list.` }],
+    max_tokens: lim.reportOut, temperature: 0.2 });
   // Keep only citations that point at a real source; list only the sources actually cited.
   const ok = new Set(sources.map(s => s.id));
   let report = String(body || '').replace(/\[(\d+)\]/g, (m, n) => ok.has(Number(n)) ? m : '').trim();
@@ -108,21 +122,21 @@ async function runResearch({ question, depth }, deps, progress = () => {}) {
 }
 
 // ── Website Builder ─────────────────────────────────────────────────────────
-const SITE_SYSTEM = 'You are a senior web designer and front-end engineer. You output ONE complete, self-contained HTML page: a single file with <style> in the head and, only if needed, a small <script> at the end. ' +
+const siteSystem = lim => 'You are a senior web designer and front-end engineer. You output ONE complete, self-contained HTML page: a single file with <style> in the head and, only if needed, a small <script> at the end. ' +
   'No external libraries, no external images (use CSS gradients, inline SVG or emoji), system font stack. Mobile-first and responsive, semantic HTML, accessible contrast, real copy written for the topic (no lorem ipsum), clear sections, a tasteful colour palette, generous spacing. ' +
-  'Keep it compact: under 260 lines. Reply with the HTML only, starting with <!doctype html> and ending with </html>. No explanation.';
+  'Keep it compact: under ' + lim.siteLines + ' lines. Reply with the HTML only, starting with <!doctype html> and ending with </html>. No explanation.';
 
-async function buildSite({ prompt, current, instruction }, chat) {
+async function buildSite({ prompt, current, instruction }, chat, lim = DEFAULT_LIM) {
   let messages;
   if (current) {
-    if (current.length > HTML_EDIT_MAX) { const e = new Error(`This page is ${current.length.toLocaleString()} characters. The model can edit pages up to ${HTML_EDIT_MAX.toLocaleString()} characters at a time. Ask for a smaller page, or edit a copy of one section.`); e.status = 413; throw e; }
+    if (current.length > lim.editMax) { const e = new Error(`This page is ${current.length.toLocaleString()} characters. The model can edit pages up to ${lim.editMax.toLocaleString()} characters at a time. Ask for a smaller page, or edit a copy of one section.`); e.status = 413; throw e; }
     messages = [{ role: 'user', content: `Here is the current page:\n\n${current}\n\nChange it as follows, keeping everything else the same:\n${clip(instruction, 1000)}\n\nReturn the complete updated page.` }];
   } else {
     messages = [{ role: 'user', content: `Build this website:\n${clip(prompt, 1500)}` }];
   }
   let html = null, last = '';
   for (let attempt = 0; attempt < 2 && !html; attempt++) {
-    last = await chat({ system: SITE_SYSTEM, messages, max_tokens: 3600, temperature: attempt ? 0.2 : 0.5 });
+    last = await chat({ system: siteSystem(lim), messages, max_tokens: lim.siteOut, temperature: attempt ? 0.2 : 0.5 });
     html = extractHtml(last);
   }
   if (!html) { const e = new Error('The model did not return a complete page (it may have run out of room). Try a simpler description, or ask for fewer sections.'); e.status = 502; throw e; }
@@ -141,12 +155,12 @@ Each slide: {"layout":"title|bullets|two_column|stat|chart|quote|table|closing",
 - title / closing: title (and "subtitle" for title)
 Start with a title slide, end with a closing slide, vary the layouts, keep every line short. Use a chart, stat or table only when the user gave numbers or the numbers are well-known facts; never invent figures. Titles state the point of the slide.`;
 
-async function planSlides({ topic, count, audience }, chat) {
+async function planSlides({ topic, count, audience }, chat, lim = DEFAULT_LIM) {
   const n = Math.max(3, Math.min(20, Number(count) || 8));
-  const msg = `Make a ${n}-slide deck.\nTOPIC / MATERIAL:\n${clip(topic, 3000)}${audience ? '\nAUDIENCE: ' + clip(audience, 200) : ''}`;
+  const msg = `Make a ${n}-slide deck.\nTOPIC / MATERIAL:\n${clip(topic, lim.topicMax)}${audience ? '\nAUDIENCE: ' + clip(audience, 200) : ''}`;
   let v = null;
   for (let attempt = 0; attempt < 2 && !(v && v.deck); attempt++) {
-    const text = await chat({ system: SLIDES_SYSTEM, messages: [{ role: 'user', content: msg }], max_tokens: 3400, temperature: attempt ? 0.2 : 0.5 });
+    const text = await chat({ system: SLIDES_SYSTEM, messages: [{ role: 'user', content: msg }], max_tokens: lim.slidesOut, temperature: attempt ? 0.2 : 0.5 });
     const j = parseJson(text);
     if (j && !Array.isArray(j)) v = slides.validateDeck(j);
   }
@@ -158,7 +172,7 @@ async function planSlides({ topic, count, audience }, chat) {
 // deps: { authenticateCustomer, requireOrgMembership, getOrg(orgId), chat({system,messages,max_tokens,temperature}),
 //         checkRate(orgId, plan), search(query), fetchPage(url), env }
 function registerStudio(app, deps) {
-  const env = deps.env || process.env;
+  const env = deps.env || process.env, lim = limitsFor(env);
   const base = '/api/organizations/:orgId/studio';
   const mw = [deps.authenticateCustomer, deps.requireOrgMembership];
   const jobs = new Map();
@@ -184,7 +198,7 @@ function registerStudio(app, deps) {
 
   app.get(base + '/status', ...mw, wrap(async (req, res) => {
     const org = await deps.getOrg(req.params.orgId);
-    res.json({ plan: org ? org.plan : null, features: features(), limits: { page_edit_chars: HTML_EDIT_MAX, max_slides: slides.MAX_SLIDES }, themes: Object.keys(slides.THEMES), layouts: slides.LAYOUTS });
+    res.json({ plan: org ? org.plan : null, features: features(), limits: { page_edit_chars: lim.editMax, max_slides: slides.MAX_SLIDES, context_tokens: lim.ctx, max_output_tokens: lim.outMax, page_excerpt_chars: lim.pageExcerpt }, themes: Object.keys(slides.THEMES), layouts: slides.LAYOUTS });
   }));
 
   // Deep Research (background job, polled)
@@ -198,7 +212,7 @@ function registerStudio(app, deps) {
     const id = crypto.randomBytes(9).toString('hex');
     const job = { id, orgId: req.params.orgId, userId: req.customerUser.id, status: 'running', steps: [], created: Date.now(), question, depth };
     jobs.set(id, job);
-    runResearch({ question, depth }, { chat: deps.chat, search: deps.search, fetchPage: deps.fetchPage }, s => { job.steps.push(s); job.steps = job.steps.slice(-40); })
+    runResearch({ question, depth }, { chat: deps.chat, search: deps.search, fetchPage: deps.fetchPage }, s => { job.steps.push(s); job.steps = job.steps.slice(-40); }, lim)
       .then(r => { job.status = 'done'; job.result = r; })
       .catch(e => { job.status = 'error'; job.error = e.status === 503 ? e.message : (e.message || 'Research failed.'); });
     res.status(202).json({ job_id: id });
@@ -214,15 +228,15 @@ function registerStudio(app, deps) {
     const b = req.body || {}, current = typeof b.current_html === 'string' ? b.current_html.trim() : '';
     if (current) { if (clip(b.instruction, 1000).trim().length < 3) return res.status(400).json({ error: 'Say what to change.' }); }
     else if (clip(b.prompt, 1500).trim().length < 10) return res.status(400).json({ error: 'Describe the website (at least 10 characters).' });
-    const html = await buildSite({ prompt: b.prompt, current, instruction: b.instruction }, deps.chat);
-    res.json({ html, chars: html.length, editable: html.length <= HTML_EDIT_MAX });
+    const html = await buildSite({ prompt: b.prompt, current, instruction: b.instruction }, deps.chat, lim);
+    res.json({ html, chars: html.length, editable: html.length <= lim.editMax });
   }));
 
   // Slides: plan (JSON, editable in the page) then build (.pptx)
   app.post(base + '/slides/plan', ...mw, gate('slides'), wrap(async (req, res) => {
     const b = req.body || {};
-    if (clip(b.topic, 3000).trim().length < 10) return res.status(400).json({ error: 'Describe the presentation or paste your material (at least 10 characters).' });
-    res.json({ deck: await planSlides(b, deps.chat) });
+    if (clip(b.topic, lim.topicMax).trim().length < 10) return res.status(400).json({ error: 'Describe the presentation or paste your material (at least 10 characters).' });
+    res.json({ deck: await planSlides(b, deps.chat, lim) });
   }));
   app.post(base + '/slides/build', ...mw, gate(null), wrap(async (req, res) => {
     const b = req.body || {}, v = slides.validateDeck(b.deck);
@@ -235,4 +249,4 @@ function registerStudio(app, deps) {
   }));
 }
 
-module.exports = { registerStudio, runResearch, buildSite, planSlides, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
+module.exports = { limitsFor, registerStudio, runResearch, buildSite, planSlides, extractHtml, parseJson, htmlToText, HTML_EDIT_MAX };
